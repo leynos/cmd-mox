@@ -370,9 +370,13 @@ class _IPCHandler(socketserver.StreamRequestHandler):
     """Handle a single shim connection."""
 
     def setup(self) -> None:
-        """Start the connection's receive deadline before reading begins."""
+        """Start the connection's one budget before reading begins.
+
+        The request read and the reply write share this deadline, so a client
+        cannot extend the connection by reading slowly at either end.
+        """
         self._clock = time.monotonic
-        self._read_deadline = compute_deadline(
+        self._connection_deadline = compute_deadline(
             self.server.outer.timeout,  # type: ignore[attr-defined, ty:unresolved-attribute]
             clock=self._clock,
         )
@@ -388,7 +392,7 @@ class _IPCHandler(socketserver.StreamRequestHandler):
         """
         return read_until_eof(
             self.request,
-            self._read_deadline,
+            self._connection_deadline,
             ReadOptions(
                 max_bytes=MAX_MESSAGE_SIZE,
                 remaining_time=partial(remaining, clock=self._clock),
@@ -440,11 +444,27 @@ class _IPCHandler(socketserver.StreamRequestHandler):
             )
             return
         try:
+            # Re-draw the connection budget around each blocking reply step so
+            # a stalled reader cannot renew it mid-reply.
             self.request.settimeout(
-                self.server.outer.timeout  # type: ignore[attr-defined, ty:unresolved-attribute]
+                remaining(self._connection_deadline, clock=self._clock)
             )
             self.wfile.write(result.response_bytes)
+            self.request.settimeout(
+                remaining(self._connection_deadline, clock=self._clock)
+            )
             self.wfile.flush()
+        except TimeoutError:
+            # The reply budget is spent. A second error reply would need the
+            # same socket the client is no longer reading, so drop it instead.
+            _emit_connection_outcome(
+                "response_dropped",
+                "TimeoutError",
+                started,
+                result.correlation_id,
+            )
+            logger.info("IPC connection timed out while replying")
+            return
         except OSError as exc:
             _emit_connection_outcome(
                 _ConnectionReport(
