@@ -13,7 +13,7 @@ import typing as typ
 from functools import cache, partial
 
 from . import _observability
-from ._deadline import _compute_deadline, _remaining_time
+from ._deadline import compute_deadline, remaining
 from ._limits import (
     MAX_ACTIVE_CLIENTS,
     MAX_MESSAGE_SIZE,
@@ -372,7 +372,7 @@ class _IPCHandler(socketserver.StreamRequestHandler):
     def setup(self) -> None:
         """Start the connection's receive deadline before reading begins."""
         self._clock = time.monotonic
-        self._read_deadline = _compute_deadline(
+        self._read_deadline = compute_deadline(
             self.server.outer.timeout,  # type: ignore[attr-defined, ty:unresolved-attribute]
             clock=self._clock,
         )
@@ -391,7 +391,7 @@ class _IPCHandler(socketserver.StreamRequestHandler):
             self._read_deadline,
             ReadOptions(
                 max_bytes=MAX_MESSAGE_SIZE,
-                remaining_time=partial(_remaining_time, clock=self._clock),
+                remaining_time=partial(remaining, clock=self._clock),
             ),
         )
 

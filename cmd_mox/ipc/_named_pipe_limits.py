@@ -1,22 +1,23 @@
 """Lifetime bounds and bounded worker events for the named-pipe transport.
 
-This module holds the client-lifetime limit, the deadline arithmetic that
-enforces it, and the vocabulary used to report worker transitions through the
-observability seam. The concurrency and message-size bounds themselves are
-transport-neutral and live in :mod:`cmd_mox.ipc._limits`; they are re-exported
-here so existing named-pipe imports keep working. This module deliberately
-imports no ``pywin32`` module, so it is importable and testable on any
-platform.
+This module holds the client-lifetime limit and the vocabulary used to report
+worker transitions through the observability seam. The concurrency and
+message-size bounds themselves are transport-neutral and live in
+:mod:`cmd_mox.ipc._limits`; they are re-exported here so existing named-pipe
+imports keep working. Deadline arithmetic lives in
+:mod:`cmd_mox.ipc._deadline` so every transport shares one contract. This
+module deliberately imports no ``pywin32`` module, so it is importable and
+testable on any platform.
 """
 
 from __future__ import annotations
 
 import dataclasses as dc
 import logging
-import time
 import typing as typ
 
 from . import _observability
+from ._deadline import remaining_or_none
 from ._limits import MAX_ACTIVE_CLIENTS, ClientSlot, acquire_client_slot
 
 if typ.TYPE_CHECKING:
@@ -101,42 +102,6 @@ class PipeReadCancelled(Exception):  # ruff: ignore[error-suffix-on-exception-na
         self.timed_out = timed_out
 
 
-def remaining_seconds(deadline: float) -> float | None:
-    """Return the time left before *deadline*.
-
-    Parameters
-    ----------
-    deadline:
-        A :func:`time.monotonic` timestamp.
-
-    Returns
-    -------
-    float | None
-        The remaining seconds, or ``None`` once the deadline has passed.
-    """
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        return None
-    return remaining
-
-
-def remaining_ms(deadline: float) -> int:
-    """Return the milliseconds left before *deadline*.
-
-    Parameters
-    ----------
-    deadline:
-        A :func:`time.monotonic` timestamp.
-
-    Returns
-    -------
-    int
-        Zero once the deadline has passed, so a wait returns at once.
-    """
-    remaining = remaining_seconds(deadline)
-    if remaining is None:
-        return 0
-    return max(0, int(remaining * 1000))
 
 
 def join_threads_before(
@@ -157,10 +122,10 @@ def join_threads_before(
         Whether every thread's join was attempted before the deadline expired.
     """
     for thread in threads:
-        remaining = remaining_seconds(deadline)
-        if remaining is None:
+        left = remaining_or_none(deadline)
+        if left is None:
             return False
-        thread.join(remaining)
+        thread.join(left)
     return True
 
 
@@ -174,6 +139,4 @@ __all__ = [
     "WorkerOutcome",
     "acquire_client_slot",
     "join_threads_before",
-    "remaining_ms",
-    "remaining_seconds",
 ]
