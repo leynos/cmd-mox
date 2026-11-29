@@ -204,6 +204,14 @@ Keep these references open while executing the plan:
 - [x] (2026-11-29) The user accepted the scope overage and requested the
       change-budget analysis recorded below. The escalation is closed; no
       further scope growth is accepted without a new approval.
+- [x] (2026-11-29) Rebased onto `origin/main` at `9f93ebc` before merging.
+      Two documentation conflicts were resolved by keeping both additions
+      (the developer guide's replay sections plus this plan's persistence
+      section, and the native design's §9.10.18 UTF-8 decision plus this
+      plan's persistence decision, renumbered §9.10.19). The textual merge of
+      `FixtureFile.save()` produced invalid Python and was repaired by hand;
+      main's UTF-8 requirement is satisfied because the helper always encodes
+      UTF-8. Scope against the new base: 20 files, 2,497 net added lines.
 
 ## Surprises & discoveries
 
@@ -1667,12 +1675,13 @@ were valid and are repaired here; the seventh corrects this plan.
 - The scope tolerance is breached on both bounds; it was recorded as a
   governance blocker and is now accepted by the user (see the analysis below).
   The diff is 20 files excluding this plan (21 including it), above the 18-file
-  bound, and 2,496 net added lines excluding this plan (2,530 insertions, 34
-  deletions), above the 1,300-line bound. The figures were 16 files and 2,144
-  lines at the first measurement and grew as the hosted assessments' repairs
-  landed; the count above is measured at this head. The tolerance requires the
-  implementer to stop and escalate; the overage was only measurable once the
-  tests and documentation existed, so the escalation is raised here rather than
+  bound, and 2,497 net added lines excluding this plan measured against
+  `origin/main` at `9f93ebc` (2,532 insertions, 35 deletions), above the
+  1,300-line bound. The figures were 16 files and 2,144 lines at the first
+  measurement and grew as the hosted assessments' repairs landed; the count
+  above is measured at this head. The tolerance requires the implementer to
+  stop and escalate; the overage was only measurable once the tests and
+  documentation existed, so the escalation is raised here rather than
   retroactively. Status: **accepted by the user on 2026-11-29**, with the
   budget analysis below recorded at the same time. No further scope growth is
   accepted without a new approval.
@@ -1681,7 +1690,9 @@ were valid and are repaired here; the seventh corrects this plan.
 
 The user accepted the overage and asked where the budget went. Measured at
 `54f19e4`, the diff is 2,530 insertions and 34 deletions across 20 files
-excluding this plan (2,496 net lines):
+excluding this plan (2,496 net lines). After the rebase onto `9f93ebc` the same
+20 files total 2,532 insertions and 35 deletions (2,497 net); the per-role
+split below is unchanged apart from two comment lines.
 
 | Role                           | Lines | Files | Share |
 | ------------------------------ | ----: | ----: | ----: |
@@ -1733,6 +1744,12 @@ Reductions considered and rejected:
   executable code is 225 lines.
 
 ## Revision notes
+
+- 2026-11-29: rebased onto `origin/main` at `9f93ebc` and recorded the result.
+  The textual merge of `FixtureFile.save()` was invalid Python and was
+  repaired; main's `utf-8-sig` read and RFC 8259 UTF-8 write requirement are
+  preserved, the latter because the helper always encodes UTF-8. Scope is 2,497
+  net lines against the new base.
 
 - 2026-11-29: recorded the user's acceptance of the scope overage and the
   change-budget analysis they requested, and marked the escalation closed. No
