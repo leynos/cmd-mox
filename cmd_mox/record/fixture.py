@@ -549,20 +549,20 @@ class FixtureFile:
 
         Parameters
         ----------
+        path : pathlib.Path
+            Destination JSON path. Missing parent directories are created.
 
         Raises
+        ------
         AtomicWriteError
             If the fixture cannot be serialized or committed. When
             ``target_replaced`` is false the previous fixture is unchanged.
 
         """  # ruff: ignore[docstring-extraneous-exception] - atomic_write_json raises this caller-visible persistence failure.
-        atomic_write_json(path, self.to_dict())
-        path : pathlib.Path
-            Destination JSON path. Missing parent directories are created.
-        ------
         # RFC 8259 requires UTF-8 for JSON exchanged between systems, so the
-        # fixture format must not follow the process locale.
-        path.write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
+        # fixture format must not follow the process locale; the helper always
+        # encodes UTF-8.
+        atomic_write_json(path, self.to_dict())
 
     @classmethod
     def load(cls, path: Path) -> FixtureFile:
