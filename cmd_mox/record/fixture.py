@@ -17,6 +17,8 @@ import re
 import sys
 import typing as typ
 
+from cmd_mox._atomic_write import atomic_write_json
+
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
@@ -532,17 +534,35 @@ class FixtureFile:
         )
 
     def save(self, path: Path) -> None:
-        """Write this fixture to *path* as JSON, creating directories as needed.
+        """Write this fixture to *path*, atomically and owner-only on POSIX.
+
+        The document is serialized exactly as before and committed through the
+        internal atomic-write helper. On POSIX the new fixture is created with
+        mode ``0o600`` and readers see either the previous complete fixture or
+        the new one, never a mixture; on Windows the mode is best-effort and
+        the replacement is a single metadata operation that is not documented
+        as atomic. A failure before the rename leaves any previous fixture
+        byte-for-byte intact. An ordinary exception after the rename raises
+        ``AtomicWriteError`` with ``target_replaced`` true and does not roll
+        back, because only durability is in doubt; an interrupt such as
+        ``KeyboardInterrupt`` propagates unchanged after the same clean-up.
 
         Parameters
         ----------
         path : pathlib.Path
-            Destination JSON path.
-        """
-        path.parent.mkdir(parents=True, exist_ok=True)
+            Destination JSON path. Missing parent directories are created.
+
+        Raises
+        ------
+        AtomicWriteError
+            If the fixture cannot be serialized or committed. When
+            ``target_replaced`` is false the previous fixture is unchanged.
+
+        """  # ruff: ignore[docstring-extraneous-exception] - atomic_write_json raises this caller-visible persistence failure.
         # RFC 8259 requires UTF-8 for JSON exchanged between systems, so the
-        # fixture format must not follow the process locale.
-        path.write_text(json.dumps(self.to_dict(), indent=2) + "\n", encoding="utf-8")
+        # fixture format must not follow the process locale; the helper always
+        # encodes UTF-8.
+        atomic_write_json(path, self.to_dict())
 
     @classmethod
     def load(cls, path: Path) -> FixtureFile:
