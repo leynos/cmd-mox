@@ -207,10 +207,17 @@ observed failing before its fix.
   `replay_session.feature` scenarios and three `controller.feature` scenarios,
   two of which drive the real shim while the corrupt-fixture one stops at spy
   configuration. Full suite `1212 passed, 12 skipped`, 9 snapshots.
+- [x] (2026-11-29) Delivery: the ExecPlan completeness assessment cleared
+  (`CMOX-1226-COMPLETE-2026-11-25-G`) after five rounds that fixed a shared
+  mutation witness, a shallow non-mutation check, a non-discriminating mutant,
+  narrowed generated domains, and several documentation inaccuracies.
+  CodeRabbit approved the PR, all hosted checks passed, and the branch was
+  rebased onto `f305927` for the syrupy, hypothesis and action dependency bumps
+  before merging.
 - [x] (2026-11-25) EP-M5: documentation, roadmap update, and final gates.
   Sections 9.10.18 (UTF-8) and the amended 9.5.5, 9.8.3, and 9.10.15 are
   recorded; the field-validation write-up was dropped because `main` documents
-  its own format. The reconciled suite reports `2222 passed, 16 skipped`, and
+  its own format. The reconciled suite reports `2223 passed, 16 skipped`, and
   13 snapshots pass.
 
 ## Surprises & discoveries
@@ -562,7 +569,7 @@ rebuilt on the new base by three-way-merging each touched file: main's
 production code and schema tests won, this branch's UTF-8 fix, matcher
 properties, consumption tests, BDD scenarios, and documentation survived, and
 the superseded corpus was deleted. The reconciled suite is
-`2222 passed, 16 skipped`.
+`2223 passed, 16 skipped`.
 
 Remaining work, deliberately out of scope: roadmap item 12.2.7 journals strict
 replay misses so `verify()` reports them; roadmap item 12.3.2 validates
