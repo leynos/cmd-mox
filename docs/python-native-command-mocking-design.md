@@ -3860,7 +3860,10 @@ systems and permits parsers to ignore a byte order mark. Reading with the
 process locale, the previous behaviour, made the same fixture parse or fail
 depending on the machine, and a byte order mark written by some Windows editors
 made `json.loads` raise `JSONDecodeError`. `json.dumps` keeps its default
-`ensure_ascii=True`, so ASCII-only fixtures are byte-for-byte unchanged.
+`ensure_ascii=True`, so this encoding change alone leaves ASCII-only fixtures
+byte-for-byte unchanged. The atomic writer in §9.10.19 also affects bytes on
+Windows: it writes binary and emits LF, where the previous text-mode write
+emitted CRLF, including for ASCII-only fixtures.
 
 #### 9.10.19 Atomic fixture persistence (2026-11-25)
 
