@@ -6,7 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 be kept up to date as work proceeds.
 
 Status: COMPLETE (`DEC-OPEN-1` resolved as Option C; approved 2026-11-25,
-implemented and documented 2026-11-25)
+implemented and documented 2026-11-25; scope overage accepted by the user
+2026-11-29)
 
 ## Purpose / big picture
 
@@ -200,6 +201,9 @@ Keep these references open while executing the plan:
 - [x] (2026-11-25) Stage D: design, usage, and developer documentation updated;
       roadmap items `14.1.1` and `14.1.2` marked done. `make markdownlint` and
       `make nixie` pass.
+- [x] (2026-11-29) The user accepted the scope overage and requested the
+      change-budget analysis recorded below. The escalation is closed; no
+      further scope growth is accepted without a new approval.
 
 ## Surprises & discoveries
 
@@ -1668,12 +1672,68 @@ were valid and are repaired here; the seventh corrects this plan.
   assessments' repairs landed; the count above is measured at this head. The
   tolerance requires the implementer to stop and escalate; the overage was only
   measurable once the tests and documentation existed, so the escalation is
-  raised here rather than retroactively. Status: awaiting the user's explicit
-  acceptance of the delivered scope. No further scope growth is accepted
-  without that approval, and the test and documentation volume is the part to
-  review, because the production module is a small fraction of the total.
+  raised here rather than retroactively. Status: **accepted by the user on
+  2026-11-29**, with the budget analysis below recorded at the same time. No
+  further scope growth is accepted without a new approval.
+
+### Change budget analysis (2026-11-29)
+
+The user accepted the overage and asked where the budget went. Measured at
+`54f19e4`, the diff is 2,530 insertions and 34 deletions across 20 files
+excluding this plan (2,496 net lines):
+
+| Role                           | Lines | Files | Share |
+| ------------------------------ | ----: | ----: | ----: |
+| Tests and behavioural fixtures | 1,700 | 8     | 67%   |
+| Production code                | 469   | 2     | 19%   |
+| Documentation                  | 360   | 9     | 14%   |
+| Build configuration            | 1     | 1     | <1%   |
+
+Where the test volume goes:
+
+- `test_atomic_write.py` (781 lines) carries the serialization properties, the
+  byte snapshots, the 36-row umask table, the 512-value mode domain, the
+  temporary-name and newline rules, the descriptor and cleanup contracts, and
+  the Windows retry policy.
+- `test_atomic_write_faults.py` (469 lines) carries the nine-stage fault table,
+  the 24-case preserve enumeration, the 300-case ordered-pair composition, the
+  descriptor-leak sweep, and the interleaving test.
+- The recording-session steps and feature (206 lines) carry the two
+  user-facing scenarios; `test_atomic_write_process_boundary.py` (111 lines)
+  carries the real `SIGKILL` test.
+- 2,530 of the 2,601 collected tests are generated from those tables and
+  properties, so the line count buys breadth rather than duplicated prose.
+
+Efforts taken to keep the change small:
+
+- Four replace-retry tests collapsed into one `_ReplaceCase` table, and the
+  ordered-pair test is one function over 300 parametrized cases.
+- `_ModeCase` and `_PairRun` replaced five-argument helpers, keeping the
+  CodeScene argument limit without weakening coverage.
+- Duplicate `os.fsync` and `os.close` wrappers were merged, removing a function
+  each time rather than suppressing the duplication gate.
+- The three fixture tests moved to a purpose-built module that replaces a
+  16-line shared strategy with a three-field generator.
+- Documentation went into the existing design, usage, user, and developer
+  guides plus one migration note and a changelog entry; no new guide was
+  created, and the standalone feature file was dropped in favour of scenarios in
+  `recording_session.feature` (`DEC-16`).
+
+Reductions considered and rejected:
+
+- Trimming the fault matrix or the umask table would weaken `INV-PRESERVE` or
+  its non-vacuity rows, which are the plan's central claims.
+- Suppressing lint, duplication, or CodeScene findings instead of restructuring
+  would violate the policy the plan itself sets.
+- The production module's 127 docstring lines and 34 comment lines are
+  required by the NumPy docstring, interrogate, and explanation rules; its
+  executable code is 225 lines.
 
 ## Revision notes
+
+- 2026-11-29: recorded the user's acceptance of the scope overage and the
+  change-budget analysis they requested, and marked the escalation closed. No
+  code changed in this revision.
 
 - 2026-11-25: Stage C recorded three further refinements. The `sync_file` stage
   now calls `_fsync_descriptor` directly: a separate `_fsync_file` wrapper was
