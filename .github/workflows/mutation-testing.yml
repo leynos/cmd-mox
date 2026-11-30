@@ -18,7 +18,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-mutmut.yml@ab6505246c6b043b742a225e428e00448c0a37af
+    uses: leynos/shared-actions/.github/workflows/mutation-mutmut.yml@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
     with:
       # Flat layout: mutable source lives under cmd_mox/, not src/.
       paths: "cmd_mox/"
