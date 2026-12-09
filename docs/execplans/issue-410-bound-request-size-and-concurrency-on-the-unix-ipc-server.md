@@ -127,6 +127,10 @@ event. Windows behaviour, events, and tests stay as they are.
   breaks a nested pytest session. Five new tests live in
   `cmd_mox/unittests/test_ipc_limits.py`; deleting the `_released` latch fails
   both the targeted release test and the Hypothesis sequence property.
+- [x] (2026-12-09 23:27Z) CodeScene reported the new property at cyclomatic
+  complexity 10 against a threshold of 9, so the acquisition, release,
+  outstanding-count, and recovery steps moved into private helpers. All six
+  gates pass at `8a89c36`, and `cs delta origin/main` reports no issues.
 
 ## Surprises & discoveries
 
