@@ -114,6 +114,19 @@ event. Windows behaviour, events, and tests stay as they are.
   `PipeReadOptions(4, 8)` silently became a 4-byte budget read 8 bytes at a
   time. `ReadBounds` now declares `chunk_size` first, and two regression tests
   pin the one- and two-argument forms.
+- [x] (2026-11-19 22:32Z) The queued CodeRabbit review of `0c93da4` returned
+  `CHANGES_REQUESTED`: two documentation inaccuracies in
+  `docs/developers-guide.md` (`duration_ms` on admission refusals and the
+  `error_category` counter dimension) and two pre-merge rows (direct
+  `ClientSlot` unit tests and a consolidated IPC resource-bounds section). All
+  four are actioned.
+- [x] (2026-12-09 22:13Z) All six gates pass on the repair tree
+  (`make check-fmt`, `make typecheck`, `make lint`, `make test` with 2211
+  passed and 16 skipped, `make markdownlint`, `make nixie`). `make test` needs
+  `TMPDIR=/run/user/1000/cmox` because another project's `/tmp/pyproject.toml`
+  breaks a nested pytest session. Five new tests live in
+  `cmd_mox/unittests/test_ipc_limits.py`; deleting the `_released` latch fails
+  both the targeted release test and the Hypothesis sequence property.
 
 ## Surprises & discoveries
 
@@ -227,6 +240,14 @@ event. Windows behaviour, events, and tests stay as they are.
   blocks until an explicit release with no timeout of its own; the driving test
   owns the deadline, and its `finally` releases every callback, so a failed
   wait still unwinds cleanly.
+- Observation: `make test` adopts `/tmp/pyproject.toml`, which belongs to an
+  unrelated project on this host, when pytest's basetemp stays under `/tmp`.
+  Evidence: `tests/test_mutmut_pytest_compat.py` failed with
+  `Error importing plugin "descriptor_guard"` from the stray configuration, and
+  the same tree passed once `TMPDIR=/run/user/1000/cmox` moved the basetemp
+  outside `/tmp`. Impact: the gate is run with that short `TMPDIR`; the stray
+  file is left untouched, and an `AF_UNIX path too long` failure is treated as
+  a sign the `TMPDIR` grew too long rather than a candidate defect.
 
 ## Decision log
 
@@ -530,3 +551,5 @@ for `check-fmt`, `typecheck`, `test`, `lint`, `markdownlint`, and `nixie`.
   the date alone.
 - 2026-11-19: Restored the pre-refactor `PipeReadOptions` positional order and
   added regression tests for both positional arities.
+- 2026-12-09: Recorded the queued CodeRabbit review of `0c93da4` and the
+  repairs for its two inline findings and two pre-merge rows.
