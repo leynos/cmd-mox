@@ -131,6 +131,10 @@ event. Windows behaviour, events, and tests stay as they are.
   complexity 10 against a threshold of 9, so the acquisition, release,
   outstanding-count, and recovery steps moved into private helpers. All six
   gates pass at `8a89c36`, and `cs delta origin/main` reports no issues.
+- [x] (2026-12-09 22:40Z) The reconciliation reply found one new inaccuracy:
+  `read_until_eof` serves the Unix client and server, not both transports. The
+  resource-bounds section now names `windows.read_pipe_message` for named pipes
+  and scopes the one-deadline EOF-probe description to the Unix reader.
 
 ## Surprises & discoveries
 
@@ -557,3 +561,5 @@ for `check-fmt`, `typecheck`, `test`, `lint`, `markdownlint`, and `nixie`.
   added regression tests for both positional arities.
 - 2026-12-09: Recorded the queued CodeRabbit review of `0c93da4` and the
   repairs for its two inline findings and two pre-merge rows.
+- 2026-12-09: Corrected the reader scope in the resource-bounds section after
+  the reconciliation reply.

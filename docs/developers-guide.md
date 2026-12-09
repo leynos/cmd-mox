@@ -1058,16 +1058,18 @@ surface. The
 [design document](python-native-command-mocking-design.md#unix-socket-resource-bounds-2026-11-17)
 records the full contract.
 
-`socket_utils.read_until_eof` enforces the message cap on both transports, and
-`ReadOptions` carries its configuration. The read uses one non-renewing
+`socket_utils.read_until_eof` enforces the message cap for the Unix client and
+server, and `ReadOptions` carries its configuration. The named-pipe transport
+reads through `windows.read_pipe_message` with `PipeReadOptions`, which
+inherits the same validated bounds. The Unix read uses one non-renewing
 deadline: before each receive it asks the injected `remaining_time` callable
 for the time left and applies that as the socket timeout, so trickled bytes
 cannot extend the budget. Each receive requests at most the remaining byte
 budget plus one, which turns the call at the limit into a one-byte EOF probe: a
 payload of exactly `max_bytes` followed by EOF succeeds, and one further byte
-proves the message is oversized. An oversized message drops its buffered prefix
-before raising `MessageTooLargeError`, so the error and the caller retain byte
-counts only.
+proves the message is oversized. Both readers drop a buffered prefix before
+raising `MessageTooLargeError`, so the error and the caller retain byte counts
+only.
 
 `ClientSlot` and `acquire_client_slot` account for admitted clients. The accept
 path acquires one permit without blocking, and a failed acquisition means the
