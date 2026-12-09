@@ -825,15 +825,26 @@ dispatch:
   category; validation failures keep the `invalid_request` outcome and use
   `ValidationError`. An empty read is treated as a closed connection, so
   readiness probes emit neither a dispatch record nor a response frame.
-- Unix connection failures emit a bounded `ipc.server.connection` event with
-  one of three outcomes: `receive_timeout`, `receive_closed`, or
-  `response_dropped`. Its `error_category` is one of `ConnectionClosed`,
-  `ConnectionError`, `OSError`, or `TimeoutError`; exception messages are not
-  included. The event carries a nonnegative `duration_ms` and includes
-  `correlation_id` only when a validated request identifier is available.
-  Connection counters use only the fixed `operation`, `transport`, and
-  `outcome` dimensions, so correlation identifiers and payload data never
-  increase the number of counter keys.
+- Unix connection failures and refusals emit a bounded
+  `ipc.server.connection` event with one of five outcomes: `receive_timeout`,
+  `receive_closed`, `response_dropped`, `read_size_rejected`, or `rejected`.
+  `read_size_rejected` reports a request over the 8 MiB budget, which is
+  refused before dispatch and answered with no response frame; `rejected`
+  reports either a 65th concurrent client (`ClientLimitReached`) or a worker
+  that could not start (`ThreadStartFailed`). Its `error_category` is one of
+  `ConnectionClosed`, `ConnectionError`, `OSError`, `TimeoutError`,
+  `MessageTooLargeError`, `ClientLimitReached`, or `ThreadStartFailed`;
+  exception messages are not included. The event carries a nonnegative
+  `duration_ms` only for a connection that had started being served; the two
+  admission refusals, capacity exhaustion and worker-start failure, have no
+  start time, so `duration_ms` is absent from the event and its log record.
+  `correlation_id` is included only when a validated request identifier is
+  available, and `message_size` only for a size rejection, which is logged but
+  never keyed. Connection counters vary only along the fixed `operation`,
+  `transport`, and `outcome` dimensions plus an approved `error_category`, so a
+  capacity refusal and a worker-start failure keep separate counters while
+  correlation identifiers and payload data never increase the number of counter
+  keys.
 
 The private deadline helpers accept an optional monotonic clock callable and use
 `time.monotonic` when runtime callers omit it. The Unix request handler binds
@@ -1154,6 +1165,48 @@ stand-ins for the four modules onto the adapter's namespace and asserts that
 each port method forwards to the one pywin32 call it names, with the arguments
 in call order. That keeps the adapter honest on any platform and costs no
 Windows runner.
+
+## IPC resource bounds
+
+`cmd_mox/ipc/_limits.py` owns the transport-neutral bounds both IPC transports
+enforce: `MAX_ACTIVE_CLIENTS` (64), `MAX_MESSAGE_SIZE` (8 MiB),
+`DEFAULT_READ_CHUNK_SIZE` (64 KiB), the validated `ReadBounds` base, and
+`validate_read_bounds`. It imports no transport and no `pywin32` module, so the
+bounds are importable and testable on any platform. The Windows-specific
+modules import those names under their established public spelling, so
+`cmd_mox.ipc.windows` and `cmd_mox.ipc.named_pipe` keep their existing import
+surface. The
+[design document](python-native-command-mocking-design.md#unix-socket-resource-bounds-2026-11-17)
+records the full contract.
+
+`socket_utils.read_until_eof` enforces the message cap for the Unix client and
+server, and `ReadOptions` carries its configuration. The named-pipe transport
+reads through `windows.read_pipe_message` with `PipeReadOptions`, which
+inherits the same validated bounds. The Unix read uses one non-renewing
+deadline: before each receive it asks the injected `remaining_time` callable
+for the time left and applies that as the socket timeout, so trickled bytes
+cannot extend the budget. Each receive requests at most the remaining byte
+budget plus one, which turns the call at the limit into a one-byte EOF probe: a
+payload of exactly `max_bytes` followed by EOF succeeds, and one further byte
+proves the message is oversized. Both readers drop a buffered prefix before
+raising `MessageTooLargeError`, so the error and the caller retain byte counts
+only.
+
+`ClientSlot` and `acquire_client_slot` account for admitted clients. The accept
+path acquires one permit without blocking, and a failed acquisition means the
+capacity is exhausted, so the connection is refused without starting a worker.
+A permit is released at most once: `ClientSlot.release` latches under a lock,
+the Unix `shutdown_request` returns its permit in a `finally` block, and the
+named-pipe worker releases its permit in the handler's `finally` block. The
+accept path releases the permit itself when the worker thread cannot start.
+
+`PipeReadOptions` keeps the positional argument order it had before it
+inherited from `ReadBounds`: `chunk_size` first, `max_bytes` second. Dataclass
+inheritance places base-class fields before subclass fields, so `ReadBounds`
+declares `chunk_size` before `max_bytes`, and that order is a compatibility
+contract for every positional caller. The
+[named-pipe resource bounds](python-native-command-mocking-design.md#named-pipe-resource-bounds-2026-08-28)
+record the matching Windows contract.
 
 ## Skylos dead-code policy
 
