@@ -103,6 +103,46 @@ _RELEASE = 1
 _RELEASE_AGAIN = 2
 
 
+def _outstanding(held: list[ClientSlot]) -> int:
+    """Count the slots whose permit has not been returned."""
+    return sum(1 for slot in held if not slot.released)
+
+
+def _acquire_within_bound(
+    semaphore: threading.BoundedSemaphore,
+    held: list[ClientSlot],
+    bound: int,
+) -> None:
+    """Acquire one slot, asserting the semaphore honours its bound."""
+    outstanding = _outstanding(held)
+    slot = acquire_client_slot(semaphore)
+    if outstanding == bound:
+        assert slot is None, "an exhausted semaphore admitted a client"
+    else:
+        assert slot is not None, "a free permit was refused"
+        held.append(slot)
+
+
+def _release_arbitrary_slot(
+    held: list[ClientSlot],
+    index: int,
+    operation: int,
+) -> None:
+    """Release an arbitrary slot, including one already released."""
+    if held:
+        held[(index + operation) % len(held)].release()
+
+
+def _assert_all_permits_recovered(
+    semaphore: threading.BoundedSemaphore,
+    bound: int,
+) -> None:
+    """Assert every permit came back exactly once."""
+    for _ in range(bound):
+        assert semaphore.acquire(blocking=False) is True, "a permit was lost"
+    assert semaphore.acquire(blocking=False) is False, "a permit was duplicated"
+
+
 @given(
     operations=st.lists(
         st.integers(min_value=_ACQUIRE, max_value=_RELEASE_AGAIN),
@@ -118,24 +158,12 @@ def test_client_slots_never_exceed_the_semaphore_bound(
     held: list[ClientSlot] = []
 
     for index, operation in enumerate(operations):
-        outstanding = sum(1 for slot in held if not slot.released)
         if operation == _ACQUIRE:
-            slot = acquire_client_slot(semaphore)
-            if outstanding == bound:
-                assert slot is None, "an exhausted semaphore admitted a client"
-            else:
-                assert slot is not None, "a free permit was refused"
-                held.append(slot)
-        elif held:
-            # Releasing an arbitrary slot, including one already released,
-            # exercises the latch on every reachable pairing.
-            held[(index + operation) % len(held)].release()
-        assert sum(1 for slot in held if not slot.released) <= bound, (
-            "the semaphore bound was exceeded"
-        )
+            _acquire_within_bound(semaphore, held, bound)
+        else:
+            _release_arbitrary_slot(held, index, operation)
+        assert _outstanding(held) <= bound, "the semaphore bound was exceeded"
 
     for slot in held:
         slot.release()
-    for _ in range(bound):
-        assert semaphore.acquire(blocking=False) is True, "a permit was lost"
-    assert semaphore.acquire(blocking=False) is False, "a permit was duplicated"
+    _assert_all_permits_recovered(semaphore, bound)
