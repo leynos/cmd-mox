@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses as dc
 import typing as typ
 
 import pytest
@@ -23,14 +24,41 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+@dc.dataclass(frozen=True)
+class _FrozenBodyError(Exception):
+    """Exception whose frozen dataclass rejects note attachment."""
+
+    reason: str
+
+
+def _runtime_body_error() -> Exception:
+    """Return an ordinary mutable body exception."""
+    return RuntimeError("body boom")
+
+
+def _frozen_body_error() -> Exception:
+    """Return a frozen dataclass body exception that rejects notes."""
+    return _FrozenBodyError("body boom")
+
+
+@pytest.mark.parametrize(
+    ("body_error_factory", "expects_note"),
+    [
+        pytest.param(_runtime_body_error, True, id="mutable-exception"),
+        pytest.param(_frozen_body_error, False, id="frozen-exception"),
+    ],
+)
 def test_exit_notes_verification_failure_on_stashed_call_exception(
+    *,
     make_manager: cabc.Callable[..., _CmdMoxManager],
+    body_error_factory: cabc.Callable[[], Exception],
+    expects_note: bool,
 ) -> None:
-    """A suppressed verification failure is attached to the call exception."""
+    """A suppressed verification failure is noted when the type allows."""
     node = StubNode()
     request = StubRequest(config=StubConfig(), node=node)
     manager = make_manager(request, raise_on_verify=True)
-    body_error = RuntimeError("body boom")
+    body_error = body_error_factory()
 
     manager.enter()
     node.stash[STASH_CALL_FAILED] = True
@@ -38,9 +66,12 @@ def test_exit_notes_verification_failure_on_stashed_call_exception(
 
     manager.exit(body_failed=False)
 
-    assert body_error.__notes__ == ["cmd-mox verification also failed: verify boom"], (
-        "Assertion failed"
-    )
+    if expects_note:
+        assert body_error.__notes__ == [
+            "cmd-mox verification also failed: verify boom"
+        ], "Assertion failed"
+    else:
+        assert not hasattr(body_error, "__notes__"), "Assertion failed"
     assert_teardown_sections(
         node, ("teardown", "cmd_mox verification", "RuntimeError: verify boom")
     )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses as dc
 import logging
 import typing as typ
 
@@ -220,6 +221,36 @@ def _make_unconsumed_replay_mox(tmp_path: Path) -> CmdMox:
     mox = CmdMox()
     mox.spy("git").replay(write_minimal_replay_fixture(tmp_path))
     return mox
+
+
+@dc.dataclass(frozen=True)
+class _FrozenBodyError(Exception):
+    """Exception whose frozen dataclass rejects note attachment."""
+
+    reason: str
+
+
+def test_exit_keeps_frozen_body_exception_when_note_fails(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A note-attachment failure cannot replace the body exception."""
+    mox = _make_unconsumed_replay_mox(tmp_path)
+    body_error = _FrozenBodyError("body boom")
+    caplog.set_level(logging.WARNING, logger="cmd_mox.controller")
+
+    with pytest.raises(_FrozenBodyError) as excinfo:
+        enter_replay_and_raise(mox, body_error)
+
+    assert excinfo.value is body_error
+    assert not hasattr(body_error, "__notes__")
+    warning_messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "cmd_mox.controller" and record.levelno == logging.WARNING
+    ]
+    assert len(warning_messages) == 1
+    assert "cmd-mox verification also failed:" in warning_messages[0]
 
 
 def test_exit_notes_verification_failure_on_body_exception(

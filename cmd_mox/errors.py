@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 
 class CmdMoxError(Exception):
     """Base exception for CmdMox errors."""
@@ -97,5 +101,16 @@ def add_verification_failure_note(
     note rendering). The text includes the verification error's message, which
     may echo command arguments, so the usual diagnostic disclosure caveats
     apply.
+
+    Attachment is best-effort: an exception whose type blocks ``__notes__``
+    assignment, such as a frozen dataclass exception, keeps propagating without
+    the note rather than being replaced by the annotation failure.
     """
-    exc.add_note(f"cmd-mox verification also failed: {verify_error}")
+    try:
+        exc.add_note(f"cmd-mox verification also failed: {verify_error}")
+    except Exception:  # best-effort; the primary exception must propagate
+        logger.debug(
+            "Could not attach a verification-failure note to %s",
+            type(exc).__name__,
+            exc_info=True,
+        )
