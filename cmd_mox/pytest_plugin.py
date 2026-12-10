@@ -11,6 +11,10 @@ import typing as typ
 import pytest
 
 from ._pytest_flags import resolve_flags
+from ._pytest_teardown_errors import (
+    _aggregate_teardown_errors,
+    _format_teardown_failure,
+)
 from .controller import CmdMox, Phase
 from .environment import EnvironmentManager
 from .errors import add_verification_failure_note
@@ -92,107 +96,11 @@ def _sanitize_worker_id(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)
 
 
-def _aggregate_teardown_errors(
-    verify_error: Exception | None, exit_error: Exception | None
-) -> list[tuple[str, Exception]]:
-    """Collect teardown errors for aggregation and reporting.
-
-    Parameters
-    ----------
-    verify_error, exit_error : Exception or None
-        Errors captured during verification and controller cleanup.
-
-    Returns
-    -------
-    list[tuple[str, Exception]]
-        Non-``None`` errors labelled by teardown stage.
-    """
-    errors: list[tuple[str, Exception]] = []
-    if verify_error is not None:
-        errors.append(("verification", verify_error))
-    if exit_error is not None:
-        errors.append(("cleanup", exit_error))
-    return errors
-
-
-def _format_teardown_failure(
-    errors: list[tuple[str, Exception]], *, nodeid: str | None = None
-) -> str:
-    """Format an aggregated error message for pytest failures.
-
-    Parameters
-    ----------
-    errors : list[tuple[str, Exception]]
-        Stage-labelled teardown errors.
-    nodeid : str, optional
-        Pytest node identifier to include in the message.
-
-    Returns
-    -------
-    str
-        Human-readable failure message.
-    """
-    if not errors:
-        return "cmd_mox teardown failure"
-    if len(errors) == 1:
-        return _format_single_error(errors[0], nodeid=nodeid)
-    return _format_multiple_errors(errors, nodeid=nodeid)
-
-
-def _format_single_error(error: tuple[str, Exception], *, nodeid: str | None) -> str:
-    """Render a message when exactly one teardown stage failed.
-
-    Parameters
-    ----------
-    error : tuple[str, Exception]
-        Stage label and captured exception.
-    nodeid : str or None
-        Pytest node identifier to include when available.
-
-    Returns
-    -------
-    str
-        Formatted single-error message.
-    """
-    stage, err = error
-    if stage == "cleanup":
-        base = "cmd_mox fixture cleanup failed"
-        if nodeid:
-            base += f" for {nodeid}"
-        return f"{base}: {type(err).__name__}: {err}"
-    base = f"cmd_mox {stage}"
-    if nodeid:
-        base += f" for {nodeid}"
-    return f"{base} {type(err).__name__}: {err}"
-
-
-def _format_multiple_errors(
-    errors: list[tuple[str, Exception]], *, nodeid: str | None
-) -> str:
-    """Render a combined error message for multiple teardown failures.
-
-    Parameters
-    ----------
-    errors : list[tuple[str, Exception]]
-        Stage-labelled teardown errors.
-    nodeid : str or None
-        Pytest node identifier to include when available.
-
-    Returns
-    -------
-    str
-        Formatted aggregate message.
-    """
-    parts: list[str] = []
-    for stage, err in errors:
-        if stage == "cleanup" and nodeid:
-            parts.append(f"{stage} for {nodeid} {type(err).__name__}: {err}")
-        else:
-            parts.append(f"{stage} {type(err).__name__}: {err}")
-    joined = "; ".join(parts)
-    if nodeid:
-        return f"cmd_mox teardown failure for {nodeid}: {joined}"
-    return f"cmd_mox teardown failure: {joined}"
+def _add_bool_ini(
+    parser: pytest.Parser, name: str, help_text: str, *, default: bool
+) -> None:
+    """Register one boolean ini option with its default."""
+    parser.addini(name, help_text, type="bool", default=default)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -224,13 +132,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "Overrides the pytest.ini setting."
         ),
     )
-    parser.addini(
+    _add_bool_ini(
+        parser,
         "cmd_mox_auto_lifecycle",
         (
             "Automatically call replay() before yielding the cmd_mox fixture "
             "and verify() during teardown."
         ),
-        type="bool",
         default=True,
     )
     group.addoption(
@@ -253,13 +161,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "the failure to verify(). Overrides the pytest.ini setting."
         ),
     )
-    parser.addini(
+    _add_bool_ini(
+        parser,
         "cmd_mox_fail_fast",
         (
             "Answer a mock call that cannot match its expectation with a "
             "failure response instead of deferring the failure to verify()."
         ),
-        type="bool",
         default=False,
     )
 
