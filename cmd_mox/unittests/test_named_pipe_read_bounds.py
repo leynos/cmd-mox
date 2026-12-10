@@ -459,30 +459,87 @@ def test_synchronous_read_accepts_a_completion_only_inside_the_budget(
         assert excinfo.value.timed_out is True, "the late sync read was not a timeout"
 
 
+def _raise_wait_failure(_event: object, _wait_ms: int) -> int:
+    """Fail a wait without a result code."""
+    msg = "wait failed"
+    raise OSError(msg)
+
+
 def test_read_wait_failure_cancels_and_drains_before_releasing_the_event(
     patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A wait that raises still cancels and drains the pending read."""
+    """A wait that raises cancels, drains, and only then releases the event.
+
+    A failed wait does not establish that the read completed, so the pending
+    operation must be cancelled and drained while its buffer is still alive.
+    """
     file_fake, _pipe_fake = patch_win32(
         FakeWin32File(reads=[ScriptedRead(status=ERROR_IO_PENDING)]),
     )
     state = build_state()
+    backend = state._backend
+    originals = {
+        name: getattr(backend, name)
+        for name in (
+            "allocate_read_buffer",
+            "read_file",
+            "cancel_io",
+            "get_overlapped_result",
+            "close_handle",
+        )
+    }
+    order: list[str] = []
+    buffers: list[bytearray] = []
     handle = object()
 
-    def failing_wait(_event: object, _wait_ms: int) -> int:
-        """Fail the wait without a result code."""
-        msg = "wait failed"
-        raise OSError(msg)
+    def allocate(size: int) -> cabc.Buffer:
+        """Record the buffer the read will use."""
+        buffer = originals["allocate_read_buffer"](size)
+        buffers.append(typ.cast("bytearray", buffer))
+        order.append("allocate")
+        return buffer
 
-    monkeypatch.setattr(state, "_wait_for_overlapped", failing_wait)
+    def read(handle_: object, buffer: object, overlapped: object) -> tuple[int, object]:
+        """Issue the pending read and record it."""
+        order.append("read")
+        return originals["read_file"](handle_, buffer, overlapped)
+
+    def cancel(handle_: object, overlapped: object) -> None:
+        """Record the cancellation request."""
+        order.append("cancel")
+        return originals["cancel_io"](handle_, overlapped)
+
+    def drain(handle_: object, overlapped: object) -> int:
+        """Record the drain and prove the buffer is still alive."""
+        order.append("drain")
+        [buffer] = buffers[-1:]
+        assert len(buffer) == 8, "the buffer was released before the drain"
+        return originals["get_overlapped_result"](handle_, overlapped)
+
+    def close(handle_: object) -> None:
+        """Record the event release."""
+        order.append("close")
+        return originals["close_handle"](handle_)
+
+    for name, replacement in (
+        ("allocate_read_buffer", allocate),
+        ("read_file", read),
+        ("cancel_io", cancel),
+        ("get_overlapped_result", drain),
+        ("close_handle", close),
+    ):
+        monkeypatch.setattr(backend, name, replacement)
+
+    monkeypatch.setattr(state, "_wait_for_overlapped", _raise_wait_failure)
 
     with pytest.raises(OSError, match="wait failed"):
         state._read_chunk(handle, time.monotonic() + 5.0, 8)
 
-    assert file_fake.cancelled == [handle], (
-        "the pending read was released without a cancel and drain"
+    assert order == ["allocate", "read", "cancel", "drain", "close"], (
+        "the pending read was not cancelled and drained before release"
     )
+    assert file_fake.cancelled == [handle], "the pending read was not cancelled"
 
 
 def test_read_setup_expiry_refuses_to_issue_the_read(
