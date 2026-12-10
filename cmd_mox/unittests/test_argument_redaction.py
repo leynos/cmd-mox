@@ -186,6 +186,7 @@ def test_domain_module_load_does_not_import_argument_redaction() -> None:
         "path = pathlib.Path('cmd_mox/domain.py')\n"
         "spec = importlib.util.spec_from_file_location('isolated_domain', path)\n"
         "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
         "spec.loader.exec_module(module)\n"
         "assert 'cmd_mox._argument_redaction' not in sys.modules\n"
     )
@@ -230,6 +231,10 @@ def test_domain_module_load_does_not_import_argument_redaction() -> None:
             ("https://example.invalid/?page=1;token=opaque",),
             ("https://example.invalid/?page=1;token=<redacted>",),
         ),
+        (
+            ("https://example.invalid/?flag;credentials=opaque",),
+            ("https://example.invalid/?flag;credentials=<redacted>",),
+        ),
         (("PGPASSWORD=opaque",), ("PGPASSWORD=<redacted>",)),
         (("--auth-config=opaque",), ("--auth-config=<redacted>",)),
         (
@@ -249,6 +254,7 @@ def test_domain_module_load_does_not_import_argument_redaction() -> None:
         "url-percent-encoded-query",
         "url-semicolon-value",
         "url-semicolon-later-key",
+        "url-semicolon-leading-flag",
         "embedded-assignment",
         "auth-config-option",
         "safe-near-miss",

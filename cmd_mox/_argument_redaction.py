@@ -112,7 +112,10 @@ def _iter_query_segment_spans(
         yield equals + 1, end
         return
 
-    part_start = equals + 1
+    # Start at the segment start, not after the primary ``=``: a leading
+    # ``flag;credentials=value`` has no value for the combined primary key,
+    # and ``credentials`` must still be examined as its own parameter.
+    part_start = start
     while part_start <= end:
         semicolon = arg.find(";", part_start, end)
         part_end = end if semicolon < 0 else semicolon
