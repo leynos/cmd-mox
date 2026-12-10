@@ -8,13 +8,19 @@ import typing as typ
 
 import hypothesis.strategies as st
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 
 from cmd_mox.record.fixture import FixtureFile
 from cmd_mox.unittests._fixture_helpers import fixture_with_rule, sample_fixture
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
+
+#: Legacy components may contain any Unicode character except a dot, which
+#: would introduce a third component and exercise the SemVer rule instead.
+_LEGACY_COMPONENT_TEXT = st.text(
+    alphabet=st.characters(blacklist_characters="."), max_size=20
+)
 
 
 def _assert_normalized_to_v1(result: FixtureFile) -> None:
@@ -412,6 +418,31 @@ def test_canonical_and_legacy_versions_round_trip(
 
     assert _parse_version(f"{major}.{minor}.{patch}") == (major, minor, patch)
     assert _parse_version(f"{major}.{minor}") == (major, minor, 0)
+
+
+@given(major=_LEGACY_COMPONENT_TEXT, minor=_LEGACY_COMPONENT_TEXT)
+@example("+1", "0")
+@example("1_0", "0")
+@example("\u0661", "0")
+@example(" 1", "0")
+def test_legacy_two_component_versions_accept_only_ascii_decimals(
+    major: str, minor: str
+) -> None:
+    """Legacy parsing accepts two ASCII decimals after stripping outer space."""
+    from cmd_mox.record.fixture import _parse_version
+
+    version = f"{major}.{minor}"
+    parts = version.strip().split(".")
+
+    if all(part.isascii() and part.isdecimal() for part in parts):
+        expected = (int(parts[0]), int(parts[1]), 0)
+        assert _parse_version(version) == expected
+        assert _parse_version(f"  {version}  ") == expected
+    else:
+        with pytest.raises(ValueError, match="Invalid"):
+            _parse_version(version)
+        with pytest.raises(ValueError, match="Invalid"):
+            _parse_version(f"  {version}  ")
 
 
 @given(component=st.integers(min_value=0, max_value=10**12))
