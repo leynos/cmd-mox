@@ -1398,8 +1398,12 @@ with IPCServer(socket_path, handlers=handlers):
 Providing `passthrough_handler=` to `IPCHandlers` intercepts passthrough
 completions in the same fashion. When no callbacks are supplied the server
 keeps its default echo behaviour, so existing code continues to work unchanged.
-On Unix, the server selects its threaded socket base when the backend first
-starts and caches a successful selection for the process lifetime. It prefers
+An exception raised by either callback reaches the caller unchanged: the
+failure response carries its message and the dispatch record reports its class
+as `error_category`. See
+[Passthrough handler failures](users-guide.md#passthrough-handler-failures). On
+Unix, the server selects its threaded socket base when the backend first starts
+and caches a successful selection for the process lifetime. It prefers
 `socketserver.ThreadingUnixStreamServer` and falls back to combining
 `socketserver.UnixStreamServer` with `socketserver.ThreadingMixIn`. If neither
 class is available, starting the Unix server raises `RuntimeError`; the failed

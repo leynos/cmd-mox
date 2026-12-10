@@ -27,6 +27,7 @@ from cmd_mox.ipc import (
     invoke_server,
     report_passthrough_result,
 )
+from tests.helpers.ipc_dispatch import dispatch_events
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -198,3 +199,37 @@ def test_named_pipe_server_handler_error(
     assert "handler failed" in response.stderr, "Assertion failed"
     assert isinstance(response.stdout, str), "stdout must be a string"
     assert not response.stdout, "Assertion failed"
+
+
+def test_named_pipe_server_passthrough_handler_error(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Passthrough exceptions keep their class over the named pipe."""
+    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    socket_path = tmp_path / "ipc.sock"
+
+    def failing_handler(_result: PassthroughResult) -> Response:
+        """Raise ValueError so the server must convert it into a response."""
+        raise ValueError("boom")
+
+    with NamedPipeServer(
+        socket_path,
+        timeout=1.0,
+        handlers=IPCHandlers(passthrough_handler=failing_handler),
+    ):
+        monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(socket_path))
+        result = PassthroughResult(
+            invocation_id="123",
+            stdout="out",
+            stderr="err",
+            exit_code=0,
+        )
+        response = report_passthrough_result(result, timeout=1.0)
+
+    assert response.exit_code == 1, "A failure must exit non-zero"
+    assert response.stderr == "boom", "The message must reach the shim unchanged"
+    assert not response.stdout, "A failure must not emit stdout"
+    [event] = dispatch_events(caplog)
+    assert event["error_category"] == "ValueError", "Real exception class lost"

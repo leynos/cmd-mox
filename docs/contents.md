@@ -11,6 +11,9 @@
   bounded shim stdin and IPC waits in the next minor release.
 - [IPC Payload Migration Note](./ipc-payload-migration-note.md): Replace
   removed payload conversion methods before upgrading.
+- [Passthrough Handler Error Migration Note](./passthrough-handler-error-migration-note.md):
+  Stop matching the wrapped passthrough error and read the real exception class
+  from dispatch records.
 - [Expectation Count Migration Note](./expectation-count-migration-note.md):
   Replace invalid `times()` counts and update explicitly counted spies.
 - [Fixture Schema Migration Note](./fixture-schema-migration-note.md): Prepare
