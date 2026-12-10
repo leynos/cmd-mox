@@ -57,10 +57,13 @@ combines them with `body_failed`. The exception thrown through the fixture wins
 over the stashed one because it is the object that will propagate. The manager
 suppresses a verification error only when a body or call-stage failure already
 exists and controller cleanup succeeds, preserving the original failure. In
-that branch it attaches the shared
+that branch it attempts to attach the shared
 `cmd_mox.errors.add_verification_failure_note()` note,
-`cmd-mox verification also failed: ...`, to the retained exception. Cleanup
-errors remain visible as teardown failures and leave the exception unannotated.
+`cmd-mox verification also failed: ...`, to the retained exception. Attachment
+is best-effort: an exception whose type blocks `__notes__` assignment, such as
+a frozen dataclass exception, keeps propagating without the note, with the
+attachment failure recorded at debug level. Cleanup errors remain visible as
+teardown failures and leave the exception unannotated.
 
 The note text, and the controller's `WARNING` log for the same condition,
 include the verification error's message. That message can echo command

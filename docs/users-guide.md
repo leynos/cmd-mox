@@ -599,16 +599,19 @@ error; under the fixture, the same failure is reported during teardown.
 ### The automatic lifecycle
 
 By default the `cmd_mox` fixture enters replay before the test body and
-verifies during teardown. If both the test body and verification fail, the
-body exception remains primary: the verification error is suppressed, attached
-to the original exception as a `cmd-mox verification also failed: ...` note,
-and shown in the failure report as a `cmd_mox verification` teardown section
-when `--show-capture` permits report sections.
-An interrupt such as `KeyboardInterrupt`, or an xdist worker's `SystemExit`, is
-recorded as a test failure and re-raised once cleanup has run, so shims and
-sockets never leak. If verification also fails but cleanup succeeds, teardown
-follows the same policy for interrupts: it annotates the original interrupt and
-preserves it, while cleanup failures remain reportable.
+verifies during teardown. If both the test body and verification fail and
+controller cleanup succeeds, the body exception remains primary: the
+verification error is suppressed and shown in the failure report as a
+`cmd_mox verification` teardown section when `--show-capture` permits report
+sections. It is also attached to the original exception as a
+`cmd-mox verification also failed: ...` note when the exception type accepts
+notes; an exception that rejects them keeps its primary error and the report
+section. An interrupt such as `KeyboardInterrupt`, or an xdist worker's
+`SystemExit`, is recorded as a test failure and re-raised once cleanup has run,
+so shims and sockets never leak. If verification also fails but cleanup
+succeeds, teardown follows the same policy for interrupts: it annotates the
+original interrupt when the exception type accepts notes, and preserves it,
+while cleanup failures remain reportable.
 
 ### Manual lifecycle
 
@@ -733,8 +736,9 @@ If the block raises, or an interrupt arrives during replay, CmdMox stops the
 IPC server, removes the shim directory, and restores `PATH` before the original
 error propagates. Verification still runs on exit; if it also fails while the
 block is already raising, the body exception stays primary: the verification
-failure is attached to it as a `cmd-mox verification also failed: ...` note and
-logged at `WARNING` by the `cmd_mox.controller` logger.
+failure is attached to it as a `cmd-mox verification also failed: ...` note
+when the exception type accepts notes, and logged at `WARNING` by the
+`cmd_mox.controller` logger.
 
 ### Controller options
 
@@ -743,9 +747,9 @@ The `CmdMox` constructor takes keyword-only options:
 - `verify_on_exit` (default `True`) verifies when the `with` block ends. When
   both verification and the body fail, the body exception remains primary; the
   verification failure is attached to it as a
-  `cmd-mox verification also failed: ...` note and logged at `WARNING` by the
-  `cmd_mox.controller` logger. With `False`, call `verify()` explicitly before
-  leaving the block.
+  `cmd-mox verification also failed: ...` note when the exception type accepts
+  notes, and logged at `WARNING` by the `cmd_mox.controller` logger. With
+  `False`, call `verify()` explicitly before leaving the block.
 - `max_journal_entries` (default unbounded) caps the diagnostic journal; the
   oldest entries are dropped first. Verification keeps its own record, so the
   cap never weakens it, but the memory saving applies mainly to stub calls.
