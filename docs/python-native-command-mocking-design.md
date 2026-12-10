@@ -3226,8 +3226,8 @@ spy = cmd_mox.spy("git").replay("fixtures/git_clone.json", strict=False)
 ```
 
 Until the concrete scrubber lands, supply any object that implements
-`scrub(recording) -> RecordedInvocation`; see the usage guide's
-[recording section](./usage-guide.md#automatic-recording-with-record).
+`scrub(recording) -> RecordedInvocation`; see the user's guide's
+[recording section](./users-guide.md#record-with-record).
 
 Recordings written through `.record()` carry the real command's wall-clock
 duration as an integer number of milliseconds. The passthrough coordinator

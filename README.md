@@ -126,10 +126,12 @@ ______________________________________________________________________
 - **Record and replay** – save real interactions to versioned JSON fixtures,
   then replay them deterministically ([record and replay][guide-record]).
 - **Automatic lifecycle** – the pytest fixture starts and verifies each test
-  for you, and isolates parallel `pytest-xdist` workers
-  ([lifecycle][guide-lifecycle]).
-- **Careful diagnostics** – failure messages mask secrets such as `*_TOKEN`
-  values while keeping the key visible ([troubleshooting][guide-troubleshoot]).
+  for you, isolates parallel `pytest-xdist` workers, and can fail a mismatched
+  call on the spot ([lifecycle][guide-lifecycle]).
+- **Careful diagnostics** – failure messages mask secrets in environment
+  variables and command arguments, such as `*_TOKEN` values and `--password`
+  options, while keeping the names visible
+  ([troubleshooting][guide-troubleshoot]).
 
 ______________________________________________________________________
 
@@ -187,7 +189,7 @@ not resolve, so every link to a repository file is absolute. -->
 [guide-lifecycle]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#control-the-lifecycle
 [guide-troubleshoot]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#troubleshooting
 [migration]: https://github.com/leynos/cmd-mox/blob/main/docs/v0-3-0-migration-guide.md
-[changelog]: https://github.com/leynos/cmd-mox/blob/main/docs/CHANGELOG.md
+[changelog]: https://github.com/leynos/cmd-mox/blob/main/CHANGELOG.md
 [shellmock]: https://github.com/leynos/cmd-mox/blob/main/docs/shellmock-migration-guide.md
 [roadmap]: https://github.com/leynos/cmd-mox/blob/main/docs/roadmap.md
 [developers]: https://github.com/leynos/cmd-mox/blob/main/docs/developers-guide.md

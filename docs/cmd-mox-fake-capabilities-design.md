@@ -30,8 +30,8 @@ This design separates implementation helpers from future public APIs:
   behaviour remains intact.
 - `JsonStateStore`, `SubcommandRouter`, and filesystem side-effect helpers are
   candidate public APIs. They should first ship as explicitly provisional
-  exports or documented examples. They become stable only after the usage guide
-  names them as public API and assigns compatibility guarantees.
+  exports or documented examples. They become stable only after the user's
+  guide names them as public API and assigns compatibility guarantees.
 - Exception classes named in this design are stable once exported from the
   public package namespace. Internal call sites may still wrap or chain lower
   level operating-system exceptions.

@@ -52,9 +52,9 @@ The same requirement keeps working once 0.3.0 itself is released.
 
 PyPI carries both a wheel and a source distribution. GitHub Releases attach the
 same files together with their provenance bundle; see
-[ADR 003](adr-003-release-pipeline.md) for how releases are built. On Windows
-the package also installs `pywin32`, which provides the named-pipe transport
-the shims use there.
+[ADR 003](adrs/adr-0003-release-pipeline.md) for how releases are built. On
+Windows the package also installs `pywin32`, which provides the named-pipe
+transport the shims use there.
 
 ### Enable the pytest plugin
 
@@ -183,21 +183,25 @@ is what a process receives.
 
 ### Flexible arguments with comparators
 
-`with_matching_args(*comparators)` takes one comparator per argument, again
-excluding the program name. A comparator is any callable that takes the
-argument string and returns `True` on a match. CmdMox ships six:
+`with_matching_args(*matchers)` takes one matcher per argument, again excluding
+the program name. Each matcher is either a literal string, which must match
+exactly, or a comparator: any callable that takes the argument string and
+returns `True` on a match. Literals and comparators mix freely. CmdMox ships
+six comparators:
 
 - `Any()` matches any single argument.
 - `IsA(typ)` matches when `typ(argument)` succeeds, so `IsA(int)` matches
   `"42"`. The argument itself stays a string.
-- `Regex(pattern)` matches when `re.search` finds the pattern.
+- `Regex(pattern)` matches when `re.search` finds the pattern. The search is
+  unanchored, so use `^` and `$` to require a full match.
 - `Contains(substring)` matches when the substring is present.
 - `StartsWith(prefix)` matches when the argument begins with the prefix.
 - `Predicate(func)` wraps any callable and uses its truthiness.
 
-Every position needs a comparator. A plain string is not treated as a literal
-and never matches, so pin a fixed argument with `Regex(r"^clone$")` or a
-`Predicate`.
+Any other value, such as an integer, raises `ExpectationConfigurationError`
+when the expectation is configured, naming the zero-based position and the
+value's type. When every argument is a literal, `with_args()` says the same
+thing more plainly.
 
 <!-- tested-example: guide-comparators -->
 
@@ -217,11 +221,11 @@ def run(*argv: str) -> str:
 
 
 def test_comparators(cmd_mox):
-    cmd_mox.mock("git").with_matching_args(Regex(r"^clone$"), Any()).returns()
+    cmd_mox.mock("git").with_matching_args("clone", Any()).returns()
     cmd_mox.mock("curl").with_matching_args(
         StartsWith("--header=User-Agent:"), Contains("example.com")
     ).returns(stdout="ok")
-    cmd_mox.mock("head").with_matching_args(Regex(r"^-n$"), IsA(int)).returns()
+    cmd_mox.mock("head").with_matching_args("-n", IsA(int)).returns()
     cmd_mox.mock("wc").with_matching_args(Predicate(lambda arg: arg.endswith(".txt"))).returns()
 
     run("git", "clone", "https://example.com/repo.git")
@@ -233,7 +237,8 @@ def test_comparators(cmd_mox):
 ### Standard input
 
 `with_stdin(data)` matches the text the command receives on standard input,
-either exactly (a string) or with a predicate `Callable[[str], bool]`:
+either exactly (a string) or with a predicate. The predicate's result is
+treated as true or false, and a predicate that raises counts as a non-match:
 
 <!-- tested-example: guide-stdin -->
 
@@ -265,9 +270,11 @@ details.
 ### Extra environment variables
 
 `with_env(mapping)` adds variables to the environment the double sees. The
-values appear in `Invocation.env` for handlers and spies, and are passed to the
-real command in passthrough mode. The test process's own `os.environ` is left
-alone.
+values appear in `Invocation.env`, which is where handlers and spies read them;
+canned responses carry them in their response environment, and passthrough
+commands receive them as an overlay on the real command's environment. CmdMox
+never writes them into the test process's own `os.environ`, so a handler that
+reads `os.environ` sees nothing injected.
 
 <!-- tested-example: guide-env -->
 
@@ -289,14 +296,21 @@ def test_with_env_reaches_the_handler(cmd_mox):
 ```
 
 If the calling process already sets one of those variables to a different
-value, the invocation fails with an error naming the conflicting keys rather
-than silently picking one.
+value, the invocation fails at once with `UnexpectedCommandError` naming the
+conflicting keys, rather than silently picking one.
 
 ### Call counts and order
 
 Mocks expect exactly one call unless told otherwise. `times(count)` changes
-that, and `in_order()` requires a mock's calls to happen in the order the
-ordered mocks were declared. `any_order()` restores the default.
+that; its alias `times_called(count)` reads better on spies. `count` must be a
+non-negative `int`: a `bool`, `float`, string, or `None` raises `TypeError`,
+and a negative number raises `ValueError`, as soon as the expectation is
+configured. `times(0)` means the command must not run at all.
+
+Expectations are unordered by default. `in_order()` adds an expectation to the
+ordered sequence, so its calls must happen in the order the ordered doubles
+were created, and `any_order()` takes it out again. An ordered `times(n)`
+expectation occupies `n` consecutive places in the sequence.
 
 <!-- tested-example: guide-counts-and-order -->
 
@@ -321,9 +335,36 @@ def test_build_then_upload_twice(cmd_mox):
     assert [call.command for call in cmd_mox.journal] == ["make", "twine", "twine"]
 ```
 
-Counts and ordering are enforced for mocks only. `times()` and its alias
-`times_called()` are accepted on spies, but verification does not check them,
-so assert on a spy's `call_count` instead.
+What verification enforces depends on the double:
+
+- **Mocks:** the count (one by default) and, when ordered, the order.
+- **Spies:** nothing by default, so a spy stays an observer. Setting
+  `times()` or `times_called()` explicitly makes verification enforce that
+  count, and `in_order()` enforces the spy's place in the sequence (one call,
+  unless a count says otherwise).
+- **Stubs:** never counted, though an `in_order()` stub still takes its place
+  in the sequence.
+
+`double.in_order()` and `double.expectation.in_order()` set the same flag, as
+do the two `any_order()` forms. Count and order failures are reported by
+`verify()`, not at the moment of the call.
+
+<!-- tested-example: guide-counted-spy -->
+
+```python
+import shutil
+import subprocess
+
+
+def test_counted_spy_and_forbidden_command(cmd_mox):
+    notify = cmd_mox.spy("notify-send").returns().times_called(2)
+    cmd_mox.mock("rm").times(0)  # verification fails if rm runs at all
+
+    for message in ("build started", "build finished"):
+        subprocess.run([shutil.which("notify-send"), message], check=True)
+
+    assert [call.args for call in notify.invocations] == [["build started"], ["build finished"]]
+```
 
 ### One expectation per command
 
@@ -364,8 +405,9 @@ passthrough or encode at the boundary (base64, for example).
 ### Handlers
 
 `runs(handler)` calls a Python function for each invocation. The handler
-receives an `Invocation`, whose `args` attribute is a `list[str]`, and returns
-either a `(stdout, stderr, exit_code)` tuple or a `Response`:
+receives an `Invocation`, whose `args` attribute is a `list[str]` and whose
+`env` carries any `with_env()` values, and returns either a
+`(stdout, stderr, exit_code)` tuple or a `Response`:
 
 <!-- tested-example: guide-handler -->
 
@@ -484,14 +526,24 @@ def test_spy_assertions(cmd_mox):
     assert curl.invocations[0].stdin == "payload"
 ```
 
-These helpers are available on spies only, and raise `AssertionError` with a
-description of the mismatch.
+On a spy, an unmet expectation raises `AssertionError` with a description of
+the mismatch. Calling one of these helpers on a stub or mock is a usage mistake
+rather than a failed assertion, so it raises `TypeError` instead.
+
+Mocks and spies record each call in `invocations`; stubs do not. That rule is
+the same however the call was answered, including from a replay fixture.
+
+`CommandDouble` is a plain class with `__slots__`, so a misspelt method such as
+`assert_caled()` raises `AttributeError` straight away, and doubles do not
+support weak references.
 
 ### The journal
 
 `cmd_mox.journal` is a `collections.deque` of every `Invocation` seen during
-replay, across all doubles, in the order they happened. It is handy for
-debugging and for checking an overall sequence:
+replay, across all doubles, in the order they happened. It is a diagnostic
+view: verification keeps its own record, so changing or trimming the journal
+never changes what `verify()` reports. It is handy for debugging and for
+checking an overall sequence:
 
 <!-- tested-example: guide-journal -->
 
@@ -591,6 +643,62 @@ def test_manual_lifecycle(cmd_mox):
 Calling `replay()` again while already replaying does nothing. Calling it after
 `verify()` raises `LifecycleError`, as does any other out-of-order transition.
 
+### Fail fast on a mismatched mock call
+
+By default a mock answers every call with its configured response, even one
+whose arguments or standard input cannot match its expectation, and `verify()`
+reports the mismatch afterwards. That keeps the test body running to its own
+assertions, but the code under test may carry on with an answer meant for a
+different call.
+
+Fail-fast mode rejects such a call where it happens: the command exits with
+status `1`, prints nothing on standard output, and writes a diagnostic such as
+`No mock expectation matches: git push (arguments ['push'] != ['status'])` to
+standard error. The call is still recorded, so `verify()` reports it too. Only
+mismatches that need no callback are rejected early: literal argument
+inequality, the wrong number of arguments, unequal literal matchers, and
+literal standard-input inequality. Predicates, regular expressions, environment
+constraints, counts, and ordering stay verification-time checks, so a call that
+might still match is never rejected. Stubs and spies are unaffected.
+
+Turn it on with any of these switches; as with the lifecycle switches, the most
+specific one wins:
+
+- `@pytest.mark.cmd_mox(fail_fast=True)` on a test.
+- `{"fail_fast": True}` as an indirect `cmd_mox` fixture parameter (a
+  dictionary may combine `auto_lifecycle` and `fail_fast`; a dictionary with
+  neither key raises `TypeError`).
+- `--cmd-mox-fail-fast` or `--no-cmd-mox-fail-fast` on the command line.
+- `cmd_mox_fail_fast = true` in the pytest configuration file.
+- `CmdMox(fail_fast=True)` outside pytest.
+
+<!-- tested-example: guide-fail-fast -->
+
+```python
+import shutil
+import subprocess
+
+import pytest
+
+from cmd_mox import CmdMox, UnexpectedCommandError
+
+with pytest.raises(UnexpectedCommandError):
+    with CmdMox(fail_fast=True) as mox:
+        mox.mock("git").with_args("status").returns(stdout="clean\n")
+        mox.replay()
+        push = subprocess.run(
+            [shutil.which("git"), "push"], capture_output=True, text=True, stdin=subprocess.DEVNULL
+        )
+
+assert push.returncode == 1
+assert push.stdout == ""
+assert "No mock expectation matches" in push.stderr
+```
+
+A `with_env()` conflict, where the caller already supplies a different value
+for an injected variable, always fails at call time, whether or not fail-fast
+is on.
+
 ### Without pytest: the context manager
 
 `CmdMox` is also a context manager, for scripts and other test runners. Inside
@@ -626,8 +734,14 @@ The `CmdMox` constructor takes keyword-only options:
 
 - `verify_on_exit` (default `True`) verifies when the `with` block ends. With
   `False`, call `verify()` explicitly before leaving the block.
-- `max_journal_entries` (default unbounded) caps the journal; the oldest
-  entries are dropped first.
+- `max_journal_entries` (default unbounded) caps the diagnostic journal; the
+  oldest entries are dropped first. Verification keeps its own record, so the
+  cap never weakens it, but the memory saving applies mainly to stub calls.
+  With a cap, `in_order()` must be applied to a stub before its first call;
+  applying it later raises `ExpectationConfigurationError`.
+- `fail_fast` (default `False`) rejects mismatched mock calls at call time, as
+  described in
+  [Fail fast on a mismatched mock call](#fail-fast-on-a-mismatched-mock-call).
 - `environment` accepts a prepared `EnvironmentManager`, which exposes the
   shim directory (see
   [Point a tool at a shim by absolute path](#point-a-tool-at-a-shim-by-absolute-path)).
@@ -635,7 +749,8 @@ The `CmdMox` constructor takes keyword-only options:
   messages.
 
 The pytest fixture manages these itself: it verifies through the plugin rather
-than `verify_on_exit`, and does not expose the others.
+than `verify_on_exit`, offers `fail_fast` through the switches above, and does
+not expose the others.
 
 ## Run commands the way the code does
 
@@ -819,36 +934,50 @@ assert (recording.command, recording.args, recording.stdout) == ("greet", ["-c",
 
 - `scrubber`: an object with a `scrub(recording) -> RecordedInvocation`
   method, applied to each recording before it is saved.
-- `env_allowlist`: environment variable names to save even when the filter
-  below would drop them.
+- `env_allowlist`: environment variable names to keep in every recording, even
+  when the filter below would drop them. A name is kept only when it is set,
+  and never when it is one of CmdMox's own variables.
 
 Calling `record()` without `passthrough()` first raises `ValueError`.
+
+Each recording also carries the call's wall-clock duration in `duration_ms`, in
+whole milliseconds. It runs from the moment CmdMox hands the call to the real
+command until the result comes back, so it includes a little IPC overhead. The
+value is descriptive only: replay and matching ignore it.
 
 ### Decide what a recording keeps
 
 Each recording stores the command, arguments, standard input, output, exit
-status, a timestamp, and a filtered subset of the environment (`env_subset`).
-Durations are not measured by `.record()`, so `duration_ms` is `0` in fixtures
-it writes. The environment filter works like this:
+status, a timestamp, the duration, and a filtered subset of the environment
+(`env_subset`). Fixtures are meant to be committed, so the filter keeps only a
+small, portable subset, applying these rules in order:
 
-- CmdMox's own variables (`CMOX_*` and `CMD_MOX_*`) are never saved.
-- Names listed in `env_allowlist` are always saved.
-- `PATH`, `HOME`, `USER`, `SHELL`, `SSH_AUTH_SOCK`, and `GPG_AGENT_INFO` are
-  dropped.
-- Sensitive names are dropped: any name containing `SECRET`, `TOKEN`,
-  `API_KEY`, or `PASSWORD`, and any name with a segment such as `KEY`, `PASS`,
-  `PWD`, `PASSPHRASE`, `CREDENTIAL`, or `AUTH_CONFIG` (so `GITHUB_KEY`,
-  `DB_PWD`, and `DOCKER_AUTH_CONFIG` are all dropped).
-- For `git`, `aws`, `docker`, `npm`, `pip`, `cargo`, `go`, and `rustc`, only
-  variables with that tool's prefix (`GIT_`, `AWS_`, and so on) are kept.
-- **For any other command, every remaining variable is kept.**
+1. **CmdMox's own variables are never saved.** `CMOX_*` and `CMD_MOX_*` are
+   dropped even when allowlisted or requested.
+2. **Requested variables are kept.** A name on `env_allowlist`, or one the
+   double sets with `.with_env()`, is saved whenever it is set, even if its
+   name looks sensitive.
+3. **System and sensitive variables are dropped.** `PATH`, `HOME`, `USER`,
+   `SHELL`, `SSH_AUTH_SOCK`, and `GPG_AGENT_INFO` go, as does any name that
+   contains `SECRET`, `TOKEN`, `API_KEY`, or `PASSWORD`, or has a segment such
+   as `KEY`, `PASS`, `PWD`, `PASSPHRASE`, `CREDENTIAL`, or `AUTH_CONFIG` (so
+   `GITHUB_KEY`, `DB_PWD`, and `DOCKER_AUTH_CONFIG` are all dropped).
+4. **Known tools keep their own variables.** `git`, `aws`, `docker`, `npm`,
+   `pip`, `cargo`, and `rustc` keep variables with their prefix (`GIT_*`,
+   `AWS_*`, and so on). `go` keeps an exact list of Go's documented variables
+   (`GOPATH`, `GOFLAGS`, `GOOS`, and the rest), because a bare `GO` prefix
+   would also catch names such as `GOOGLE_CLOUD_PROJECT`. The command name must
+   match exactly (ignoring case), so `/usr/bin/git` and `git.exe` count as
+   unfamiliar commands.
+5. **Everything else is dropped.** An unfamiliar command records no variables
+   that were not requested, so host names, user paths, and session identifiers
+   held in the environment stay out of the fixture.
 
-That last rule matters. A fixture recorded for an unfamiliar command can hold
-much of the recording machine's environment: host names, user paths, session
-identifiers. That is both a privacy risk and a portability problem, because
-strict replay (below) expects those values to be present again. Review fixtures
-before committing them, and prefer a scrubber that keeps only what the test
-needs:
+Two things still deserve a look before a fixture is committed. A variable
+requested with `.with_env()` is saved even when it holds a secret, and the
+filter covers only the environment: standard input, output, and error are saved
+exactly as the command saw and printed them. A scrubber can rewrite any field
+before the recording is saved:
 
 <!-- tested-example: guide-scrubber -->
 
@@ -865,15 +994,11 @@ from cmd_mox import CmdMox
 from cmd_mox.record import FixtureFile, RecordedInvocation
 
 
-class KeepOnlyLocale:
-    """Drop every recorded variable except LANG, and mask an access key."""
+class MaskAccessKeys:
+    """Hide AWS-style access key prefixes in recorded output."""
 
     def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
-        return dc.replace(
-            recording,
-            env_subset={key: value for key, value in recording.env_subset.items() if key == "LANG"},
-            stdout=recording.stdout.replace("AKIA", "****"),
-        )
+        return dc.replace(recording, stdout=recording.stdout.replace("AKIA", "****"))
 
 
 fixture_path = Path(tempfile.mkdtemp()) / "greet.json"
@@ -881,16 +1006,38 @@ os.environ["CMOX_REAL_COMMAND_greet"] = sys.executable
 os.environ["LANG"] = "C.UTF-8"
 
 with CmdMox() as mox:
-    mox.spy("greet").passthrough().record(fixture_path, scrubber=KeepOnlyLocale())
+    mox.spy("greet").passthrough().record(fixture_path, scrubber=MaskAccessKeys(), env_allowlist=["LANG"])
     mox.replay()
     subprocess.run(
         [shutil.which("greet"), "-c", "print('AKIA1234')"], capture_output=True, stdin=subprocess.DEVNULL
     )
 
 (recording,) = FixtureFile.load(fixture_path).recordings
-assert recording.env_subset == {"LANG": "C.UTF-8"}
+assert recording.env_subset == {"LANG": "C.UTF-8"}  # only the allowlisted variable
 assert recording.stdout == "****1234\n"
 ```
+
+Strict replay (below) expects every saved `env_subset` pair to be present
+again, so keeping the subset small is also what lets a fixture recorded on one
+machine replay on another or in CI.
+
+### Saving fixtures safely
+
+Fixtures are saved atomically on POSIX: CmdMox writes a hidden temporary file
+beside the fixture, flushes it, and renames it into place, so a reader sees
+either the old fixture or the new one, never half of either. If the save fails
+before the rename, the previous fixture is left byte-for-byte intact. A failed
+save raises an `OSError` whose message names the file and the stage that
+failed; its `target_replaced` attribute says whether the old fixture had
+already been replaced. On Windows the replacement is a single metadata
+operation, though not documented as atomic.
+
+New fixtures are created owner-only (`0o600`) on POSIX whatever the umask,
+because they can hold environment values and command output; Git records only
+the execute bit, so committed fixtures are unaffected. Fixture bytes always use
+LF line endings. A process killed outright mid-save can leave one hidden
+`.*.tmp` file beside the fixture, so adding `.*.tmp` to `.gitignore` is a good
+idea.
 
 ### The fixture file format
 
@@ -925,9 +1072,20 @@ Fixtures are versioned JSON. This is a complete, minimal fixture:
 }
 ```
 
-The metadata may also carry `test_module` and `test_function` when they are
-known. `version` follows `MAJOR.MINOR.PATCH`; see
+Loading is strict. Every key shown above is required, except
+`metadata.test_module`, `metadata.test_function`, and a scrubbing rule's
+`description`, which may be missing or `null`. Values are checked rather than
+coerced: integers must be integers, `args` must be a list of strings, and
+`env_subset` must map strings to strings. A malformed fixture raises
+`ValueError` naming the path that failed, for example
+`Invalid fixture schema: recordings[0].stdout: expected str, got NoneType`.
+Unknown keys are ignored. `version` follows `MAJOR.MINOR.PATCH`; see
 [Schema versions](#schema-versions).
+
+Fixtures are read and written as UTF-8 whatever the locale, and a leading byte
+order mark is accepted. The writer escapes non-ASCII text, so the files it
+produces are pure ASCII. A fixture edited by hand in another encoding, such as
+`cp1252`, must be converted to UTF-8 first.
 
 ### Replay with `.replay()`
 
@@ -955,7 +1113,7 @@ RECORDING = {
     "stderr": "",
     "exit_code": 0,
     "timestamp": "2026-11-18T10:30:01+00:00",
-    "duration_ms": 0,
+    "duration_ms": 12,
 }
 METADATA = {
     "created_at": "2026-11-18T10:30:00+00:00",
@@ -967,7 +1125,8 @@ METADATA = {
 
 def test_replay_answers_from_the_fixture(cmd_mox, tmp_path):
     fixture_path = tmp_path / "git.json"
-    fixture_path.write_text(json.dumps({"version": "1.0.0", "metadata": METADATA, "recordings": [RECORDING]}))
+    fixture = {"version": "1.0.0", "metadata": METADATA, "recordings": [RECORDING], "scrubbing_rules": []}
+    fixture_path.write_text(json.dumps(fixture))
     git = cmd_mox.spy("git").replay(fixture_path)
 
     result = subprocess.run([shutil.which("git"), "status", "--short"], capture_output=True, text=True)
@@ -994,13 +1153,17 @@ as timestamps or random identifiers.
 
 When a call matches no recording, strict mode fails the command (exit status
 `1`, with `No fixture recording matches: <command> <args>` on stderr); fuzzy
-mode falls back to the spy's own configuration.
+mode falls back to the spy's own configuration. A strict miss is not recorded
+anywhere, so `verify()` says nothing about it: a test that only calls
+`verify()` will not notice the miss, while one that checks the command's exit
+status will. (Making `verify()` report such misses is roadmap item 12.2.7.)
 
 When several unused recordings match, CmdMox picks one deterministically. In
 fuzzy mode it prefers an exact standard-input match first. In both modes it
 then prefers more matching environment pairs, then a larger `env_subset`, then
-the lowest `sequence`. Each recording answers at most one call, so two
-identical recordings answer two identical calls in order.
+the lowest `sequence`, and finally the earliest position in the file. Each
+recording answers at most one call, so two identical recordings answer two
+identical calls in order.
 
 ### Every recording must be used
 
@@ -1046,12 +1209,22 @@ assert response is not None and response.stdout == "clean\n"
 replayer.verify_all_consumed()  # passes: allow_unmatched tolerates the unused "git log"
 ```
 
-- `RecordingSession(fixture_path, *, scrubber=None, env_allowlist=None)`
+- `RecordingSession(fixture_path, *, scrubber=None, env_allowlist=None, command_filter=None)`
   follows `start()`, then any number of
-  `record(invocation, response, *, duration_ms=0)` calls, then `finalize()`,
-  which writes the file and returns the `FixtureFile`. Calling `finalize()`
-  again returns the same object; recording before `start()` or after
-  `finalize()` raises `LifecycleError`.
+  `record(invocation, response, *, duration_ms=0, explicit_keys=None)` calls,
+  then `finalize()`, which writes the file and returns the `FixtureFile`.
+  `explicit_keys` names variables requested for that call, as `.with_env()`
+  does. Calling `finalize()` again returns the same object. Recording before
+  `start()` or after `finalize()`, or finalizing a session that never started,
+  raises `LifecycleError`, so an unstarted session cannot overwrite a fixture
+  with an empty one.
+- `command_filter` records only the named commands: a string or a list,
+  matched case-insensitively. `None` and `[]` both record everything.
+- A session may be shared between threads. Concurrent `finalize()` calls write
+  one fixture and return the same object. Scrubbers run outside the session's
+  lock, so a scrubber may call back into the session, but it must be
+  thread-safe when the session is shared. A scrubber that raises discards that
+  recording.
 - `ReplaySession(fixture_path, *, strict_matching=True, allow_unmatched=False)`
   needs `load()` before `match()` or `verify_all_consumed()`, and `load()` may
   be called once; both misuses raise `LifecycleError`. `match()` returns a
@@ -1061,10 +1234,13 @@ replayer.verify_all_consumed()  # passes: allow_unmatched tolerates the unused "
 
 `version` uses the numeric `MAJOR.MINOR.PATCH` form, with ASCII digits and no
 leading zeroes. The legacy two-part form `1.0`, written by pre-release builds,
-still loads and is normalized to `1.0.0`. `FixtureFile.load()` and
-`FixtureFile.from_dict()` migrate older fixtures automatically and tolerate
-minor and patch differences within a major version, ignoring unknown fields. A
-fixture with a higher major version and no migration path raises `ValueError`.
+still loads and is normalized to `1.0.0`; its parts must be plain ASCII digits,
+so signs, underscores, spaces, and non-ASCII digits are rejected. A fixture
+with no `version` at all is treated as a legacy document and migrated.
+`FixtureFile.load()` and `FixtureFile.from_dict()` migrate older fixtures
+automatically and tolerate minor and patch differences within a major version,
+ignoring unknown fields. A fixture with a higher major version and no migration
+path raises `ValueError`.
 
 <!-- tested-example: guide-schema-version -->
 
@@ -1080,6 +1256,7 @@ legacy = {
         "python_version": "3.12.7",
     },
     "recordings": [],
+    "scrubbing_rules": [],
 }
 
 assert FixtureFile.from_dict(legacy).version == "1.0.0"
@@ -1122,16 +1299,24 @@ On Windows:
   arguments and paths with spaces or metacharacters survive. Doubled carets
   (`^^`) in arguments are collapsed to one, so an argument that genuinely needs
   repeated carets arrives with a single caret.
-- Two command names that differ only in case are rejected with `ValueError`,
-  because their launchers would overwrite each other.
+- Two command names that differ only in case are rejected, because their
+  launchers would overwrite each other.
 - When the shim directory's path would exceed the classic `MAX_PATH` limit,
   CmdMox uses its short (8.3) alias.
-- The named-pipe transport bounds concurrent clients, message size, and
-  per-client read time.
+
+Registering a command while replay is already running creates its shim at once.
+A healthy shim is reused untouched: a live symbolic link to the shim script, or
+a Windows launcher whose bytes match what CmdMox would write. A dangling POSIX
+link is repaired. Anything else already at the shim's path raises
+`FileExistsError` instead of being overwritten, and a launcher that cannot be
+read raises `cmd_mox.shimgen.ShimInspectionError`.
 
 The package exports `is_supported()`, `unsupported_reason()`, and
-`skip_if_unsupported()` for code that wants to gate on platform support. All
-three current platforms are supported, so they report support everywhere today:
+`skip_if_unsupported()` for code that wants to gate on platform support (see
+[Platform helpers](#platform-helpers)). They classify the host against a table
+of unsupported platforms that is currently empty, so they report support
+everywhere today. Classification is not a capability check: a host can still
+lack a usable IPC transport.
 
 <!-- tested-example: guide-platform -->
 
@@ -1142,9 +1327,15 @@ assert cmd_mox.is_supported()
 assert cmd_mox.unsupported_reason() is None
 ```
 
-Setting `CMD_MOX_PLATFORM_OVERRIDE` (exported as `PLATFORM_OVERRIDE_ENV`)
-changes the platform these helpers evaluate. It does not change how shims or
-the IPC transport behave.
+The `CMD_MOX_PLATFORM_OVERRIDE` environment variable (exported as
+`PLATFORM_OVERRIDE_ENV`) and the helpers' `platform` argument are deprecated.
+They only ever changed this classification, never how shims are generated or
+which IPC transport is used, and each now emits a `DeprecationWarning`. To test
+an unsupported host, monkeypatch `cmd_mox.platform._UNSUPPORTED_PLATFORMS` with
+a `(prefix, reason)` entry; to inspect Windows launchers on another host
+without running them, patch `cmd_mox._path_utils.IS_WINDOWS`. The
+[design document](python-native-command-mocking-design.md#813-design-decisions-for-the-platform-override)
+records the decision.
 
 ## Troubleshooting
 
@@ -1172,9 +1363,14 @@ assert "Observed calls:\n  0 (expected 1)" in message
 
 A call with the wrong arguments is reported as an `UnexpectedCommandError`, with
 `Expected`, `Actual`, and a `Reason` such as
-`arguments ['push'] != ['status']`. Note that a mismatched call still gets the
-mock's configured answer while the test runs, so the code under test may carry
-on happily until verification reports the mismatch.
+`arguments ['push'] != ['status']`. Verification stops at the first mismatch it
+finds, so fix that one and rerun to reveal any others.
+
+By default a mismatched call still gets the mock's configured answer while the
+test runs, so the code under test may carry on until verification reports the
+problem, sometimes failing in a confusing way first. When that happens, turn on
+[fail-fast mode](#fail-fast-on-a-mismatched-mock-call)
+to see the mismatch where it occurs.
 
 ### A double records no invocations
 
@@ -1210,23 +1406,39 @@ unwind, so the exit follows the deadline closely rather than exactly.
   because a launcher filtered the environment or replay had not started.
 - `IPC error: ...` with another reason: the shim could not connect, or the
   exchange timed out.
-- A non-empty request that the test process cannot parse gets a short error
-  on stderr and exit status `1`. An empty connection, such as a readiness
-  probe, is treated as closed and gets no reply.
+- A non-empty request that the test process cannot parse or validate gets a
+  short error on stderr and exit status `1`. An empty connection, such as a
+  readiness probe, is treated as closed and gets no reply.
+- One IPC message may carry at most 8 MiB, and at most 64 shims are served at
+  once. A larger request, or a connection beyond the 64th, is closed without a
+  reply, so the shim fails with an `IPC error: ...` diagnostic; a later attempt
+  is admitted once a slot frees up.
 - If reporting a passthrough result fails, the shim keeps the real command's
   non-zero exit status.
 
 ### Sensitive values in diagnostics
 
-Messages from `UnexpectedCommandError`, verification failures, and spy
-assertions replace sensitive environment values with `***`, while keeping the
-variable name visible. The names treated as sensitive are the same as in
-[Decide what a recording keeps](#decide-what-a-recording-keeps), so
-`GITHUB_KEY`, `DB_PWD`, and `DOCKER_AUTH_CONFIG` are masked along with
-`*_SECRET`, `*_TOKEN`, `*_PASSWORD`, and `*_API_KEY`. Matching and recorded
-data are unchanged; only the message is masked. The `repr` of an `Invocation`
-uses `<redacted>` for the same keys. Formatting a `Response` or `Expectation`
-directly is not covered by this masking.
+Diagnostics replace sensitive values with `<redacted>` while keeping names
+visible, so a message still shows which variable or option differed. This covers
+`UnexpectedCommandError` messages, verification failures, spy assertions,
+replay misses and unused-recording reports, and the `repr` of an `Invocation`.
+
+- **Environment values** are masked when the variable's name looks sensitive,
+  using the same rules as
+  [Decide what a recording keeps](#decide-what-a-recording-keeps): `GITHUB_KEY`,
+  `DB_PWD`, and `DOCKER_AUTH_CONFIG` are masked along with `*_SECRET`,
+  `*_TOKEN`, `*_PASSWORD`, and `*_API_KEY`.
+- **Command arguments** are masked when they carry credentials: options and
+  headers such as `--token`, `--password`, `-u`, and `Authorization:`,
+  passwords in URLs, credential-named query parameters, and embedded
+  `KEY=value` assignments.
+
+Only the rendered message changes; matching, recording, and fixtures see the
+real values. Both checks are heuristics, so an unusual encoding can slip
+through, and formatting a `Response` or `Expectation` directly is not covered.
+Review diagnostics and fixtures before sharing them; the
+[design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics)
+lists what remains outside the guarantee.
 
 ## Use the IPC server directly
 
@@ -1264,28 +1476,66 @@ with EnvironmentManager() as env, Server(env.socket_path, handlers=IPCHandlers(h
 assert response.stdout == "handled git"
 ```
 
-Without a `handler`, the server echoes the command name. Without a
-`passthrough_handler`, a passthrough result is answered with an error.
+Without a `handler`, the server echoes the command name.
 
 For behaviour that callbacks cannot express, subclass the server and override
 `handle_invocation()` and `handle_passthrough_result()`; both transports
-dispatch through these hooks. `CallbackIPCServer` and `CallbackNamedPipeServer`
-take the two callbacks as constructor arguments, and all servers accept
-`timeouts=TimeoutConfig(timeout=5.0, accept_timeout=None)` to tune request and
-accept timeouts.
+dispatch through these hooks. Calling a hook directly lets a callback's
+exception propagate unchanged; over IPC it becomes a failure response instead.
+`CallbackIPCServer` and `CallbackNamedPipeServer` take the two callbacks as
+constructor arguments.
 
-On Unix the server picks `socketserver.ThreadingUnixStreamServer` when it first
-starts, falling back to `UnixStreamServer` with `ThreadingMixIn`, and raises
-`RuntimeError` if neither exists. Both transports emit bounded, structured
-observability events with correlation identifiers; the
-[design document](python-native-command-mocking-design.md) lists the event
-vocabulary and the Windows limits.
+All servers accept `timeouts=TimeoutConfig(timeout=5.0, accept_timeout=None)`.
+`timeout` is one budget per connection, shared by reading the request and
+delivering the reply, so a slow client cannot earn a second budget for the
+reply. `accept_timeout` is the accept loop's polling interval; it never limits
+how long a client may take to connect, but on Unix it bounds how quickly an idle
+`stop()` is noticed. Leaving it `None` derives it from `timeout`.
+
+Both transports accept messages of up to 8 MiB and serve up to 64 clients at
+once, and emit bounded, structured observability events with correlation
+identifiers; the [design document](python-native-command-mocking-design.md)
+lists the event vocabulary and the remaining differences between transports.
+
+### Passthrough handler failures
+
+When a `passthrough_handler` raises, the server answers with a failure:
+`stderr` carries the exception's message (or its class name when the message is
+empty), `stdout` is empty, and the exit status is `1`. The dispatch record's
+`error_category` is the original exception class, such as `ValueError`, just as
+for invocation handler failures. A passthrough result that arrives when no
+handler is configured fails with
+`RuntimeError("Unhandled passthrough result for <id>")`.
+
+### Building payloads by hand
 
 The domain values `Invocation`, `Response`, `PassthroughRequest`, and
-`PassthroughResult` no longer convert themselves to JSON. Use the functions in
-`cmd_mox.ipc.wire` (`invocation_to_payload`, `response_to_payload`,
-`response_from_payload`, and `passthrough_to_payload`) when building payloads
-by hand.
+`PassthroughResult` no longer convert themselves to JSON. The functions in
+`cmd_mox.ipc.wire` do both directions:
+
+- `invocation_to_payload`, `response_to_payload`, and
+  `passthrough_to_payload` build payloads.
+- `decode_invocation`, `decode_response`, `decode_passthrough_request`, and
+  `decode_passthrough_result` parse them strictly, raising
+  `cmd_mox.ipc.wire.WireFormatError` for a wrong type, a missing or unknown
+  field, or a malformed passthrough directive. The message names the field and
+  the expected type, never the value. `response_from_payload` remains as an
+  alias of `decode_response`.
+
+<!-- tested-example: guide-wire -->
+
+```python
+import pytest
+
+from cmd_mox.ipc import Invocation
+from cmd_mox.ipc.wire import WireFormatError, decode_invocation, decode_response, invocation_to_payload
+
+payload = invocation_to_payload(Invocation(command="git", args=["status"], stdin="", env={}))
+assert decode_invocation(payload).args == ["status"]
+
+with pytest.raises(WireFormatError):
+    decode_response({"stdout": 1, "stderr": "", "exit_code": "x", "env": {}})
+```
 
 ## Environment variables
 
@@ -1295,39 +1545,45 @@ CmdMox sets these variables during replay. Most tests never need to touch them.
   `EnvironmentManager` sets it. On Windows it is a logical path that the IPC
   layer maps to a named pipe. A shim without it exits with an error.
 - `CMOX_IPC_TIMEOUT`: the timeout in seconds, exported when the server starts
-  (default `5.0`). It bounds standard-input capture on every platform, as
-  described in [Troubleshooting](#a-shim-fails-with-stdin-read-timed-out). On
-  POSIX, the socket exchange that follows (connecting, sending, receiving, and
-  reporting passthrough results) runs against a separate deadline that started
-  when the shim did, so slow input capture leaves it correspondingly less time.
-  On Windows the named-pipe exchange keeps its own cooperative timeout.
+  (default `5.0`). A shim turns it into one absolute budget when it starts, on
+  every platform, and each step spends from that budget rather than starting a
+  fresh one. Standard-input capture comes first (see
+  [Troubleshooting](#a-shim-fails-with-stdin-read-timed-out)); whatever remains
+  covers connecting, sending the request, receiving the answer, and reporting a
+  passthrough result. A passthrough command itself is never interrupted, but
+  its running time is charged to the same budget. On Windows a cancelled read
+  or exchange may take up to about a second longer to clean up.
 - `CMOX_REAL_COMMAND_<name>`: for passthrough spies, the executable to run
   instead of searching `PATH`. Intended for tests only.
-- `CMD_MOX_PLATFORM_OVERRIDE`: the platform the support helpers evaluate.
+- `CMD_MOX_PLATFORM_OVERRIDE`: deprecated; the platform the support helpers
+  classify (see [Platform support](#platform-support)).
 
 ## Fluent API reference
 
 Every double offers these methods. Each returns the double, so calls chain.
 
 - `with_args(*args)`: require exact arguments.
-- `with_matching_args(*comparators)`: match arguments with one comparator each.
+- `with_matching_args(*matchers)`: match arguments with one literal string or
+  comparator each.
 - `with_stdin(data_or_predicate)`: match standard input exactly or with a
-  predicate.
+  predicate; a predicate that raises counts as a non-match.
 - `with_env(mapping)`: add variables to the invocation's environment.
 - `returns(stdout="", stderr="", exit_code=0)`: answer with fixed text.
 - `runs(handler)`: answer with `handler(invocation)`, returning a tuple or a
   `Response`.
-- `times(count)` and `times_called(count)`: expect exactly `count` calls
-  (verified for mocks).
-- `in_order()` and `any_order()`: opt into or out of ordered verification.
+- `times(count)` and `times_called(count)`: expect exactly `count` calls, a
+  non-negative `int` (verified for mocks, and for spies that set it).
+- `in_order()` and `any_order()`: opt into or out of ordered verification;
+  `double.expectation` offers the same two methods.
 - `passthrough()`: for spies, run the real command.
 - `record(fixture_path, *, scrubber=None, env_allowlist=None)`: for
   passthrough spies, save calls to a fixture.
 - `replay(fixture_path, *, strict=True)`: for spies, answer from a fixture.
 
 Spies also offer `invocations`, `call_count`, `assert_called()`,
-`assert_not_called()`, and `assert_called_with(*args, stdin=None, env=None)`.
-The [design document](python-native-command-mocking-design.md) has the full
+`assert_not_called()`, and `assert_called_with(*args, stdin=None, env=None)`;
+calling the three assertion helpers on a stub or mock raises `TypeError`. The
+[design document](python-native-command-mocking-design.md) has the full
 rationale.
 
 ## Public API reference
@@ -1366,28 +1622,41 @@ These symbols are exported from the `cmd_mox` package itself, mirroring
 
 - `EnvironmentManager` – manages the shim directory, `PATH`, and IPC
   variables.
-- `temporary_env` – context manager that temporarily sets `os.environ`
-  entries.
-- `create_shim_symlinks` – low-level helper that generates shims.
+- `temporary_env` – context manager that temporarily sets the `os.environ`
+  entries in its mapping and restores only those keys; unrelated changes made
+  inside it survive. It provides no thread isolation.
+- `create_shims` – low-level helper that generates shims.
+- `create_shim_symlinks` – deprecated alias for `create_shims`; it emits a
+  `DeprecationWarning`.
 - `SHIM_PATH` – path to the shared `shim.py` entry point.
 
 ### Platform helpers
 
-- `is_supported` – whether the platform is supported.
-- `skip_if_unsupported` – `pytest.skip()` on an unsupported platform.
-- `unsupported_reason` – why the platform is unsupported, or `None`.
-- `PLATFORM_OVERRIDE_ENV` – the override variable's name
-  (`CMD_MOX_PLATFORM_OVERRIDE`).
+- `is_supported` – whether the platform is classified as supported. Its
+  `platform` argument is deprecated.
+- `skip_if_unsupported` – `pytest.skip()` on a platform classified as
+  unsupported. Its `platform` argument is deprecated.
+- `unsupported_reason` – why the platform is unsupported, or `None`. Its
+  `platform` argument is deprecated.
+- `PLATFORM_OVERRIDE_ENV` – deprecated name of the platform override env var
+  (`CMD_MOX_PLATFORM_OVERRIDE`). It affects classification only, never shim
+  generation or IPC transport selection.
+
+See
+[design decision 8.13](python-native-command-mocking-design.md#813-design-decisions-for-the-platform-override)
+for the rationale and migration path.
 
 ### Exceptions
 
 - `CmdMoxError` – base class for CmdMox errors.
-- `ExpectationConfigurationError` – an argument expectation was set twice on
-  one double.
+- `ExpectationConfigurationError` – an expectation was configured
+  incorrectly: arguments set twice on one double, an invalid matcher, or
+  `in_order()` applied too late under a bounded journal.
 - `LifecycleError` – an invalid record, replay, or verify transition.
 - `MissingEnvironmentError` – replay cannot start because its environment is
   missing.
-- `UnexpectedCommandError` – a command ran without a matching double.
+- `UnexpectedCommandError` – a command ran without a matching double, or
+  `verify()` is reporting a call that fail-fast mode rejected.
 - `UnfulfilledExpectationError` – expected calls did not happen.
 - `VerificationError` – base class for verification failures.
 

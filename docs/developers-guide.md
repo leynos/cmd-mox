@@ -123,8 +123,8 @@ version is rejected with `ValueError`, and a target that does not advance the
 major version is a registry misconfiguration. A future major 2 adds only the
 `1 -> 2` hop; the fixed `0 -> 1` target keeps a major 0 fixture crossing
 `0 -> 1 -> 2` automatically. See the
-[schema versioning guide](usage-guide.md#schema-versioning-and-migration) and
-the
+[schema versions section of the user's guide](users-guide.md#schema-versions)
+and the
 [detailed versioning design](python-native-command-mocking-design.md#911-versioning-and-forward-compatibility).
 
 ### Fixture schema validation helpers
@@ -288,7 +288,7 @@ through `.with_env()`: `CmdMox._prepare_passthrough()` snapshots them and
 `RecordingSession.record(explicit_keys=...)`. The
 [design document](python-native-command-mocking-design.md#933-environment-variable-subset-strategy)
 records the rationale, and the
-[usage guide](usage-guide.md#decide-what-a-recording-keeps) describes the
+[user's guide](users-guide.md#decide-what-a-recording-keeps) describes the
 user-visible rules.
 
 ## Argument matcher internals
@@ -339,9 +339,9 @@ reachable from user code and covered by tests, so it no longer carries a
 One runtime DSL keeps the concrete methods visible to type checkers, makes
 unknown attributes fail the way Python attributes normally fail, and stops
 slots from being quietly bypassed. The user-facing contract is in
-[Spies and passthrough mode](usage-guide.md#spies-and-passthrough-mode), and the
-[command double migration note](command-double-migration-note.md) covers
-upgrading existing tests.
+[Spies](users-guide.md#spies), and the
+[0.3.0 migration guide](v0-3-0-migration-guide.md#commanddouble-is-a-plain-class)
+covers upgrading existing tests.
 
 ## Coverage ownership
 

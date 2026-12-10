@@ -382,7 +382,7 @@ class TestSpyAssertions:
     def test_spy_handler_pattern_remains_observational(
         self, run: cabc.Callable[..., subprocess.CompletedProcess[str]]
     ) -> None:
-        """The usage-guide handler pattern records calls without a count."""
+        """The user's-guide handler pattern records calls without a count."""
         mox = CmdMox()
         seen: list[list[str]] = []
 
