@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from cmd_mox import CmdMox, EnvironmentManager, create_shims, shimgen
+from cmd_mox import CmdMox, EnvironmentManager, create_shims
 from cmd_mox.environment import _ensure_windows_pathext
 
 pytestmark = pytest.mark.skipif(
@@ -114,33 +114,24 @@ def test_create_windows_shim_emits_batch_launcher() -> None:
         assert contents.endswith(b"%*\r\n"), "Assertion failed"
 
 
-def test_late_registration_writes_launcher_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A matching launcher is written once across repeated registrations."""
-    created: list[str] = []
-    original_create = shimgen._create_windows_shim
-
-    def counting_create(
-        directory: Path, name: str, *, replace_existing: bool = True
-    ) -> Path:
-        """Record each launcher write, then delegate to the real creator."""
-        created.append(name)
-        return original_create(directory, name, replace_existing=replace_existing)
-
-    monkeypatch.setattr(shimgen, "_create_windows_shim", counting_create)
-
+def test_late_registration_writes_launcher_once() -> None:
+    """A matching launcher is reused across repeated registrations."""
     with CmdMox(verify_on_exit=False) as mox:
         mox.replay()
         mox.register_command("tool")
         assert mox.environment.shim_dir is not None, "Assertion failed"
         launcher = Path(mox.environment.shim_dir) / "tool.cmd"
         first_contents = launcher.read_bytes()
+        first_stat = launcher.lstat()
 
         mox.register_command("tool")
 
-        assert created.count("tool") == 1, "Assertion failed"
+        second_stat = launcher.lstat()
         assert launcher.read_bytes() == first_contents, "Assertion failed"
+        assert (second_stat.st_dev, second_stat.st_ino) == (
+            first_stat.st_dev,
+            first_stat.st_ino,
+        ), "Assertion failed"
 
 
 def test_late_registration_reports_foreign_launcher_collision() -> None:

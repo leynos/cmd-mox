@@ -24,11 +24,9 @@ deprecated alias for :func:`create_shims`.
 
 from __future__ import annotations
 
-import enum
 import logging
 import os
 import sys
-import tempfile
 import typing as typ
 import warnings
 from pathlib import Path
@@ -36,96 +34,40 @@ from pathlib import Path
 from cmd_mox import _path_utils as path_utils
 from cmd_mox.environment import ensure_dir_exists
 from cmd_mox.fs_retry import DEFAULT_UNLINK_RETRY, retry_unlink
+from cmd_mox.shim_health import (
+    ShimHealth,
+    ShimInspectionError,
+    ShimPlatform,
+    inspect_shim,
+)
+from cmd_mox.shim_publish import publish_launcher, write_launcher
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 SHIM_PATH = Path(__file__).with_name("shim.py").resolve()
 logger = logging.getLogger(__name__)
-_LAUNCHER_TEMP_PREFIX = ".cmdmox-"
+__all__ = [
+    "SHIM_PATH",
+    "ShimHealth",
+    "ShimInspectionError",
+    "ShimPlatform",
+    "create_shim_symlinks",
+    "create_shims",
+    "ensure_shim",
+    "inspect_shim",
+    "validate_command_uniqueness",
+]
 
 
-class ShimHealth(enum.Enum):
-    """Read-only classification of the entry occupying a shim path."""
-
-    HEALTHY = enum.auto()
-    """The entry is a shim cmd-mox may reuse without writing."""
-
-    REPAIRABLE = enum.auto()
-    """The entry is absent or can be rewritten as a cmd-mox shim."""
-
-    FOREIGN = enum.auto()
-    """The entry belongs to someone else and must not be overwritten."""
-
-
-class ShimInspectionError(OSError):
-    """Raised when an existing shim entry cannot be inspected."""
-
-
-def inspect_shim(
-    directory: Path,
-    name: str,
-    *,
-    expected_launcher: bytes,
-    template: Path,
-) -> ShimHealth:
-    """Classify the entry at *name* without writing to the filesystem.
-
-    Parameters
-    ----------
-    directory : pathlib.Path
-        Existing directory holding generated shims.
-    name : str
-        Command name represented by the shim.
-    expected_launcher : bytes
-        Exact bytes of a healthy Windows launcher. The POSIX branch ignores
-        it, keeping the Windows health oracle injectable for tests.
-    template : pathlib.Path
-        Script a healthy POSIX symlink must resolve to.
-
-    Returns
-    -------
-    ShimHealth
-        Whether the entry is healthy, repairable, or foreign.
-
-    Raises
-    ------
-    ShimInspectionError
-        If an existing Windows launcher cannot be read.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by the Windows inspector
-    path = path_utils.shim_launcher_path(directory, name)
-    if not os.path.lexists(path):
-        return ShimHealth.REPAIRABLE
-    if path_utils.IS_WINDOWS:
-        return _inspect_windows_launcher(path, expected_launcher)
-    return _inspect_posix_link(path, template)
-
-
-def _inspect_windows_launcher(launcher: Path, expected: bytes) -> ShimHealth:
-    """Classify *launcher* by exact byte comparison with *expected*."""
-    if launcher.is_symlink() or not launcher.is_file():
-        return ShimHealth.FOREIGN
-    try:
-        contents = launcher.read_bytes()
-    except OSError as exc:
-        msg = f"Cannot inspect shim launcher {launcher}"
-        raise ShimInspectionError(msg) from exc
-    if contents == expected:
-        return ShimHealth.HEALTHY
-    return ShimHealth.FOREIGN
-
-
-def _inspect_posix_link(link: Path, template: Path) -> ShimHealth:
-    """Classify *link* as a live template link, a repairable link, or foreign."""
-    if not link.is_symlink():
-        return ShimHealth.FOREIGN
-    try:
-        if link.exists() and link.resolve() == template:
-            return ShimHealth.HEALTHY
-    except OSError:
-        # A symlink loop cannot be resolved, but replacing the link repairs it.
-        return ShimHealth.REPAIRABLE
-    return ShimHealth.REPAIRABLE
+def _current_platform() -> ShimPlatform:
+    """Return the shim layout and health oracle for this host."""
+    is_windows = path_utils.IS_WINDOWS
+    return ShimPlatform(
+        is_windows=is_windows,
+        template=SHIM_PATH,
+        launcher_bytes=_expected_windows_launcher_bytes() if is_windows else b"",
+    )
 
 
 def _escape_batch_literal(value: str) -> str:
@@ -210,8 +152,8 @@ def _validate_command_name(name: str) -> None:
         validator(name, error_msg)
 
 
-def _normalize_command_name(name: str) -> str:
-    """Return a comparison key for *name*, folding case on Windows only.
+def _normalize_command_name(name: str, *, is_windows: bool) -> str:
+    """Return a comparison key for *name*, folding case when *is_windows*.
 
     Other hosts that can mount case-insensitive volumes, such as macOS, keep
     distinct keys here; the duplicate-name guarantee is therefore limited to
@@ -222,20 +164,20 @@ def _normalize_command_name(name: str) -> str:
     str
         Comparison key for *name*.
     """
-    return name.casefold() if path_utils.IS_WINDOWS else name
+    return name.casefold() if is_windows else name
 
 
-def validate_command_uniqueness(commands: list[str]) -> None:
+def validate_command_uniqueness(commands: list[str], *, is_windows: bool) -> None:
     """Ensure *commands* do not collide on a Windows case-insensitive filesystem.
-
-    The key folds case only when :data:`cmd_mox._path_utils.IS_WINDOWS` is
-    true. Callers on macOS case-insensitive volumes are not covered, which the
-    public documentation states explicitly.
 
     Parameters
     ----------
     commands : list[str]
         Command names about to be registered or generated together.
+    is_windows : bool
+        Whether case-insensitive Windows path semantics apply. Callers on
+        macOS case-insensitive volumes are not covered, which the public
+        documentation states explicitly.
 
     Raises
     ------
@@ -244,7 +186,7 @@ def validate_command_uniqueness(commands: list[str]) -> None:
     """
     seen: set[str] = set()
     for name in commands:
-        key = _normalize_command_name(name)
+        key = _normalize_command_name(name, is_windows=is_windows)
         if key in seen:
             msg = (
                 "Duplicate command names detected on a case-insensitive filesystem: "
@@ -333,10 +275,12 @@ def _launcher_unlink_error(path: Path, exc: Exception) -> FileExistsError:
     return FileExistsError(msg)
 
 
-def _create_windows_shim(
-    directory: Path, name: str, *, replace_existing: bool = True
-) -> Path:
-    """Create a ``.cmd`` launcher for *name* using :mod:`cmd_mox.shim`.
+def _create_windows_shim(directory: Path, name: str, platform: ShimPlatform) -> Path:
+    """Replace the ``.cmd`` launcher for *name* using *platform*'s oracle.
+
+    This is the bulk path: an existing entry is removed with the shared unlink
+    retry policy and the launcher is rewritten. Late registration uses
+    :func:`cmd_mox.shim_publish.publish_launcher` instead.
 
     Parameters
     ----------
@@ -344,20 +288,15 @@ def _create_windows_shim(
         Directory in which to create the launcher.
     name : str
         Command name represented by the launcher.
-    replace_existing : bool
-        Remove an existing entry before writing. Late registration passes
-        ``False`` so a concurrent entry is never deleted or truncated;
-        linking the new launcher into place reports it instead.
+    platform : ShimPlatform
+        Layout and launcher bytes for the target platform.
 
     Returns
     -------
     pathlib.Path
         Created launcher path.
-
     """
-    launcher = path_utils.shim_launcher_path(directory, name)
-    if not replace_existing:
-        return _publish_windows_launcher(directory, launcher)
+    launcher = platform.shim_path(directory, name)
     _validate_launcher_path(launcher)
     retry_unlink(
         launcher,
@@ -365,84 +304,12 @@ def _create_windows_shim(
         logger=logger,
         exc_factory=_launcher_unlink_error,
     )
-    _write_windows_launcher(launcher)
+    write_launcher(launcher, platform.launcher_bytes)
     return launcher
 
 
-def _publish_windows_launcher(directory: Path, launcher: Path) -> Path:
-    """Publish a launcher atomically without replacing a concurrent entry.
-
-    The bytes are written to a private temporary file and published under the
-    final name. Publishing fails with :class:`FileExistsError` when another
-    writer created the path in the meantime, so a partial launcher is never
-    visible at the final path and no cleanup touches an entry this attempt does
-    not own. The temporary name is bounded in length so a long command name
-    cannot exceed the filesystem's component limit.
-
-    Returns
-    -------
-    pathlib.Path
-        Published launcher path.
-    """
-    descriptor, temp_name = tempfile.mkstemp(
-        dir=directory, prefix=_LAUNCHER_TEMP_PREFIX, suffix=".tmp"
-    )
-    temp = Path(temp_name)
-    try:
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(_expected_windows_launcher_bytes())
-        _link_launcher(temp, launcher)
-    finally:
-        _discard_launcher_file(temp, "temporary launcher")
-    return launcher
-
-
-def _link_launcher(temp: Path, launcher: Path) -> None:
-    """Publish *temp* at *launcher* without replacing an existing entry.
-
-    Hard links are unavailable on FAT and exFAT volumes. On Windows
-    :func:`os.rename` is the fallback and refuses an existing destination.
-
-    Raises
-    ------
-    FileExistsError
-        If *launcher* already exists.
-    OSError
-        If neither publishing mechanism can create *launcher*.
-    """
-    try:
-        os.link(temp, launcher)
-    except FileExistsError:
-        raise
-    except OSError:
-        if not path_utils.IS_WINDOWS:
-            raise
-        temp.rename(launcher)
-
-
-def _write_windows_launcher(launcher: Path) -> None:
-    """Write *launcher*, removing a partial file when the write fails."""
-    try:
-        launcher.write_bytes(_expected_windows_launcher_bytes())
-    except OSError:
-        # The failed write can leave an empty or truncated launcher behind,
-        # which a retry would then reject as a foreign entry.
-        _discard_launcher_file(launcher, "partial launcher")
-        raise
-
-
-def _discard_launcher_file(path: Path, description: str) -> None:
-    """Remove *path*, logging a refused removal with *description*."""
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        pass
-    except OSError:
-        logger.warning("Failed to remove %s %s", description, path)
-
-
-def _create_posix_symlink(directory: Path, name: str) -> Path:
-    """Create a POSIX symlink for *name* pointing at :data:`SHIM_PATH`.
+def _create_posix_symlink(directory: Path, name: str, platform: ShimPlatform) -> Path:
+    """Create or replace the symlink for *name* pointing at *platform*'s template.
 
     Parameters
     ----------
@@ -450,6 +317,8 @@ def _create_posix_symlink(directory: Path, name: str) -> Path:
         Directory in which to create the link.
     name : str
         Command name represented by the link.
+    platform : ShimPlatform
+        Layout and template for the target platform.
 
     Returns
     -------
@@ -461,13 +330,13 @@ def _create_posix_symlink(directory: Path, name: str) -> Path:
     FileExistsError
         If an existing path is not a symlink.
     """
-    link = path_utils.shim_launcher_path(directory, name)
+    link = platform.shim_path(directory, name)
     if os.path.lexists(link):
         if not link.is_symlink():
             msg = f"{link} already exists and is not a symlink"
             raise FileExistsError(msg)
         link.unlink()
-    link.symlink_to(SHIM_PATH)
+    link.symlink_to(platform.template)
     return link
 
 
@@ -536,85 +405,90 @@ def ensure_shim(directory: Path, name: str) -> Path:
     """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these caller-visible failures
     _validate_shim_directory(directory)
     _validate_command_name(name)
-    path = path_utils.shim_launcher_path(directory, name)
-    match _inspect_shim(directory, name):
+    platform = _current_platform()
+    path = platform.shim_path(directory, name)
+    match inspect_shim(directory, name, platform=platform):
         case ShimHealth.HEALTHY:
             return path
         case ShimHealth.FOREIGN:
-            raise FileExistsError(_collision_message(path))
-    _ensure_shim_template_ready(SHIM_PATH)
-    return _repair_shim(directory, name)
+            _raise_foreign_shim(path, is_windows=platform.is_windows)
+    _ensure_shim_template_ready(platform.template)
+    return _repair_shim(directory, name, platform)
 
 
-def _inspect_shim(directory: Path, name: str) -> ShimHealth:
-    """Inspect *name* using this module's launcher oracle and template."""
-    return inspect_shim(
-        directory,
-        name,
-        expected_launcher=_expected_windows_launcher_bytes(),
-        template=SHIM_PATH,
-    )
-
-
-def _collision_message(path: Path) -> str:
-    """Describe a foreign entry at *path* for the current platform."""
-    if path_utils.IS_WINDOWS:
+def _collision_message(path: Path, *, is_windows: bool) -> str:
+    """Describe a foreign entry at *path* for the given platform."""
+    if is_windows:
         return f"{path} already exists and is not a cmd-mox launcher"
     return f"{path} already exists and is not a symlink"
 
 
-def _repair_shim(directory: Path, name: str) -> Path:
+def _repair_shim(directory: Path, name: str, platform: ShimPlatform) -> Path:
     """Write the shim for a repairable entry, never deleting a concurrent one."""
-    if not path_utils.IS_WINDOWS:
-        return _create_shim_for_command(directory, name)
+    if not platform.is_windows:
+        return _create_posix_symlink(directory, name, platform)
+    launcher = platform.shim_path(directory, name)
     try:
-        return _create_shim_for_command(directory, name, replace_existing=False)
+        return publish_launcher(
+            directory, launcher, platform.launcher_bytes, is_windows=True
+        )
     except FileExistsError as exc:
-        return _accept_concurrent_launcher(directory, name, exc)
+        return _accept_concurrent_launcher(directory, name, platform, exc)
+
+
+def _raise_foreign_shim(
+    path: Path, *, is_windows: bool, cause: BaseException | None = None
+) -> typ.NoReturn:
+    """Raise the collision error for a foreign entry at *path*.
+
+    Raises
+    ------
+    FileExistsError
+        Always, describing the entry occupying *path*.
+    """  # ruff: ignore[docstring-extraneous-exception] - raised through the local error value
+    error = FileExistsError(_collision_message(path, is_windows=is_windows))
+    raise error from cause
 
 
 def _accept_concurrent_launcher(
-    directory: Path, name: str, exc: FileExistsError
+    directory: Path, name: str, platform: ShimPlatform, exc: FileExistsError
 ) -> Path:
     """Return a launcher that appeared during the write, or refuse a foreign one."""
-    path = path_utils.shim_launcher_path(directory, name)
-    if _inspect_shim(directory, name) is ShimHealth.HEALTHY:
+    path = platform.shim_path(directory, name)
+    if inspect_shim(directory, name, platform=platform) is ShimHealth.HEALTHY:
         return path
-    raise FileExistsError(_collision_message(path)) from exc
+    _raise_foreign_shim(path, is_windows=platform.is_windows, cause=exc)
 
 
-def _create_shim_for_command(
-    directory: Path, name: str, *, replace_existing: bool = True
+def _replace_shim_for_command(
+    directory: Path, name: str, platform: ShimPlatform
 ) -> Path:
-    """Create or replace the platform shim for *name* in *directory*.
+    """Create or replace the shim for *name* using *platform*'s layout.
 
-    This is the single write dispatcher shared by :func:`create_shims` and
-    :func:`ensure_shim`. On Windows an existing file is retried and replaced
-    when *replace_existing* is true; otherwise an exclusive write reports it.
-    On POSIX a non-symlink entry raises :class:`FileExistsError`.
+    This is the bulk replacement policy. On Windows an existing file is
+    retried and replaced; on POSIX a non-symlink entry raises
+    :class:`FileExistsError`.
 
     Returns
     -------
     pathlib.Path
         Created launcher or symlink path.
-
     """
     _validate_command_name(name)
-    if path_utils.IS_WINDOWS:
-        return _create_windows_shim(directory, name, replace_existing=replace_existing)
-    return _create_posix_symlink(directory, name)
+    if platform.is_windows:
+        return _create_windows_shim(directory, name, platform)
+    return _create_posix_symlink(directory, name, platform)
 
 
 def create_shims(directory: Path, commands: cabc.Iterable[str]) -> dict[str, Path]:
     """Create shims for the given commands in *directory*.
 
-    Unlike :func:`ensure_shim`, this bulk creator replaces an existing entry.
-    The controller calls it to materialise its shim set when replay starts,
-    where the directory is session-private and any pre-existing file is stale
-    state rather than caller data. Late registration must use
-    :func:`ensure_shim` so a foreign entry is preserved and reported. On
-    Windows a stale launcher is unlinked and rewritten; on POSIX a non-symlink
-    entry still raises :class:`FileExistsError`.
+    Unlike :func:`ensure_shim`, this bulk creator replaces existing entries in
+    the session-private shim directory the controller prepares when replay
+    starts. On Windows it replaces a regular launcher; on POSIX it replaces a
+    symlink but raises :class:`FileExistsError` for an existing regular file.
+    Late registration must use :func:`ensure_shim` so a foreign entry is
+    reported and preserved.
 
     Parameters
     ----------
@@ -629,12 +503,13 @@ def create_shims(directory: Path, commands: cabc.Iterable[str]) -> dict[str, Pat
         The created shim path for each requested command.
     """
     _validate_shim_directory(directory)
-    _ensure_shim_template_ready(SHIM_PATH)
+    platform = _current_platform()
+    _ensure_shim_template_ready(platform.template)
     command_list = list(commands)
-    validate_command_uniqueness(command_list)
+    validate_command_uniqueness(command_list, is_windows=platform.is_windows)
     mapping: dict[str, Path] = {}
     for name in command_list:
-        mapping[name] = _create_shim_for_command(directory, name)
+        mapping[name] = _replace_shim_for_command(directory, name, platform)
     return mapping
 
 

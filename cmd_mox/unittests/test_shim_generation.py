@@ -97,16 +97,12 @@ def test_escape_batch_literal_escapes_metacharacters() -> None:
     assert escaped == '^^%%""path""'
 
 
-def test_validate_command_uniqueness_respects_platform(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Uniqueness checks should reflect filesystem case sensitivity."""
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
-    validate_command_uniqueness(["git", "GIT"])
+def test_validate_command_uniqueness_respects_platform() -> None:
+    """Uniqueness checks should reflect the supplied platform."""
+    validate_command_uniqueness(["git", "GIT"], is_windows=False)
 
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     with pytest.raises(ValueError, match="Duplicate command names"):
-        validate_command_uniqueness(["git", "GIT"])
+        validate_command_uniqueness(["git", "GIT"], is_windows=True)
 
 
 @pytest.mark.requires_unix_sockets

@@ -310,7 +310,9 @@ class CmdMox:
 
     def _validate_command_registration(self, name: str) -> None:
         """Reject *name* when it collides by case with a registered command."""
-        validate_command_uniqueness([*self._commands | {name}])
+        validate_command_uniqueness(
+            [*self._commands | {name}], is_windows=_path_utils.IS_WINDOWS
+        )
 
     def _ensure_shim_during_replay(self, name: str) -> None:
         """Create a shim when replay is active and shims are writable.
@@ -389,9 +391,7 @@ class CmdMox:
         try:
             self._start_ipc_server()
         except BaseException:
-            # ``KeyboardInterrupt`` and friends should not leak shims or PATH
-            # mutations. Clean up before re-raising so the caller sees the
-            # original failure.
+            # Clean up before re-raising so callers see the original failure.
             self._cleanup_after_replay_error()
             raise
         self._phase = Phase.REPLAY
@@ -749,8 +749,7 @@ class CmdMox:
             if double.kind is DoubleKind.MOCK
             or (double.kind is DoubleKind.SPY and double.expectation.count_explicit)
         }
-        # Snapshot unrecorded calls first; a call leaves the registry only after
-        # it is appended to the log, so these snapshots cannot miss one.
+        # Snapshot unrecorded calls before reading the log so none are missed.
         unrecorded = self._passthrough_coordinator.unrecorded_invocations()
         with self._history_lock:
             verification_log = list(self._verification_log)

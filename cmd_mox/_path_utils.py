@@ -12,7 +12,9 @@ if typ.TYPE_CHECKING:
 IS_WINDOWS = os.name == "nt"
 
 
-def shim_launcher_path(directory: pathlib.Path, name: str) -> pathlib.Path:
+def shim_launcher_path(
+    directory: pathlib.Path, name: str, *, is_windows: bool | None = None
+) -> pathlib.Path:
     """Return the path of the shim launcher for *name* inside *directory*.
 
     Windows shims are ``.cmd`` batch launchers, while POSIX shims are
@@ -25,13 +27,17 @@ def shim_launcher_path(directory: pathlib.Path, name: str) -> pathlib.Path:
         Directory holding the generated shims.
     name : str
         Command name represented by the shim.
+    is_windows : bool | None
+        Whether the Windows ``.cmd`` name rule applies. ``None`` uses the
+        host platform.
 
     Returns
     -------
     pathlib.Path
         Path of the launcher a caller should execute.
     """
-    return directory / (f"{name}.cmd" if IS_WINDOWS else name)
+    use_windows = IS_WINDOWS if is_windows is None else is_windows
+    return directory / (f"{name}.cmd" if use_windows else name)
 
 
 def normalize_path_string(path: str) -> str:
