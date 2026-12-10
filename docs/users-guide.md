@@ -337,6 +337,14 @@ Case-variant duplicate names are rejected on Windows. Other hosts, including
 macOS volumes formatted case-insensitively, do not fold case for this check.
 
 `create_shims` (previously `create_shim_symlinks`) remains available as a
-low-level bulk creator. It replaces existing entries because it populates the
-session-private shim directory when replay starts; use `CmdMox` registration or
-`shimgen.ensure_shim` when an existing entry must be preserved.
+low-level bulk creator for the session-private shim directory prepared at
+replay start. On POSIX it replaces an existing symlink but raises
+`FileExistsError` for an existing regular file; on Windows it replaces an
+existing regular launcher.
+
+Late registration through `CmdMox` or `shimgen.ensure_shim` preserves entries
+only where the collision policy applies: a healthy shim is reused, and a
+foreign regular entry on Windows or a non-symlink entry on POSIX raises
+`FileExistsError`. A POSIX symlink that is dangling or points at another file
+is repaired rather than preserved, and command registration before Windows
+replay relies on the bulk creator, which can replace a regular launcher.

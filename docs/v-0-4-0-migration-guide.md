@@ -117,9 +117,10 @@ callers of `CmdMox.register_command()` during replay:
 - A healthy shim is reused instead of rewritten. On POSIX that means a live
   symlink to the shim template; on Windows a `name.cmd` launcher whose bytes
   match the generator exactly.
-- A foreign entry at the shim path raises `FileExistsError` rather than being
-  overwritten. An unreadable Windows launcher raises
-  `shimgen.ShimInspectionError`.
+- A foreign regular entry raises `FileExistsError` rather than being
+  overwritten. On POSIX a symlink that points at another file is repaired
+  instead, so callers must not rely on such a link being preserved. An
+  unreadable Windows launcher raises `shimgen.ShimInspectionError`.
 - Command names that differ only by case are rejected on Windows.
 - A failed late registration removes only the name that registration added, so
   the same command can be registered again once the failure is fixed.

@@ -797,7 +797,10 @@ uses when a command is registered during replay:
 - Windows late registration publishes atomically: the launcher bytes go to a
   private temporary file that is hard-linked into place. A concurrent entry
   makes the link fail, so no partial launcher is visible at the final path and
-  no pathname cleanup can remove another writer's file.
+  no pathname cleanup can remove another writer's file. When the volume does
+  not support hard links (FAT, exFAT), publication falls back to `Path.rename`,
+  which on Windows also refuses an existing destination, so the collision
+  behaviour is unchanged.
 - `create_shims` is the bulk creator used when replay starts. It deliberately
   replaces existing entries in the session-private shim directory instead of
   applying the collision policy; on POSIX a non-symlink entry still raises.

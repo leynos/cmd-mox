@@ -1564,10 +1564,12 @@ supported surface area without navigating modules.
 - `SHIM_PATH` – filesystem path to the shared `shim.py` entrypoint used by
   shims.
 
-Registering a command during replay reuses an existing healthy shim. On Windows
-a `name.cmd` launcher written by cmd-mox is left byte-for-byte unchanged, while
-any other entry at that path raises `FileExistsError` instead of being
-overwritten.
+Registering a command during replay reuses an existing healthy shim. On POSIX a
+live symlink to the shim template is reused. On Windows a `name.cmd` launcher
+is reused only when its bytes exactly match the current generator; a launcher
+written by a different interpreter or package path raises `FileExistsError`
+instead of being overwritten, and an unreadable launcher raises
+`shimgen.ShimInspectionError`.
 
 ### Platform helpers
 
