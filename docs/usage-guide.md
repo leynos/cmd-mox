@@ -536,7 +536,9 @@ spies.
 and uses `__slots__`. Unknown attributes raise `AttributeError`, so a misspelt
 method such as `assert_caled()` fails as an ordinary attribute error rather
 than returning a typing-only placeholder. Instances reject attributes the class
-does not declare, and they have no `__dict__`.
+does not declare, and they have no `__dict__`. The slots also omit
+`__weakref__`, so `weakref.ref(double)` raises `TypeError`; hold a strong
+reference instead.
 
 ## IPC payload migration
 
