@@ -1,10 +1,9 @@
 # Command double migration note
 
-This note helps projects prepare for the next minor release, which makes
-`CommandDouble` a plain slotted class and distinguishes spy-assertion misuse
-from a failed assertion. It does not assume a release number. For the complete
-behaviour, see the [fluent API reference](usage-guide.md#fluent-api-reference)
-and
+This note helps projects prepare for v0.4.0, which makes `CommandDouble` a
+plain slotted class and distinguishes spy-assertion misuse from a failed
+assertion. For the complete behaviour, see the
+[fluent API reference](usage-guide.md#fluent-api-reference) and
 [Command double attributes and spy misuse](users-guide.md#command-double-attributes-and-spy-misuse).
 
 ## Update code that catches `AssertionError` for misuse
