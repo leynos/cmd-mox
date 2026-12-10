@@ -689,12 +689,13 @@ class _NamedPipeState:
             read completes. A pending read is cancelled and drained before the
             signal escapes.
         """  # ruff: ignore[docstring-extraneous-exception] - _require_read_budget raises it.
-        # Checked before each chunk so a fast peer cannot spend the budget one
-        # chunk at a time and leave the next read unbounded.
+        # Checked per chunk so a fast peer cannot leave the read unbounded.
         self._require_read_budget(deadline)
         overlapped, event = self._backend.create_overlapped()
         try:
             buffer = self._backend.allocate_read_buffer(chunk_size)
+            # Setup can consume the budget; never issue I/O without it.
+            self._require_read_budget(deadline)
             if self._start_overlapped_read(handle, buffer, overlapped) == (
                 ERROR_IO_PENDING
             ):
@@ -736,23 +737,25 @@ class _NamedPipeState:
     ) -> None:
         """Wait for the pending read, the deadline, or shutdown.
 
-        Re-waits are bounded by the deadline, so cancellation means expiry or
-        stop.
-
         Raises
         ------
         PipeReadCancelled
-            If the deadline expires or the server stops.
+            If the deadline expires or the server stops. A wait that fails for
+            another reason also cancels and drains the pending read first.
         """
-        result = wait_with_budget(
-            deadline,
-            lambda wait_ms: self._wait_for_overlapped(event, wait_ms),
-            (self._backend.WAIT_OBJECT_0, self._backend.WAIT_TIMEOUT),
-            clock=self._clock,
-        )
+        result: int | None = None
+        try:
+            result = wait_with_budget(
+                deadline,
+                lambda wait_ms: self._wait_for_overlapped(event, wait_ms),
+                (self._backend.WAIT_OBJECT_0, self._backend.WAIT_TIMEOUT),
+                clock=self._clock,
+            )
+        finally:
+            if result != self._backend.WAIT_OBJECT_0:
+                self._cancel_overlapped(handle, overlapped)
         if result == self._backend.WAIT_OBJECT_0:
             return
-        self._cancel_overlapped(handle, overlapped)
         raise PipeReadCancelled(timed_out=result == self._backend.WAIT_TIMEOUT)
 
     def _finish_overlapped_read(

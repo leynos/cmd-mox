@@ -176,6 +176,8 @@ class ReplyDelivery:
         """
         overlapped, event = self._backend.create_overlapped()
         try:
+            # Setup can consume the budget; never issue I/O without it.
+            remaining(deadline, clock=self._clock)
             if self._begin(functools.partial(start, overlapped)) == ERROR_IO_PENDING:
                 self._await(handle, overlapped, event, deadline)
             # A synchronous completion can land after a delayed pre-check.

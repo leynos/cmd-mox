@@ -8,6 +8,7 @@ and the bounded worker event can all be asserted without native pipes.
 
 from __future__ import annotations
 
+import dataclasses as dc
 import logging
 import time
 import types
@@ -573,6 +574,15 @@ def test_reply_wait_accepts_a_completion_only_inside_the_budget(
         assert cancels, "the late completion was not cancelled and drained"
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _ReplyTiming:
+    """Scripted completion moments, in seconds after the connection starts."""
+
+    write: float
+    read: float
+    setup: float | None = None
+
+
 class _SynchronousReplyBackend:
     """Backend whose write and probe read complete synchronously."""
 
@@ -580,22 +590,17 @@ class _SynchronousReplyBackend:
     WAIT_TIMEOUT = FakeWin32Event.WAIT_TIMEOUT
     error = FakeWinError
 
-    def __init__(
-        self,
-        clock: _FakeClock,
-        started: float,
-        *,
-        write_offset: float,
-        read_offset: float,
-    ) -> None:
-        """Script when the write and the probe read complete."""
+    def __init__(self, clock: _FakeClock, started: float, timing: _ReplyTiming) -> None:
+        """Keep the clock and the scripted completion moments."""
         self._clock = clock
         self._started = started
-        self._write_offset = write_offset
-        self._read_offset = read_offset
+        self._timing = timing
+        self.writes = 0
 
     def create_overlapped(self) -> tuple[object, object]:
-        """Return a stand-in overlapped structure and event."""
+        """Return an overlapped structure, optionally spending the budget."""
+        if self._timing.setup is not None:
+            self._clock.now = self._started + self._timing.setup
         return object(), object()
 
     def write_file(
@@ -603,7 +608,8 @@ class _SynchronousReplyBackend:
     ) -> tuple[int, object]:
         """Complete the write synchronously at its scripted moment."""
         del handle, payload
-        self._clock.now = self._started + self._write_offset
+        self.writes += 1
+        self._clock.now = self._started + self._timing.write
         return 0, overlapped
 
     def read_file(
@@ -611,7 +617,7 @@ class _SynchronousReplyBackend:
     ) -> tuple[int, object]:
         """Report the peer closed, at the probe read's scripted moment."""
         del handle, buffer, overlapped
-        self._clock.now = self._started + self._read_offset
+        self._clock.now = self._started + self._timing.read
         raise FakeWinError(ERROR_NO_DATA)
 
     def get_overlapped_result(self, handle: object, overlapped: object) -> int:
@@ -646,7 +652,7 @@ def test_synchronous_reply_needs_budget_for_completion_and_confirmation(
     started = time.monotonic()
     clock = _FakeClock(started)
     backend = _SynchronousReplyBackend(
-        clock, started, write_offset=write_offset, read_offset=read_offset
+        clock, started, _ReplyTiming(write_offset, read_offset)
     )
     delivery = _named_pipe_reply.ReplyDelivery(
         typ.cast("named_pipe.NamedPipeBackend", backend),
@@ -662,3 +668,23 @@ def test_synchronous_reply_needs_budget_for_completion_and_confirmation(
     else:
         with pytest.raises(TimeoutError):
             delivery.deliver(object(), b"reply", started + 5.0)
+
+
+def test_reply_setup_expiry_refuses_to_issue_the_write() -> None:
+    """A budget spent while preparing the write stops it before any I/O."""
+    started = time.monotonic()
+    clock = _FakeClock(started)
+    backend = _SynchronousReplyBackend(
+        clock, started, _ReplyTiming(5.6, 5.7, setup=5.5)
+    )
+    delivery = _named_pipe_reply.ReplyDelivery(
+        typ.cast("named_pipe.NamedPipeBackend", backend),
+        wait=lambda *_args: pytest.fail("a synchronous operation must not wait"),
+        cancel=lambda *_args: None,
+        clock=clock,
+    )
+
+    with pytest.raises(TimeoutError):
+        delivery.deliver(object(), b"reply", started + 5.0)
+
+    assert backend.writes == 0, "the write was issued without budget"

@@ -457,3 +457,57 @@ def test_synchronous_read_accepts_a_completion_only_inside_the_budget(
         with pytest.raises(PipeReadCancelled) as excinfo:
             state._read_chunk(handle, started + 5.0, 8)
         assert excinfo.value.timed_out is True, "the late sync read was not a timeout"
+
+
+def test_read_wait_failure_cancels_and_drains_before_releasing_the_event(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wait that raises still cancels and drains the pending read."""
+    file_fake, _pipe_fake = patch_win32(
+        FakeWin32File(reads=[ScriptedRead(status=ERROR_IO_PENDING)]),
+    )
+    state = build_state()
+    handle = object()
+
+    def failing_wait(_event: object, _wait_ms: int) -> int:
+        """Fail the wait without a result code."""
+        msg = "wait failed"
+        raise OSError(msg)
+
+    monkeypatch.setattr(state, "_wait_for_overlapped", failing_wait)
+
+    with pytest.raises(OSError, match="wait failed"):
+        state._read_chunk(handle, time.monotonic() + 5.0, 8)
+
+    assert file_fake.cancelled == [handle], (
+        "the pending read was released without a cancel and drain"
+    )
+
+
+def test_read_setup_expiry_refuses_to_issue_the_read(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A budget spent while preparing the read stops it before any I/O."""
+    file_fake, _pipe_fake = patch_win32(
+        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=0)]),
+    )
+    state = build_state()
+    started = time.monotonic()
+    clock = _FakeClock(started)
+    state._clock = clock
+    real_create = state._backend.create_overlapped
+
+    def create_late() -> tuple[object, object]:
+        """Spend the whole budget while creating the overlapped structure."""
+        clock.now = started + 5.5
+        return real_create()
+
+    monkeypatch.setattr(state._backend, "create_overlapped", create_late)
+
+    with pytest.raises(PipeReadCancelled) as excinfo:
+        state._read_chunk(object(), started + 5.0, 8)
+
+    assert excinfo.value.timed_out is True, "setup expiry was not a timeout"
+    assert file_fake.read_calls == 0, "the read was issued without budget"
