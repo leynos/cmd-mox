@@ -468,6 +468,7 @@ def test_failed_launcher_publish_leaves_no_partial_or_temp(
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     launcher = tmp_path / "git.cmd"
     original_link = os.link
+    original_rename = pathlib.Path.rename
 
     def failing_link(
         src: str | os.PathLike[str] | bytes,
@@ -477,11 +478,17 @@ def test_failed_launcher_publish_leaves_no_partial_or_temp(
         dst_dir_fd: int | None = None,
         follow_symlinks: bool = True,
     ) -> None:
-        """Fail the final publish like a full disk."""
+        """Fail hard linking as on a volume without hard-link support."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    def failing_rename(self: pathlib.Path, target: pathlib.Path) -> None:
+        """Fail the fallback publish like a full disk."""
         msg = "disk full"
         raise OSError(msg)
 
     monkeypatch.setattr(os, "link", failing_link)
+    monkeypatch.setattr(pathlib.Path, "rename", failing_rename)
 
     with pytest.raises(OSError, match="disk full"):
         shimgen.ensure_shim(tmp_path, "git")
@@ -490,4 +497,79 @@ def test_failed_launcher_publish_leaves_no_partial_or_temp(
     assert not list(tmp_path.glob(".*.tmp"))
 
     monkeypatch.setattr(os, "link", original_link)
+    monkeypatch.setattr(pathlib.Path, "rename", original_rename)
     assert shimgen.ensure_shim(tmp_path, "git") == launcher
+
+
+def test_publish_falls_back_to_rename_when_hard_links_are_unsupported(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FAT and exFAT volumes publish through the Windows rename fallback."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+
+    def unsupported_link(
+        src: str | os.PathLike[str] | bytes,
+        dst: str | os.PathLike[str] | bytes,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Fail hard linking as on a volume without hard-link support."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+
+    assert shimgen.ensure_shim(tmp_path, "git") == launcher
+    assert launcher.read_bytes() == shimgen._expected_windows_launcher_bytes()
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_publish_fallback_preserves_a_concurrent_launcher(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The rename fallback refuses an entry created before publication."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+
+    def unsupported_link(
+        src: str | os.PathLike[str] | bytes,
+        dst: str | os.PathLike[str] | bytes,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Fail hard linking as on a volume without hard-link support."""
+        msg = "hard links unsupported"
+        raise OSError(msg)
+
+    def racing_rename(self: pathlib.Path, target: pathlib.Path) -> None:
+        """Create a foreign launcher, then refuse to replace it."""
+        launcher.write_bytes(b"foreign")
+        msg = "exists"
+        raise FileExistsError(msg)
+
+    monkeypatch.setattr(os, "link", unsupported_link)
+    monkeypatch.setattr(pathlib.Path, "rename", racing_rename)
+
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+    assert launcher.read_bytes() == b"foreign"
+
+
+def test_ensure_shim_publishes_a_long_command_name(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long command name does not overflow the temporary component limit."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    name = "a" * 242
+
+    launcher = shimgen.ensure_shim(tmp_path, name)
+
+    assert launcher.name == f"{name}.cmd"
+    assert launcher.read_bytes() == shimgen._expected_windows_launcher_bytes()
+    assert not list(tmp_path.glob(".*.tmp"))

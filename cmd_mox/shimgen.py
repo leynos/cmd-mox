@@ -42,6 +42,7 @@ if typ.TYPE_CHECKING:
 
 SHIM_PATH = Path(__file__).with_name("shim.py").resolve()
 logger = logging.getLogger(__name__)
+_LAUNCHER_TEMP_PREFIX = ".cmdmox-"
 
 
 class ShimHealth(enum.Enum):
@@ -356,7 +357,7 @@ def _create_windows_shim(
     """
     launcher = path_utils.shim_launcher_path(directory, name)
     if not replace_existing:
-        return _publish_windows_launcher(directory, name, launcher)
+        return _publish_windows_launcher(directory, launcher)
     _validate_launcher_path(launcher)
     retry_unlink(
         launcher,
@@ -368,13 +369,15 @@ def _create_windows_shim(
     return launcher
 
 
-def _publish_windows_launcher(directory: Path, name: str, launcher: Path) -> Path:
+def _publish_windows_launcher(directory: Path, launcher: Path) -> Path:
     """Publish a launcher atomically without replacing a concurrent entry.
 
-    The bytes are written to a private temporary file and hard-linked into
-    place. Linking fails with :class:`FileExistsError` when another writer
-    created the path in the meantime, so a partial launcher is never visible at
-    the final path and no cleanup touches an entry this attempt does not own.
+    The bytes are written to a private temporary file and published under the
+    final name. Publishing fails with :class:`FileExistsError` when another
+    writer created the path in the meantime, so a partial launcher is never
+    visible at the final path and no cleanup touches an entry this attempt does
+    not own. The temporary name is bounded in length so a long command name
+    cannot exceed the filesystem's component limit.
 
     Returns
     -------
@@ -382,16 +385,39 @@ def _publish_windows_launcher(directory: Path, name: str, launcher: Path) -> Pat
         Published launcher path.
     """
     descriptor, temp_name = tempfile.mkstemp(
-        dir=directory, prefix=f".{name}.", suffix=".tmp"
+        dir=directory, prefix=_LAUNCHER_TEMP_PREFIX, suffix=".tmp"
     )
     temp = Path(temp_name)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(_expected_windows_launcher_bytes())
-        os.link(temp, launcher)
+        _link_launcher(temp, launcher)
     finally:
         _discard_launcher_file(temp, "temporary launcher")
     return launcher
+
+
+def _link_launcher(temp: Path, launcher: Path) -> None:
+    """Publish *temp* at *launcher* without replacing an existing entry.
+
+    Hard links are unavailable on FAT and exFAT volumes. On Windows
+    :func:`os.rename` is the fallback and refuses an existing destination.
+
+    Raises
+    ------
+    FileExistsError
+        If *launcher* already exists.
+    OSError
+        If neither publishing mechanism can create *launcher*.
+    """
+    try:
+        os.link(temp, launcher)
+    except FileExistsError:
+        raise
+    except OSError:
+        if not path_utils.IS_WINDOWS:
+            raise
+        temp.rename(launcher)
 
 
 def _write_windows_launcher(launcher: Path) -> None:
