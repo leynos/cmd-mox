@@ -103,7 +103,8 @@ def test_upload(cmd_mox):
 ```
 
 If the order or call count matters, add `.times(n)`, `.in_order()`, or
-`.any_order()` to the expectation.
+`.any_order()` to the double; the same methods are available on
+`double.expectation`.
 
 ## Migration checklist
 

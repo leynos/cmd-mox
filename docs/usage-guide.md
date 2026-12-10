@@ -432,6 +432,10 @@ def test_spy(cmd_mox):
     assert spy.call_count == 1
 ```
 
+Every dispatch path, including a replay match, applies the same per-double
+recording rule: mocks and spies append the invocation to `invocations`, while
+stubs do not.
+
 A spy stays observational unless you configure a count explicitly with
 `times(count)` or its spy-flavoured alias `times_called(count)`. Either call
 makes `verify()` enforce that the spy was invoked exactly that many times:
@@ -1383,8 +1387,17 @@ few common ones are:
   verification passes when it never ran and raises `UnexpectedCommandError` if
   it ran even once.
 
-- `in_order()` – enforce strict ordering with other expectations.
-- `any_order()` – allow the expectation to be satisfied in any position.
+- `in_order()` – include this expectation in the ordered sequence.
+  Expectation ordering is opt-in: expectations are unordered by default.
+  `double.in_order()` and `double.expectation.in_order()` set the same flag;
+  the double method additionally applies the bounded-journal guard eagerly.
+  Verification uses double creation order, so toggling the flag never
+  repositions a double.
+- `any_order()` – remove the expectation from the ordered sequence without
+  moving any other expectation. `double.any_order()` and
+  `double.expectation.any_order()` are equivalent.
+- An ordered expectation's `times(n)` count expands into `n` consecutive slots
+  in the sequence.
 - `passthrough()` – for spies, run the real command while recording it.
 - `assert_called()`, `assert_not_called()`,
   `assert_called_with(*args, stdin=None, env=None)` – spy-only helpers for
