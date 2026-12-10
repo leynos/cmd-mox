@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import fnmatch
 import tomllib
+import typing as typ
 from pathlib import Path
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,6 +24,30 @@ ROOT = Path(__file__).resolve().parents[1]
 def _matches(name: str, patterns: list[str]) -> bool:
     """Return whether ``name`` matches any setuptools discovery pattern."""
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in patterns)
+
+
+def _discovery_settings() -> dict[str, object]:
+    """Return ``[tool.setuptools.packages.find]`` from ``pyproject.toml``."""
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    return config["tool"]["setuptools"]["packages"]["find"]
+
+
+def _is_package_dir(path: Path, *, namespaces: bool) -> bool:
+    """Return whether setuptools would treat ``path`` as a package directory."""
+    if not path.is_dir() or "." in path.name:
+        return False
+    return namespaces or (path / "__init__.py").is_file()
+
+
+def _candidate_packages(*, namespaces: bool) -> cabc.Iterator[str]:
+    """Yield every dotted package name discovery visits, depth-first."""
+    pending = [ROOT]
+    while pending:
+        directory = pending.pop()
+        for child in sorted(directory.iterdir()):
+            if _is_package_dir(child, namespaces=namespaces):
+                yield ".".join(child.relative_to(ROOT).parts)
+                pending.append(child)
 
 
 def _discovered_packages() -> list[str]:
@@ -38,25 +66,15 @@ def _discovered_packages() -> list[str]:
     list[str]
         Dotted names of the packages a build would install.
     """
-    config = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    find = config["tool"]["setuptools"]["packages"]["find"]
-    include = find.get("include", ["*"])
-    exclude = find.get("exclude", [])
-    namespaces = find.get("namespaces", True)
-    found: list[str] = []
-    pending = [ROOT]
-    while pending:
-        directory = pending.pop()
-        for child in sorted(directory.iterdir()):
-            if not child.is_dir() or "." in child.name:
-                continue
-            if not namespaces and not (child / "__init__.py").is_file():
-                continue
-            name = ".".join(child.relative_to(ROOT).parts)
-            if _matches(name, include) and not _matches(name, exclude):
-                found.append(name)
-            pending.append(child)
-    return found
+    find = _discovery_settings()
+    include = typ.cast("list[str]", find.get("include", ["*"]))
+    exclude = typ.cast("list[str]", find.get("exclude", []))
+    namespaces = bool(find.get("namespaces", True))
+    return [
+        name
+        for name in _candidate_packages(namespaces=namespaces)
+        if _matches(name, include) and not _matches(name, exclude)
+    ]
 
 
 def test_distribution_installs_only_the_cmd_mox_package() -> None:
