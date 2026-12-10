@@ -3587,6 +3587,11 @@ arguments retain their original values, and matching, arity checks,
 first-failure indices, predicate call counts, recording, and fixture
 persistence continue to use them.
 
+A spy argument comparison applies one additional rule: every position that the
+opposite tuple marks sensitive is replaced entirely by `REDACTED_VALUE`. No raw
+prefix is kept, even from a partially redacted or key-shaped value, because a
+retained prefix can itself be credential material.
+
 #### 9.9.4 Environment values in error diagnostics
 
 The diagnostics below mask sensitive environment entries and structured command

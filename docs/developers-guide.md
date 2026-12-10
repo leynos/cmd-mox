@@ -63,11 +63,12 @@ ordering remain verify-time checks, so a call that might still match is never
 rejected at invocation time.
 
 `cmd_mox/_mock_rejection.py` owns the response and the bookkeeping.
-`rejection_response()` builds the failure response and redacts sensitive
-argument values. `RejectionLedger` records each rejected call under a lock and
-keeps it outside the bounded invocation journal, so `CmdMox.verify()` can still
-report a rejected call after the journal has evicted it. Verification reports
-the earliest rejection with the stored, already-redacted reason rather than
+`rejection_response()` builds the failure response and renders the command line
+through `format_invocation_text`, which masks sensitive argument values.
+`RejectionLedger` records each rejected call under a lock and keeps it outside
+the bounded invocation journal, so `CmdMox.verify()` can still report a
+rejected call after the journal has evicted it. Verification reports the
+earliest rejection with the stored, already-redacted reason rather than
 re-evaluating the matchers.
 
 `cmd_mox/_pytest_flags.py` resolves the fixture settings for one test item.
@@ -229,7 +230,17 @@ recording, fixture persistence, and IPC continue to use raw values.
 The conflict message, verifier Expected, Actual, and Reason sections, spy
 assertions (`assert_called_with` and `assert_not_called`), fail-fast rejection
 messages, strict replay misses, unconsumed-recording reports, and
-`Invocation.__repr__` all render through these helpers.
+`Invocation.__repr__` all render through these helpers. The comparison
+renderers live in `cmd_mox/_argument_diagnostics.py`: `render_argument_side`
+selects the opposite tuple for one side of a comparison, and
+`render_argument_tuple` produces the redacted tuple representation. A position
+that the opposite tuple marks sensitive is replaced entirely by
+`REDACTED_VALUE`; no raw prefix from a partially redacted or key-shaped value
+is retained. `cmd_mox/_diagnostic_format.py` owns `format_invocation_text`,
+which joins a command and its diagnostic-safe arguments and accepts an optional
+`safe_args` sequence for a caller that has already masked against an
+expectation.
+
 `Expectation._explain_env_mismatch` calls `mask_env_value` for both the
 recorded and expected value; `None` stays `None`, so a missing variable remains
 distinguishable from a hidden one. `mask_env_mapping` builds a new `dict` in

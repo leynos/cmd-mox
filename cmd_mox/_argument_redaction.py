@@ -58,9 +58,6 @@ _CREDENTIAL_HEADER_NAME_RE: typ.Final[re.Pattern[str]] = re.compile(
 _URL_USERINFO_RE: typ.Final[re.Pattern[str]] = re.compile(
     r"(?i)(?P<prefix>\b[a-z][a-z0-9+.-]*://)[^/?#\s]+@"
 )
-_URL_QUERY_PARAMETER_RE: typ.Final[re.Pattern[str]] = re.compile(
-    r"(?P<separator>[?&;])(?P<key>[^=&#;\s]+)=(?P<value>[^&#;\s]*)"
-)
 
 
 def _is_sensitive_credential_header(arg: str) -> bool:
@@ -82,20 +79,77 @@ def _is_sensitive_credential_header(arg: str) -> bool:
     )
 
 
-def _redact_url_query_parameter(match: re.Match[str]) -> str:
-    """Mask a URL query value when its decoded key names a credential.
+def _is_sensitive_query_key(raw_key: str) -> bool:
+    """Return whether a raw URL query key names a credential.
 
     Returns
     -------
-    str
-        The original query pair or one with its credential value masked. The
-        key is written back exactly as it appeared so the diagnostic still
-        matches the URL the caller supplied.
+    bool
+        ``True`` when the percent-decoded key is classified as sensitive.
     """
-    key = match.group("key")
-    if not is_sensitive_recording_env_key(unquote(key)):
-        return match.group(0)
-    return f"{match.group('separator')}{key}={REDACTED_VALUE}"
+    return is_sensitive_recording_env_key(unquote(raw_key))
+
+
+def _iter_query_segment_spans(
+    arg: str, start: int, end: int
+) -> cabc.Iterator[tuple[int, int]]:
+    """Yield sensitive value spans in one ``&``-separated query segment.
+
+    Semicolons are ambiguous in a query string. When the segment's own key is
+    sensitive, the whole value (including semicolons) is one span. Otherwise,
+    semicolon-separated ``key=value`` subsegments are checked individually so
+    a sensitive later key still masks its own value.
+
+    Yields
+    ------
+    tuple[int, int]
+        Half-open spans of value text to replace.
+    """
+    equals = arg.find("=", start, end)
+    if equals < 0:
+        return
+    if _is_sensitive_query_key(arg[start:equals]):
+        yield equals + 1, end
+        return
+
+    part_start = equals + 1
+    while part_start <= end:
+        semicolon = arg.find(";", part_start, end)
+        part_end = end if semicolon < 0 else semicolon
+        sub_equals = arg.find("=", part_start, part_end)
+        if sub_equals >= 0 and _is_sensitive_query_key(arg[part_start:sub_equals]):
+            yield sub_equals + 1, part_end
+        if semicolon < 0:
+            break
+        part_start = semicolon + 1
+
+
+def _iter_sensitive_query_spans(arg: str) -> cabc.Iterator[tuple[int, int]]:
+    """Yield the value spans of sensitive URL query parameters.
+
+    The scan is linear in the argument length: it walks the query once and
+    never restarts at each separator.
+
+    Yields
+    ------
+    tuple[int, int]
+        Half-open spans of query value text to replace.
+    """
+    query_start = arg.find("?")
+    if query_start < 0:
+        return
+    query_end = arg.find("#", query_start + 1)
+    if query_end < 0:
+        query_end = len(arg)
+
+    segment_start = query_start + 1
+    while segment_start <= query_end:
+        ampersand = arg.find("&", segment_start, query_end)
+        segment_end = query_end if ampersand < 0 else ampersand
+        yield from _iter_query_segment_spans(arg, segment_start, segment_end)
+        if ampersand < 0:
+            break
+        segment_start = ampersand + 1
 
 
 def _redact_url_credentials(arg: str) -> str:
@@ -110,7 +164,16 @@ def _redact_url_credentials(arg: str) -> str:
     # regex group reference.
     userinfo_replacement = r"\g<prefix>" + REDACTED_VALUE + "@"
     safe_arg = _URL_USERINFO_RE.sub(userinfo_replacement, arg)
-    return _URL_QUERY_PARAMETER_RE.sub(_redact_url_query_parameter, safe_arg)
+    spans = list(_iter_sensitive_query_spans(safe_arg))
+    if not spans:
+        return safe_arg
+    parts: list[str] = []
+    last = 0
+    for start, end in spans:
+        parts.extend((safe_arg[last:start], REDACTED_VALUE))
+        last = end
+    parts.append(safe_arg[last:])
+    return "".join(parts)
 
 
 def _has_url_credentials(arg: str) -> bool:
@@ -129,10 +192,7 @@ def _has_url_credentials(arg: str) -> bool:
     """
     if _URL_USERINFO_RE.search(arg):
         return True
-    return any(
-        is_sensitive_recording_env_key(unquote(match.group("key")))
-        for match in _URL_QUERY_PARAMETER_RE.finditer(arg)
-    )
+    return any(True for _span in _iter_sensitive_query_spans(arg))
 
 
 def _partition_option_argument(arg: str) -> tuple[str, str, str]:

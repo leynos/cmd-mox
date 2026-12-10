@@ -13,10 +13,12 @@ and the [v0.4.0 migration guide](docs/v-0-4-0-migration-guide.md)._
 
 ### Changed
 
-- Diagnostics mask credential-bearing command arguments as well as sensitive
-  environment values, and all rendered values use one `<redacted>` token across
-  verifier, spy-assertion, replay, and `Invocation` output. Matching,
-  recording, and fixtures keep raw values
+- Diagnostics apply heuristic masking to recognized credential-bearing command
+  arguments as well as sensitive environment values, and all rendered values
+  use one `<redacted>` token across verifier, spy-assertion, replay, and
+  `Invocation` output. Unrecognized encodings may remain visible; see the
+  [sensitive-values guidance](docs/users-guide.md#sensitive-values-in-diagnostics).
+  Matching, recording, and fixtures keep raw values
   ([#397](https://github.com/leynos/cmd-mox/issues/397); leynos)
 - `create_shim_symlinks` is renamed to `create_shims`; the old name remains as
   a deprecated alias that emits `DeprecationWarning`. Late registration now
