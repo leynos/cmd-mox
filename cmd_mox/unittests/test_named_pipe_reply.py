@@ -8,7 +8,6 @@ and the bounded worker event can all be asserted without native pipes.
 
 from __future__ import annotations
 
-import functools
 import logging
 import time
 import types
@@ -327,15 +326,11 @@ def test_a_budget_spent_during_dispatch_withholds_the_reply(
     _patch_request(monkeypatch, state)
     # The deadline is valid when dispatch begins, so the handler is really
     # exercised; only the delivery attempt sees that the budget is spent.
+    state._clock = clock
     monkeypatch.setattr(
         named_pipe,
         "compute_deadline",
         lambda timeout: _deadline.compute_deadline(timeout, clock=clock),
-    )
-    monkeypatch.setattr(
-        _named_pipe_reply,
-        "remaining",
-        functools.partial(_deadline.remaining, clock=clock),
     )
 
     with _observability.capture_events() as events:
