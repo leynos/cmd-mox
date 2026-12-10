@@ -774,6 +774,40 @@ unresolvable entry stays on `sys.path`. The covering tests in
 deleted working directory, an injected `ELOOP`, a symlink cycle, an embedded
 null byte, and the bootstrap-level retention test.
 
+## Shim generation and late registration
+
+`cmd_mox.shimgen` owns the platform policy for shim paths.
+`ensure_shim( directory, name)` is the entry point `CmdMox.register_command`
+uses when a command is registered during replay:
+
+- `inspect_shim(directory, name, expected_launcher=..., template=...)` is the
+  read-only query behind the command. It returns `ShimHealth.HEALTHY`,
+  `ShimHealth.REPAIRABLE`, or `ShimHealth.FOREIGN`, and never writes, unlinks,
+  symlinks, or chmods. Both platform oracles are injected, so tests exercise it
+  without reading `sys.executable` or the module-level `SHIM_PATH`.
+- On POSIX a link is healthy when it resolves to the template. Dangling,
+  looping, and foreign-targeted links are repairable.
+- On Windows a regular launcher is healthy only when its bytes equal the
+  generator's output. Symlinks, directories, and byte mismatches are foreign.
+  An unreadable launcher raises `ShimInspectionError`, keeping environmental
+  read failures distinct from collisions.
+- `ensure_shim` reuses a healthy entry, rewrites a repairable one, and raises
+  `FileExistsError` for a foreign entry. The template `chmod` runs only on the
+  repair path, so a healthy shim costs no writes.
+- `create_shims` is the bulk creator used when replay starts. It deliberately
+  replaces existing entries in the session-private shim directory instead of
+  applying the collision policy; on POSIX a non-symlink entry still raises.
+
+`validate_command_uniqueness` is public because `CmdMox` calls it to reject
+case-variant duplicate names. Case folding is Windows-only: macOS
+case-insensitive volumes are not detected, and the user guide states that limit.
+
+Regression coverage combines example tests for each classification with
+Hypothesis properties for exact-byte launcher health, `ensure_shim` idempotence
+over generated names, and the registration rollback invariant. A dedicated test
+patches every mutating `pathlib.Path` method and asserts `inspect_shim` still
+classifies entries, proving the query performs no writes.
+
 ## Platform classification internals
 
 Support classification lives in `cmd_mox/platform.py`. The public helpers

@@ -12,6 +12,12 @@ and the [v0.4.0 migration guide](docs/v-0-4-0-migration-guide.md)._
 
 ### Changed
 
+- `create_shim_symlinks` is renamed to `create_shims`; the old name remains as
+  a deprecated alias that emits `DeprecationWarning`. Late registration now
+  reuses a healthy shim, rejects a foreign entry with `FileExistsError` instead
+  of overwriting it, rejects case-variant duplicates on Windows, and rolls back
+  only the name it added ([#478](https://github.com/leynos/cmd-mox/pull/478);
+  leynos)
 - `RecordingSession.finalize()` raises `LifecycleError` on a session that was
   never started instead of writing an empty fixture. Concurrent `finalize()`
   calls now write one fixture and return the same `FixtureFile`, and scrubbers
@@ -43,6 +49,10 @@ and the [v0.4.0 migration guide](docs/v-0-4-0-migration-guide.md)._
 
 ### Added
 
+- Add `shimgen.ensure_shim()` as the single owner of platform-specific shim
+  path, health, and collision policy, `shimgen.inspect_shim()` as its read-only
+  classification query, and `shimgen.ShimInspectionError` for launchers that
+  cannot be read ([#478](https://github.com/leynos/cmd-mox/pull/478); leynos)
 - Add `explicit_keys` to `RecordingSession.record()` for request-scoped
   environment keys ([#368](https://github.com/leynos/cmd-mox/issues/368);
   leynos)

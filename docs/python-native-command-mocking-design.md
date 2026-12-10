@@ -587,6 +587,17 @@ script further normalizes Windows argv by repeatedly collapsing doubled carets
 (`^^`) into single carets. This intentionally lossy step counteracts the
 multi-layer escaping performed by `cmd.exe` so the IPC payload reflects the
 user's intended text instead of the intermediate batch form.
+
+Shim health and collision policy is owned by `shimgen.ensure_shim()`, which the
+controller calls when a command is registered during replay. On POSIX a live
+symlink to the template is reused, dangling and foreign-targeted links are
+repaired, and any other entry is reported. On Windows a launcher whose bytes
+match the generator is reused unchanged, and every other entry is foreign.
+`shimgen.inspect_shim()` exposes the same classification as a read-only query
+with the expected launcher bytes and template injected, so health decisions do
+not read the interpreter or module globals. `create_shims()` remains the bulk
+path: it replaces entries in the session-private shim directory when replay
+starts, which is why it does not apply the collision policy.
 ```mermaid
 sequenceDiagram
     actor User
@@ -599,10 +610,28 @@ sequenceDiagram
     else Directory exists
         App->>FS: Set SHIM_PATH executable
         loop For each command
-            App->>FS: Remove existing symlink (if any)
-            App->>FS: Create symlink to SHIM_PATH
+            App->>FS: Replace existing entry (POSIX non-symlink raises)
+            App->>FS: Create symlink or .cmd launcher
         end
-        App->>User: Return mapping of command to symlink path
+        App->>User: Return mapping of command to shim path
+    end
+```
+
+```mermaid
+sequenceDiagram
+    actor App as CmdMox
+    participant SG as shimgen
+    participant FS as FileSystem
+    App->>SG: register_command(name) during replay
+    SG->>FS: inspect_shim(directory, name)
+    alt Healthy
+        SG-->>App: Return existing shim path
+    else Repairable
+        SG->>FS: Ensure template executable
+        SG->>FS: Create or replace shim
+        SG-->>App: Return shim path
+    else Foreign
+        SG-->>App: Raise FileExistsError
     end
 ```
 
