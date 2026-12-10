@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import typing as typ
 
 # These tests invoke shim binaries with `shell=False` so the command
@@ -495,11 +496,15 @@ def _dispatch_sequence(
     """Configure *mox*, replay it, and invoke each command in *sequence*."""
     mox = CmdMox()
     configure(mox)
-    mox.__enter__()
-    mox.replay()
-    paths = {name: shim_path(mox.environment, name) for name in mox.mocks}
-    for name in sequence:
-        run([str(paths[name])], shell=False)
+    # Close the controller if a shim invocation raises before the caller can
+    # take ownership for verification.
+    with contextlib.ExitStack() as stack:
+        stack.enter_context(mox)
+        mox.replay()
+        paths = {name: shim_path(mox.environment, name) for name in mox.mocks}
+        for name in sequence:
+            run([str(paths[name])], shell=False)
+        stack.pop_all()
     return mox
 
 

@@ -752,6 +752,7 @@ class CmdMox:
         with self._history_lock:
             verification_log = list(self._verification_log)
             dispatch_doubles = list(self._verification_doubles)
+            discarded = set(self._discarded_stub_calls)
 
         # Read the rejection ledger only after the snapshot: a rejection is
         # recorded before its call enters the verification log, so anything in
@@ -769,7 +770,7 @@ class CmdMox:
         UnexpectedCommandVerifier().verify(
             verification_log, self._doubles, dispatch_doubles
         )
-        OrderVerifier(registered_expectations).verify(verification_log)
+        OrderVerifier(registered_expectations, discarded).verify(verification_log)
         CountVerifier().verify(expectations, inv_map)
         self._verify_replay_sessions_consumed()
 

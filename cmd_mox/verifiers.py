@@ -17,7 +17,11 @@ from ._diagnostic_format import (
     _masked_call_arguments,
     _numbered,
 )
-from .errors import UnexpectedCommandError, UnfulfilledExpectationError
+from .errors import (
+    ExpectationConfigurationError,
+    UnexpectedCommandError,
+    UnfulfilledExpectationError,
+)
 from .test_doubles import DoubleKind
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
@@ -199,27 +203,55 @@ class OrderVerifier:
     journal calls.
     """
 
-    def __init__(self, expectations: cabc.Iterable[Expectation]) -> None:
-        """Store the expectations that may participate in ordered verification."""
+    def __init__(
+        self,
+        expectations: cabc.Iterable[Expectation],
+        discarded_stub_calls: cabc.Iterable[str] = (),
+    ) -> None:
+        """Store the expectations and any commands with discarded history."""
         self._expectations = tuple(expectations)
+        self._discarded_stub_calls = frozenset(discarded_stub_calls)
         self._current_expected_descriptions: list[str] = []
         self._current_actual_descriptions: list[str] = []
         self._current_masked_actuals: list[list[str]] = []
 
     def verify(self, journal: cabc.Iterable[Invocation]) -> None:
-        """Ensure ordered expectations appear in order within *journal*."""
-        ordered_seq = self._build_ordered_sequence()
+        """Ensure ordered expectations appear in order within *journal*.
+
+        Raises
+        ------
+        ExpectationConfigurationError
+            If an ordered expectation's command had stub calls discarded by a
+            bounded journal, so the history needed for ordering is incomplete.
+        """
+        ordered = [exp for exp in self._expectations if exp.ordered]
+        stale = next(
+            (exp for exp in ordered if exp.name in self._discarded_stub_calls),
+            None,
+        )
+        if stale is not None:
+            msg = (
+                f"Cannot mark {stale.name!r} in_order() after its calls were "
+                "discarded; configure ordering before replay or raise "
+                "max_journal_entries"
+            )
+            raise ExpectationConfigurationError(msg)
+
+        ordered_seq = self._build_ordered_sequence(ordered)
         if not ordered_seq:
             return
 
         relevant_invocations = self._get_relevant_invocations(journal, ordered_seq)
         self._validate_expectations_order(ordered_seq, relevant_invocations)
 
-    def _build_ordered_sequence(self) -> list[Expectation]:
-        """Expand the flagged expectations into one entry per expected call.
+    @staticmethod
+    def _build_ordered_sequence(
+        expectations: cabc.Iterable[Expectation],
+    ) -> list[Expectation]:
+        """Expand *expectations* into one entry per expected call.
 
-        Filtering happens before count expansion so an unordered expectation
-        contributes no sequence slots. The supplied order is preserved.
+        The supplied order is preserved so the caller's registered order
+        determines the sequence.
 
         Returns
         -------
@@ -227,9 +259,7 @@ class OrderVerifier:
             One expectation entry per expected call, in supplied order.
         """
         ordered_seq: list[Expectation] = []
-        for exp in self._expectations:
-            if not exp.ordered:
-                continue
+        for exp in expectations:
             ordered_seq.extend([exp] * exp.count)
         return ordered_seq
 

@@ -260,6 +260,20 @@ def test_rejected_late_in_order_leaves_expectation_unordered() -> None:
     assert double.expectation.ordered is False
 
 
+def test_direct_in_order_rejects_discarded_stub_history() -> None:
+    """Direct ordering must not accept a bounded journal's incomplete history."""
+    mox = CmdMox(max_journal_entries=1)
+    double = mox.stub("first").returns()
+    double.in_order()
+    _dispatch(mox, "first")
+    double.any_order()
+    _dispatch(mox, "first")
+    double.expectation.in_order()
+
+    with pytest.raises(ExpectationConfigurationError):
+        mox._run_verifiers()
+
+
 def test_in_order_with_in_flight_stub_call_retains_the_call() -> None:
     """A call in flight when ordering is applied is retained as ordered."""
     mox = CmdMox(max_journal_entries=1)
