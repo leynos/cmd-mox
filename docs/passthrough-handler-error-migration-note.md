@@ -43,12 +43,11 @@ except ValueError as exc:
 ```
 
 Do not look for the old text, or the exception message, in dispatch logs or
-counters. Dispatch records carry only the exception class as `error_category`,
-and counters keep `error_category` only for the closed backend, named-pipe, and
-Unix-connection categories, so an application exception class collapses to
-`None` there. Read the message from the caller's failure response, and select
-application handler failures in counters by the `handler_error` outcome rather
-than by exception class.
+counters. Dispatch records carry only the exception class as `error_category`.
+Counter keys retain category strings in the closed backend, named-pipe and
+Unix-connection sets; other strings become `None`. Read the message from the
+caller's failure response, and select application handler failures in counters
+by the `handler_error` outcome rather than by exception class.
 
 ## Keep the unchanged defaults
 
