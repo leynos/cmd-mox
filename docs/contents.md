@@ -21,6 +21,10 @@
   exact-name filtering of Go variables in new recordings.
 - [Recording Duration Migration Note](./recording-duration-migration-note.md):
   Prepare for measured `duration_ms` values in new recordings.
+- [Recording Session Lifecycle Migration Note](
+  ./recording-session-lifecycle-migration-note.md): Prepare for strict
+  finalization and case-insensitive command filters in concurrent recording
+  sessions.
 - [Handler Environment Migration Note](./handler-environment-migration-note.md):
   Read `with_env()` overrides from `Invocation.env` and expect touched-key
   restoration from `temporary_env()`.

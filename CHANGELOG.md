@@ -6,10 +6,20 @@ _If you are upgrading: see the
 [handler environment migration note](docs/handler-environment-migration-note.md),
 the
 [fixture durability migration note](docs/fixture-durability-migration-note.md),
+the
+[recording session lifecycle migration note](docs/recording-session-lifecycle-migration-note.md),
 and the [v0.4.0 migration guide](docs/v-0-4-0-migration-guide.md)._
 
 ### Changed
 
+- `RecordingSession.finalize()` raises `LifecycleError` on a session that was
+  never started instead of writing an empty fixture. Concurrent `finalize()`
+  calls now write one fixture and return the same `FixtureFile`, and scrubbers
+  run outside the session lock so a re-entrant scrubber no longer deadlocks
+  ([#434](https://github.com/leynos/cmd-mox/issues/434); leynos)
+- `RecordingSession` command filters match command names case-insensitively;
+  `None` and an empty list still disable filtering
+  ([#434](https://github.com/leynos/cmd-mox/issues/434); leynos)
 - Recorded fixtures are written atomically on POSIX and, on POSIX, created
   owner-only (`0o600`) whatever the process umask allows. A save that fails
   before the rename leaves the previous fixture intact; an ordinary exception

@@ -171,6 +171,25 @@ files. See the
 [fixture durability migration note](fixture-durability-migration-note.md) for
 what changes in existing fixtures and checkouts.
 
+## Recording session lifecycle and concurrency
+
+A recording session must be started before it is finalized. Finalizing an
+unstarted session raises `LifecycleError` and writes nothing; earlier releases
+wrote an empty fixture, which could replace a fixture that already existed.
+Recording after finalization still raises `LifecycleError`.
+
+Sessions are safe to share across threads. Concurrent `finalize()` calls write
+one fixture and return the same `FixtureFile`; a failed save leaves the session
+finalized but uncached so a later call retries. Scrubbers run outside the
+session lock, may call back into the session, and must be thread-safe when one
+session is shared. The session assigns each recording's `sequence` in append
+order after scrubbing, so a scrubber cannot reorder recordings, and a scrubber
+that raises discards the recording without consuming a sequence number. See
+[record safely from several threads](usage-guide.md#record-safely-from-several-threads).
+The
+[recording session lifecycle migration note](recording-session-lifecycle-migration-note.md)
+lists the changes for existing sessions, scrubbers and command filters.
+
 ## Recording fixture schema versions
 
 The fixture `version` uses `MAJOR.MINOR.PATCH`; legacy `1.0` values load as

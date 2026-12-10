@@ -166,6 +166,25 @@ rounded to integer milliseconds and clamped at zero, because
 clock can move backwards. Neither the passthrough IPC payload nor the shim's
 result carries a timing field, so the measurement stays inside the coordinator.
 
+## Recording session concurrency
+
+`RecordingSession` uses two locks. `_finalize_lock` serializes the whole
+finalize sequence — cached-fixture check, state snapshot, save, and cache
+assignment — so concurrent finalizers perform one write and share one
+`FixtureFile`. `_lock` guards only short in-memory transitions: the lifecycle
+flags, the fields of a recording being built, and the append. File I/O never
+holds `_lock`, so `record()` and `start()` are not blocked by a slow filesystem.
+
+The lock order is `_finalize_lock` then `_lock`; no path acquires them in the
+opposite order. `record()` builds a provisional recording under `_lock`,
+releases the lock to run the scrubber, then re-acquires `_lock` to reject a
+finalized session, assign the append-order sequence, and append. Running
+scrubbers outside the lock is what lets a scrubber call back into the session
+without deadlocking, and it makes scrubber thread-safety the implementation's
+responsibility; the `Scrubber` protocol documents that contract, including the
+ignored provisional sequence and the rule that a raising scrubber consumes no
+sequence number.
+
 `filter_env_subset()` applies its rules in a fixed order. CmdMox internal keys
 (`CMOX_*`, `CMD_MOX_*`) are always excluded. Explicit and allowlisted keys are
 then kept, so they override the system-key and sensitive-name exclusions when
