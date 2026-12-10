@@ -3,6 +3,13 @@
 These models represent the 1.0.0 fixture JSON schema defined in the design
 specification (Section 9.3).  The ``FixtureFile`` class handles serialization,
 deserialization, and file I/O.
+
+``_CURRENT_VERSION`` is the single source of the current schema version; the
+public string and any newly added migration target derive from it.  Loading
+parses the fixture's version, runs ``_execute_migration_chain`` over the
+registered hops in ``_MIGRATIONS``, and stamps each registered target as it
+goes.  Historical targets stay fixed once registered so future hops compose
+correctly.
 """
 
 from __future__ import annotations

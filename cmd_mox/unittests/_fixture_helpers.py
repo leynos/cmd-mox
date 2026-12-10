@@ -1,4 +1,18 @@
-"""Shared fixture builders for fixture model tests."""
+"""Shared builders for fixture model test data.
+
+The module supplies consistent ``FixtureFile``, ``FixtureMetadata`` and
+``RecordedInvocation`` samples to the in-package test suite. It exports
+``sample_invocation()`` for a sample ``git status`` recording,
+``sample_metadata()`` for runtime metadata, ``sample_fixture()`` for a
+complete fixture, and ``fixture_with_rule()`` for a fixture mapping with one
+scrubbing rule. ``test_fixture_file.py`` and ``test_fixture_versioning.py``
+import these builders.
+
+This support module depends on ``cmd_mox.record.fixture`` and
+``cmd_mox.record.scrubber``. It is not a test module: its name starts with an
+underscore and it defines no ``test_`` functions, so pytest does not collect
+it.
+"""
 
 from __future__ import annotations
 
