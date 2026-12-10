@@ -1,7 +1,30 @@
-"""Utilities for generating command shims."""
+"""Generate and maintain the command shims CmdMox runs for mocked commands.
+
+A shim is the executable entry placed on ``PATH`` for a mocked command. On
+POSIX it is a symlink named after the command that resolves to
+:data:`SHIM_PATH`, the shared script that forwards invocations to the IPC
+server. On Windows it is a ``name.cmd`` batch launcher that runs
+:data:`SHIM_PATH` with the current interpreter.
+
+:func:`ensure_shim` owns the platform-specific path, health and collision
+policy for late registration. A healthy shim is reused, a repairable one is
+rewritten, and a foreign entry raises :class:`FileExistsError` rather than
+being overwritten. On POSIX a link is healthy only when it resolves to the
+template; dangling and foreign-targeted links are repairable. On Windows a
+launcher is healthy only when its bytes match the generator exactly; every
+other entry, including a symlink, is foreign. :func:`inspect_shim` exposes the
+same classification as a read-only query.
+
+:func:`create_shims` is the bulk creator the controller uses to materialise
+its shim set when replay starts. It deliberately replaces existing entries
+instead of applying :func:`ensure_shim`'s collision policy, because the shim
+directory it populates is session-private. :func:`create_shim_symlinks` is a
+deprecated alias for :func:`create_shims`.
+"""
 
 from __future__ import annotations
 
+import enum
 import logging
 import os
 import sys
@@ -18,6 +41,89 @@ if typ.TYPE_CHECKING:
 
 SHIM_PATH = Path(__file__).with_name("shim.py").resolve()
 logger = logging.getLogger(__name__)
+
+
+class ShimHealth(enum.Enum):
+    """Read-only classification of the entry occupying a shim path."""
+
+    HEALTHY = enum.auto()
+    """The entry is a shim cmd-mox may reuse without writing."""
+
+    REPAIRABLE = enum.auto()
+    """The entry is absent or can be rewritten as a cmd-mox shim."""
+
+    FOREIGN = enum.auto()
+    """The entry belongs to someone else and must not be overwritten."""
+
+
+class ShimInspectionError(OSError):
+    """Raised when an existing shim entry cannot be inspected."""
+
+
+def inspect_shim(
+    directory: Path,
+    name: str,
+    *,
+    expected_launcher: bytes,
+    template: Path,
+) -> ShimHealth:
+    """Classify the entry at *name* without writing to the filesystem.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Existing directory holding generated shims.
+    name : str
+        Command name represented by the shim.
+    expected_launcher : bytes
+        Exact bytes of a healthy Windows launcher. The POSIX branch ignores
+        it, keeping the Windows health oracle injectable for tests.
+    template : pathlib.Path
+        Script a healthy POSIX symlink must resolve to.
+
+    Returns
+    -------
+    ShimHealth
+        Whether the entry is healthy, repairable, or foreign.
+
+    Raises
+    ------
+    ShimInspectionError
+        If an existing Windows launcher cannot be read.
+    """  # ruff: ignore[docstring-extraneous-exception] - raised by the Windows inspector
+    path = path_utils.shim_launcher_path(directory, name)
+    if not os.path.lexists(path):
+        return ShimHealth.REPAIRABLE
+    if path_utils.IS_WINDOWS:
+        return _inspect_windows_launcher(path, expected_launcher)
+    return _inspect_posix_link(path, template)
+
+
+def _inspect_windows_launcher(launcher: Path, expected: bytes) -> ShimHealth:
+    """Classify *launcher* by exact byte comparison with *expected*."""
+    if launcher.is_symlink() or not launcher.is_file():
+        return ShimHealth.FOREIGN
+    try:
+        contents = launcher.read_bytes()
+    except OSError as exc:
+        msg = f"Cannot inspect shim launcher {launcher}"
+        raise ShimInspectionError(msg) from exc
+    if contents == expected:
+        return ShimHealth.HEALTHY
+    return ShimHealth.FOREIGN
+
+
+def _inspect_posix_link(link: Path, template: Path) -> ShimHealth:
+    """Classify *link* as a live template link, a repairable link, or foreign."""
+    if not link.is_symlink():
+        return ShimHealth.FOREIGN
+    try:
+        if link.exists() and link.resolve() == template:
+            return ShimHealth.HEALTHY
+    except OSError:
+        # A symlink loop cannot be resolved, but replacing the link repairs it.
+        return ShimHealth.REPAIRABLE
+    return ShimHealth.REPAIRABLE
 
 
 def _escape_batch_literal(value: str) -> str:
@@ -103,12 +209,31 @@ def _validate_command_name(name: str) -> None:
 
 
 def _normalize_command_name(name: str) -> str:
-    """Return a filesystem-safe comparison key for *name*."""
+    """Return a comparison key for *name*, folding case on Windows only.
+
+    Other hosts that can mount case-insensitive volumes, such as macOS, keep
+    distinct keys here; the duplicate-name guarantee is therefore limited to
+    Windows.
+
+    Returns
+    -------
+    str
+        Comparison key for *name*.
+    """
     return name.casefold() if path_utils.IS_WINDOWS else name
 
 
-def _validate_command_uniqueness(commands: list[str]) -> None:
-    """Ensure *commands* do not collide on case-insensitive filesystems.
+def validate_command_uniqueness(commands: list[str]) -> None:
+    """Ensure *commands* do not collide on a Windows case-insensitive filesystem.
+
+    The key folds case only when :data:`cmd_mox._path_utils.IS_WINDOWS` is
+    true. Callers on macOS case-insensitive volumes are not covered, which the
+    public documentation states explicitly.
+
+    Parameters
+    ----------
+    commands : list[str]
+        Command names about to be registered or generated together.
 
     Raises
     ------
@@ -345,60 +470,36 @@ def ensure_shim(directory: Path, name: str) -> Path:
         If the shim template cannot be made executable.
     FileExistsError
         If a non-cmd-mox entry already occupies the shim path.
-    """  # ruff: ignore[docstring-extraneous-exception] - private validators raise these caller-visible failures
+    ShimInspectionError
+        If an existing launcher cannot be read.
+    """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these caller-visible failures
     _validate_shim_directory(directory)
-    _ensure_shim_template_ready(SHIM_PATH)
     _validate_command_name(name)
-    if path_utils.IS_WINDOWS:
-        return _ensure_windows_launcher(directory, name)
-    return _ensure_posix_symlink(directory, name)
-
-
-def _ensure_posix_symlink(directory: Path, name: str) -> Path:
-    """Return a link to the shim template, creating or repairing it if needed."""
-    link = path_utils.shim_launcher_path(directory, name)
-    if link.is_symlink() and link.exists():
-        try:
-            points_at_template = link.resolve() == SHIM_PATH
-        except OSError:
-            points_at_template = False
-        if points_at_template:
-            return link
-    return _create_posix_symlink(directory, name)
-
-
-def _ensure_windows_launcher(directory: Path, name: str) -> Path:
-    """Return a matching launcher for *name*, creating it when absent."""
-    launcher = path_utils.shim_launcher_path(directory, name)
-    if not os.path.lexists(launcher):
-        return _create_windows_shim(directory, name)
-    _require_matching_launcher(launcher)
-    return launcher
-
-
-def _require_matching_launcher(launcher: Path) -> None:
-    """Raise unless *launcher* is a regular file cmd-mox itself wrote."""
-    if launcher.is_symlink() or not launcher.is_file():
-        raise _launcher_collision_error(launcher)
-    if _read_launcher_bytes(launcher) != _expected_windows_launcher_bytes():
-        raise _launcher_collision_error(launcher)
-
-
-def _read_launcher_bytes(launcher: Path) -> bytes:
-    """Read *launcher*, reporting an unreadable entry as a collision."""
-    try:
-        return launcher.read_bytes()
-    except OSError as exc:
-        raise _launcher_collision_error(launcher) from exc
-
-
-def _launcher_collision_error(launcher: Path) -> FileExistsError:
-    """Return the error reporting a foreign entry at *launcher*."""
-    return FileExistsError(f"{launcher} already exists and is not a cmd-mox launcher")
+    path = path_utils.shim_launcher_path(directory, name)
+    match inspect_shim(
+        directory,
+        name,
+        expected_launcher=_expected_windows_launcher_bytes(),
+        template=SHIM_PATH,
+    ):
+        case ShimHealth.HEALTHY:
+            return path
+        case ShimHealth.FOREIGN:
+            if path_utils.IS_WINDOWS:
+                msg = f"{path} already exists and is not a cmd-mox launcher"
+            else:
+                msg = f"{path} already exists and is not a symlink"
+            raise FileExistsError(msg)
+    _ensure_shim_template_ready(SHIM_PATH)
+    return _create_shim_for_command(directory, name)
 
 
 def _create_shim_for_command(directory: Path, name: str) -> Path:
-    """Create a platform-appropriate shim for *name* in *directory*.
+    """Create or replace the platform shim for *name* in *directory*.
+
+    This is the single write dispatcher shared by :func:`create_shims` and
+    :func:`ensure_shim`. On Windows an existing file is retried and replaced;
+    on POSIX a non-symlink entry raises :class:`FileExistsError`.
 
     Returns
     -------
@@ -415,6 +516,14 @@ def _create_shim_for_command(directory: Path, name: str) -> Path:
 def create_shims(directory: Path, commands: cabc.Iterable[str]) -> dict[str, Path]:
     """Create shims for the given commands in *directory*.
 
+    Unlike :func:`ensure_shim`, this bulk creator replaces an existing entry.
+    The controller calls it to materialise its shim set when replay starts,
+    where the directory is session-private and any pre-existing file is stale
+    state rather than caller data. Late registration must use
+    :func:`ensure_shim` so a foreign entry is preserved and reported. On
+    Windows a stale launcher is unlinked and rewritten; on POSIX a non-symlink
+    entry still raises :class:`FileExistsError`.
+
     Parameters
     ----------
     directory:
@@ -430,7 +539,7 @@ def create_shims(directory: Path, commands: cabc.Iterable[str]) -> dict[str, Pat
     _validate_shim_directory(directory)
     _ensure_shim_template_ready(SHIM_PATH)
     command_list = list(commands)
-    _validate_command_uniqueness(command_list)
+    validate_command_uniqueness(command_list)
     mapping: dict[str, Path] = {}
     for name in command_list:
         mapping[name] = _create_shim_for_command(directory, name)

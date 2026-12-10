@@ -39,7 +39,7 @@ from .response_strategy import (
     execute_handler,
     finalize_response_env,
 )
-from .shimgen import _validate_command_uniqueness, create_shims, ensure_shim
+from .shimgen import create_shims, ensure_shim, validate_command_uniqueness
 from .test_doubles import CommandDouble, DoubleKind
 from .verifiers import CountVerifier, OrderVerifier, UnexpectedCommandVerifier
 
@@ -310,7 +310,7 @@ class CmdMox:
 
     def _validate_command_registration(self, name: str) -> None:
         """Reject *name* when it collides by case with a registered command."""
-        _validate_command_uniqueness([*self._commands | {name}])
+        validate_command_uniqueness([*self._commands | {name}])
 
     def _ensure_shim_during_replay(self, name: str) -> None:
         """Create a shim when replay is active and shims are writable.

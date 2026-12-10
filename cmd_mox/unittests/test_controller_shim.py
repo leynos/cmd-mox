@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import pathlib
+import tempfile
 import typing as typ
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
 from cmd_mox import _path_utils as path_utils
 from cmd_mox import controller, shimgen
@@ -169,6 +173,54 @@ def test_register_command_accepts_repeated_name(
     assert [name for _, name in ensure_shim_spy.calls] == ["late", "late"]
 
     mox.verify()
+
+
+def test_failed_repeat_registration_keeps_registered_name(
+    replay_mox: CmdMox,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed repeat registration keeps the name that was already registered."""
+    mox = replay_mox
+    mox.register_command("late")
+
+    def _boom(directory: Path, name: str) -> Path:
+        """Fail late registration so the rollback guard is exercised."""
+        msg = "late registration failed"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(controller, "ensure_shim", _boom)
+
+    with pytest.raises(RuntimeError, match="late registration failed"):
+        mox.register_command("late")
+
+    assert "late" in mox._commands
+
+
+@given(pre_registered=st.booleans())
+@settings(max_examples=10, deadline=None)
+def test_failed_registration_retains_only_a_pre_registered_name(
+    *,
+    pre_registered: bool,
+) -> None:
+    """Rollback removes only the name that a failing registration added."""
+    with tempfile.TemporaryDirectory() as directory:
+        mox = CmdMox(verify_on_exit=False)
+        mox._phase = Phase.REPLAY
+        mox.environment.shim_dir = pathlib.Path(directory)
+        if pre_registered:
+            mox._commands.add("late")
+
+        def _boom(directory: Path, name: str) -> Path:
+            """Fail late registration so the rollback guard is exercised."""
+            msg = "late registration failed"
+            raise RuntimeError(msg)
+
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(controller, "ensure_shim", _boom)
+            with pytest.raises(RuntimeError, match="late registration failed"):
+                mox.register_command("late")
+
+    assert ("late" in mox._commands) is pre_registered
 
 
 def test_double_is_published_before_shim_creation(

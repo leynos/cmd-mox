@@ -1,0 +1,348 @@
+"""Unit tests for platform-aware shim health inspection and late repair."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import tempfile
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from cmd_mox import _path_utils as path_utils
+from cmd_mox import shimgen
+from cmd_mox.shimgen import ShimHealth, ShimInspectionError
+
+_HEALTHY_SYMLINK_REWRITE_MESSAGE = "healthy symlink must not be recreated"
+_MATCHING_LAUNCHER_REWRITE_MESSAGE = "matching launcher must not be rewritten"
+_SAFE_COMMAND_NAME = st.text(
+    alphabet="abcdefghijklmnopqrstuvwxyz0123456789-_", min_size=1, max_size=24
+)
+
+
+def test_ensure_shim_requires_existing_directory(tmp_path: pathlib.Path) -> None:
+    """A missing shim directory is rejected before launcher work."""
+    with pytest.raises(FileNotFoundError):
+        shimgen.ensure_shim(tmp_path / "missing", "git")
+
+
+def test_ensure_shim_requires_shim_template(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing shim template is rejected before destination inspection."""
+    monkeypatch.setattr(shimgen, "SHIM_PATH", tmp_path / "missing-shim")
+
+    with pytest.raises(FileNotFoundError, match="Shim template not found"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+
+def test_ensure_shim_validates_command_name(tmp_path: pathlib.Path) -> None:
+    """An unsafe command name is rejected before destination inspection."""
+    with pytest.raises(ValueError, match="Invalid command name"):
+        shimgen.ensure_shim(tmp_path, "../evil")
+
+
+@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
+def test_ensure_shim_creates_posix_symlink(tmp_path: pathlib.Path) -> None:
+    """ensure_shim creates a symlink when no entry exists yet."""
+    link = shimgen.ensure_shim(tmp_path, "git")
+
+    assert link == tmp_path / "git"
+    assert link.is_symlink()
+    assert link.resolve() == shimgen.SHIM_PATH
+
+
+@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
+def test_ensure_shim_keeps_healthy_posix_symlink(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing symlink with a live target is reused without rewriting."""
+    link = tmp_path / "git"
+    link.symlink_to(shimgen.SHIM_PATH)
+
+    def fail_create(directory: pathlib.Path, name: str) -> pathlib.Path:
+        """Fail if ensure_shim tries to recreate a healthy link."""
+        raise AssertionError(_HEALTHY_SYMLINK_REWRITE_MESSAGE)
+
+    monkeypatch.setattr(shimgen, "_create_posix_symlink", fail_create)
+
+    assert shimgen.ensure_shim(tmp_path, "git") == link
+    assert link.resolve() == shimgen.SHIM_PATH
+
+
+@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
+def test_ensure_shim_repairs_broken_posix_symlink(tmp_path: pathlib.Path) -> None:
+    """A dangling symlink is replaced with a link to the shim template."""
+    link = tmp_path / "git"
+    link.symlink_to(tmp_path / "missing")
+    assert not link.exists()
+
+    assert shimgen.ensure_shim(tmp_path, "git") == link
+    assert link.resolve() == shimgen.SHIM_PATH
+
+
+@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
+def test_ensure_shim_rejects_posix_collision(tmp_path: pathlib.Path) -> None:
+    """A non-symlink entry is reported and preserved."""
+    collision = tmp_path / "git"
+    collision.write_text("foreign")
+
+    with pytest.raises(FileExistsError, match="already exists and is not a symlink"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+    assert collision.read_text() == "foreign"
+
+
+def test_ensure_shim_keeps_matching_windows_launcher(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A launcher matching the generator's bytes is reused unchanged."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = shimgen.ensure_shim(tmp_path, "git")
+    original = launcher.read_bytes()
+
+    def fail_create(directory: pathlib.Path, name: str) -> pathlib.Path:
+        """Fail if ensure_shim tries to recreate a matching launcher."""
+        raise AssertionError(_MATCHING_LAUNCHER_REWRITE_MESSAGE)
+
+    monkeypatch.setattr(shimgen, "_create_windows_shim", fail_create)
+
+    assert shimgen.ensure_shim(tmp_path, "git") == launcher
+    assert launcher.read_bytes() == original
+
+
+def test_ensure_shim_rejects_foreign_windows_launcher(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A foreign .cmd entry is reported and preserved byte for byte."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    launcher.write_bytes(b"foreign")
+
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+    assert launcher.read_bytes() == b"foreign"
+
+
+def test_inspect_shim_rejects_symlinked_windows_launcher(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link to otherwise valid launcher bytes is still foreign."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    target = tmp_path / "real.cmd"
+    target.write_bytes(shimgen._expected_windows_launcher_bytes())
+    link = tmp_path / "git.cmd"
+    try:
+        link.symlink_to(target)
+    except OSError as exc:  # pragma: no cover - Windows without symlink privilege
+        pytest.skip(f"symlinks unavailable: {exc}")
+
+    health = shimgen.inspect_shim(
+        tmp_path,
+        "git",
+        expected_launcher=shimgen._expected_windows_launcher_bytes(),
+        template=shimgen.SHIM_PATH,
+    )
+
+    assert health is ShimHealth.FOREIGN
+
+
+def test_inspect_shim_classifies_posix_entries(tmp_path: pathlib.Path) -> None:
+    """POSIX inspection distinguishes healthy, repairable, and foreign entries."""
+    expected = b"unused"
+    link = tmp_path / "git"
+    link.symlink_to(shimgen.SHIM_PATH)
+
+    def health() -> ShimHealth:
+        """Classify the entry currently occupying the shim path."""
+        return shimgen.inspect_shim(
+            tmp_path, "git", expected_launcher=expected, template=shimgen.SHIM_PATH
+        )
+
+    assert health() is ShimHealth.HEALTHY
+
+    link.unlink()
+    assert health() is ShimHealth.REPAIRABLE
+
+    link.symlink_to(tmp_path / "missing")
+    assert health() is ShimHealth.REPAIRABLE
+
+    link.unlink()
+    link.write_text("foreign")
+    assert health() is ShimHealth.FOREIGN
+
+
+def test_inspect_shim_classifies_windows_launchers(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows inspection compares launcher bytes and treats symlinks as foreign."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    expected = shimgen._expected_windows_launcher_bytes()
+
+    def health() -> ShimHealth:
+        """Classify the entry currently occupying the launcher path."""
+        return shimgen.inspect_shim(
+            tmp_path, "git", expected_launcher=expected, template=shimgen.SHIM_PATH
+        )
+
+    assert health() is ShimHealth.REPAIRABLE
+
+    launcher = tmp_path / "git.cmd"
+    launcher.write_bytes(expected)
+    assert health() is ShimHealth.HEALTHY
+
+    launcher.write_bytes(b"foreign")
+    assert health() is ShimHealth.FOREIGN
+
+
+def test_inspect_shim_performs_no_writes(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inspection must not create, remove, link, or chmod anything."""
+    expected = shimgen._expected_windows_launcher_bytes()
+    (tmp_path / "healthy.cmd").write_bytes(expected)
+    (tmp_path / "foreign.cmd").write_bytes(b"foreign")
+    posix_link = tmp_path / "posix"
+    posix_link.symlink_to(shimgen.SHIM_PATH)
+
+    def refuse_write(*args: object, **kwargs: object) -> None:
+        """Fail the test if inspection attempts a filesystem mutation."""
+        msg = "inspect_shim must not write to the filesystem"
+        raise AssertionError(msg)
+
+    for name in ("write_bytes", "write_text", "unlink", "symlink_to", "chmod"):
+        monkeypatch.setattr(pathlib.Path, name, refuse_write)
+    monkeypatch.setattr(os, "chmod", refuse_write)
+
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    assert (
+        shimgen.inspect_shim(
+            tmp_path,
+            "healthy",
+            expected_launcher=expected,
+            template=shimgen.SHIM_PATH,
+        )
+        is ShimHealth.HEALTHY
+    )
+    assert (
+        shimgen.inspect_shim(
+            tmp_path, "absent", expected_launcher=expected, template=shimgen.SHIM_PATH
+        )
+        is ShimHealth.REPAIRABLE
+    )
+
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
+    assert (
+        shimgen.inspect_shim(
+            tmp_path, "posix", expected_launcher=expected, template=shimgen.SHIM_PATH
+        )
+        is ShimHealth.HEALTHY
+    )
+
+
+def test_ensure_shim_reports_windows_read_error(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable launcher raises a dedicated inspection error."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    launcher.write_bytes(b"foreign")
+
+    def fail_read_bytes(self: pathlib.Path) -> bytes:
+        """Simulate a launcher the process cannot read."""
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", fail_read_bytes)
+
+    with pytest.raises(
+        ShimInspectionError, match="Cannot inspect shim launcher"
+    ) as excinfo:
+        shimgen.ensure_shim(tmp_path, "git")
+
+    assert isinstance(excinfo.value.__cause__, OSError)
+
+
+@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
+@pytest.mark.parametrize("target_kind", ["file", "directory"])
+def test_ensure_shim_repairs_foreign_posix_symlink(
+    tmp_path: pathlib.Path, target_kind: str
+) -> None:
+    """A symlink to a live foreign target is repaired, not treated as healthy."""
+    target = tmp_path / f"foreign-{target_kind}"
+    if target_kind == "directory":
+        target.mkdir()
+    else:
+        target.write_text("foreign")
+
+    link = tmp_path / "git"
+    link.symlink_to(target)
+
+    assert shimgen.ensure_shim(tmp_path, "git") == link
+    assert link.resolve() == shimgen.SHIM_PATH
+
+
+@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
+@given(name=_SAFE_COMMAND_NAME)
+@settings(max_examples=25, deadline=None)
+def test_ensure_shim_is_idempotent_for_generated_names(name: str) -> None:
+    """Repeating ensure_shim preserves one healthy link for any safe name."""
+    with tempfile.TemporaryDirectory() as directory:
+        shim_dir = pathlib.Path(directory)
+        first = shimgen.ensure_shim(shim_dir, name)
+        second = shimgen.ensure_shim(shim_dir, name)
+
+        assert first == second
+        assert first.resolve() == shimgen.SHIM_PATH
+        assert (
+            shimgen.inspect_shim(
+                shim_dir,
+                name,
+                expected_launcher=b"unused",
+                template=shimgen.SHIM_PATH,
+            )
+            is ShimHealth.HEALTHY
+        )
+
+
+@given(payload=st.binary(max_size=64))
+@settings(max_examples=25, deadline=None)
+def test_windows_launcher_health_compares_exact_bytes(payload: bytes) -> None:
+    """Only the exact generated launcher bytes count as healthy on Windows."""
+    expected = shimgen._expected_windows_launcher_bytes()
+    with (
+        tempfile.TemporaryDirectory() as directory,
+        pytest.MonkeyPatch.context() as monkeypatch,
+    ):
+        monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+        shim_dir = pathlib.Path(directory)
+        (shim_dir / "git.cmd").write_bytes(payload)
+
+        health = shimgen.inspect_shim(
+            shim_dir,
+            "git",
+            expected_launcher=expected,
+            template=shimgen.SHIM_PATH,
+        )
+
+    expected_health = ShimHealth.HEALTHY if payload == expected else ShimHealth.FOREIGN
+    assert health is expected_health
+
+
+def test_bulk_creation_replaces_while_ensure_shim_preserves(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bulk creation replaces a foreign launcher; late registration preserves it."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    launcher.write_bytes(b"foreign")
+
+    created = shimgen.create_shims(tmp_path, ["git"])
+
+    assert created["git"].read_bytes() == shimgen._expected_windows_launcher_bytes()
+
+    launcher.write_bytes(b"foreign")
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+        shimgen.ensure_shim(tmp_path, "git")
+    assert launcher.read_bytes() == b"foreign"

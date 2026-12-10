@@ -22,11 +22,11 @@ from cmd_mox.ipc import IPCServer
 from cmd_mox.shimgen import (
     _escape_batch_literal,
     _format_windows_launcher,
-    _validate_command_uniqueness,
     _validate_no_nul_bytes,
     _validate_no_path_separators,
     _validate_not_dot_directories,
     _validate_not_empty,
+    validate_command_uniqueness,
 )
 
 if typ.TYPE_CHECKING:  # pragma: no cover - typing helpers only
@@ -34,10 +34,6 @@ if typ.TYPE_CHECKING:  # pragma: no cover - typing helpers only
     import subprocess
 
     from cmd_mox.fs_retry import RetryConfig
-
-
-_HEALTHY_SYMLINK_REWRITE_MESSAGE = "healthy symlink must not be recreated"
-_MATCHING_LAUNCHER_REWRITE_MESSAGE = "matching launcher must not be rewritten"
 
 
 def _assert_is_shim(path: pathlib.Path) -> None:
@@ -106,11 +102,11 @@ def test_validate_command_uniqueness_respects_platform(
 ) -> None:
     """Uniqueness checks should reflect filesystem case sensitivity."""
     monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
-    _validate_command_uniqueness(["git", "GIT"])
+    validate_command_uniqueness(["git", "GIT"])
 
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     with pytest.raises(ValueError, match="Duplicate command names"):
-        _validate_command_uniqueness(["git", "GIT"])
+        validate_command_uniqueness(["git", "GIT"])
 
 
 @pytest.mark.requires_unix_sockets
@@ -446,161 +442,3 @@ def test_create_shim_symlinks_alias_warns_and_creates(
         mapping = shimgen.create_shim_symlinks(tmp_path, ["git"])
 
     _assert_is_shim(mapping["git"])
-
-
-def test_ensure_shim_requires_existing_directory(tmp_path: pathlib.Path) -> None:
-    """A missing shim directory is rejected before launcher work."""
-    with pytest.raises(FileNotFoundError):
-        shimgen.ensure_shim(tmp_path / "missing", "git")
-
-
-def test_ensure_shim_requires_shim_template(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A missing shim template is rejected before destination inspection."""
-    monkeypatch.setattr(shimgen, "SHIM_PATH", tmp_path / "missing-shim")
-
-    with pytest.raises(FileNotFoundError, match="Shim template not found"):
-        shimgen.ensure_shim(tmp_path, "git")
-
-
-def test_ensure_shim_validates_command_name(tmp_path: pathlib.Path) -> None:
-    """An unsafe command name is rejected before destination inspection."""
-    with pytest.raises(ValueError, match="Invalid command name"):
-        shimgen.ensure_shim(tmp_path, "../evil")
-
-
-@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
-def test_ensure_shim_creates_posix_symlink(tmp_path: pathlib.Path) -> None:
-    """ensure_shim creates a symlink when no entry exists yet."""
-    link = shimgen.ensure_shim(tmp_path, "git")
-
-    assert link == tmp_path / "git"
-    assert link.is_symlink()
-    assert link.resolve() == shimgen.SHIM_PATH
-
-
-@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
-def test_ensure_shim_keeps_healthy_posix_symlink(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An existing symlink with a live target is reused without rewriting."""
-    link = tmp_path / "git"
-    link.symlink_to(shimgen.SHIM_PATH)
-
-    def fail_create(directory: pathlib.Path, name: str) -> pathlib.Path:
-        """Fail if ensure_shim tries to recreate a healthy link."""
-        raise AssertionError(_HEALTHY_SYMLINK_REWRITE_MESSAGE)
-
-    monkeypatch.setattr(shimgen, "_create_posix_symlink", fail_create)
-
-    assert shimgen.ensure_shim(tmp_path, "git") == link
-    assert link.resolve() == shimgen.SHIM_PATH
-
-
-@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
-def test_ensure_shim_repairs_broken_posix_symlink(tmp_path: pathlib.Path) -> None:
-    """A dangling symlink is replaced with a link to the shim template."""
-    link = tmp_path / "git"
-    link.symlink_to(tmp_path / "missing")
-    assert not link.exists()
-
-    assert shimgen.ensure_shim(tmp_path, "git") == link
-    assert link.resolve() == shimgen.SHIM_PATH
-
-
-@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
-def test_ensure_shim_rejects_posix_collision(tmp_path: pathlib.Path) -> None:
-    """A non-symlink entry is reported and preserved."""
-    collision = tmp_path / "git"
-    collision.write_text("foreign")
-
-    with pytest.raises(FileExistsError, match="already exists and is not a symlink"):
-        shimgen.ensure_shim(tmp_path, "git")
-
-    assert collision.read_text() == "foreign"
-
-
-def test_ensure_shim_keeps_matching_windows_launcher(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A launcher matching the generator's bytes is reused unchanged."""
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
-    launcher = shimgen.ensure_shim(tmp_path, "git")
-    original = launcher.read_bytes()
-
-    def fail_create(directory: pathlib.Path, name: str) -> pathlib.Path:
-        """Fail if ensure_shim tries to recreate a matching launcher."""
-        raise AssertionError(_MATCHING_LAUNCHER_REWRITE_MESSAGE)
-
-    monkeypatch.setattr(shimgen, "_create_windows_shim", fail_create)
-
-    assert shimgen.ensure_shim(tmp_path, "git") == launcher
-    assert launcher.read_bytes() == original
-
-
-def test_ensure_shim_rejects_foreign_windows_launcher(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A foreign .cmd entry is reported and preserved byte for byte."""
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
-    launcher = tmp_path / "git.cmd"
-    launcher.write_bytes(b"foreign")
-
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
-        shimgen.ensure_shim(tmp_path, "git")
-
-    assert launcher.read_bytes() == b"foreign"
-
-
-def test_require_matching_launcher_rejects_symlink(tmp_path: pathlib.Path) -> None:
-    """A link to otherwise valid launcher bytes is still a collision."""
-    target = tmp_path / "real.cmd"
-    target.write_bytes(shimgen._expected_windows_launcher_bytes())
-    link = tmp_path / "git.cmd"
-    try:
-        link.symlink_to(target)
-    except OSError as exc:  # pragma: no cover - Windows without symlink privilege
-        pytest.skip(f"symlinks unavailable: {exc}")
-
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
-        shimgen._require_matching_launcher(link)
-
-
-def test_ensure_shim_chains_windows_read_error(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An unreadable launcher surfaces a chained collision error."""
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
-    launcher = tmp_path / "git.cmd"
-    launcher.write_bytes(b"foreign")
-
-    def fail_read_bytes(self: pathlib.Path) -> bytes:
-        """Simulate a launcher the process cannot read."""
-        raise OSError("unreadable")
-
-    monkeypatch.setattr(pathlib.Path, "read_bytes", fail_read_bytes)
-
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher") as excinfo:
-        shimgen.ensure_shim(tmp_path, "git")
-
-    assert isinstance(excinfo.value.__cause__, OSError)
-
-
-@pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink semantics only")
-@pytest.mark.parametrize("target_kind", ["file", "directory"])
-def test_ensure_shim_repairs_foreign_posix_symlink(
-    tmp_path: pathlib.Path, target_kind: str
-) -> None:
-    """A symlink to a live foreign target is repaired, not treated as healthy."""
-    target = tmp_path / f"foreign-{target_kind}"
-    if target_kind == "directory":
-        target.mkdir()
-    else:
-        target.write_text("foreign")
-
-    link = tmp_path / "git"
-    link.symlink_to(target)
-
-    assert shimgen.ensure_shim(tmp_path, "git") == link
-    assert link.resolve() == shimgen.SHIM_PATH
