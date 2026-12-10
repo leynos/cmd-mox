@@ -289,15 +289,29 @@ def test_exit_auto_verify_raises_verification_error_without_body_failure(
     assert mox.phase is Phase.VERIFY
 
 
-def test_exit_with_verify_on_exit_disabled_keeps_body_exception_primary() -> None:
-    """Disabling auto-verification leaves the body error untouched."""
+def test_exit_with_verify_on_exit_disabled_keeps_body_exception_primary(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Disabling auto-verification leaves the body error and phase untouched."""
     mox = CmdMox(verify_on_exit=False)
+    # Leave the expectation unfulfilled so a stray verify() call would fail.
+    mox.mock("late").returns(stdout="unused")
     body_error = RuntimeError("body boom")
+    verify_calls: list[int] = []
+    original_verify = mox.verify
+
+    def counting_verify() -> None:
+        """Run the real verification if called and record the attempt."""
+        verify_calls.append(1)
+        original_verify()
+
+    monkeypatch.setattr(mox, "verify", counting_verify)
 
     with pytest.raises(RuntimeError, match="body boom") as excinfo:
         enter_replay_and_raise(mox, body_error)
 
     assert excinfo.value is body_error
+    assert verify_calls == []
     assert getattr(body_error, "__notes__", []) == []
     assert EnvironmentManager.get_active_manager() is None
     assert not mox._entered

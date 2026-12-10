@@ -292,6 +292,36 @@ def _note_probe_module() -> str:
     )
 
 
+def _dynamic_note_probe_module() -> str:
+    """Return a failing module that requests cmd_mox dynamically."""
+    return textwrap.dedent(
+        """
+        def test_body_failure(request):
+            mox = request.getfixturevalue("cmd_mox")
+            mox.mock("late").returns(stdout="ok")
+            assert False, "body boom"
+        """
+    )
+
+
+def _assert_note_probe(teardown_artifact: Path, result: RunResult) -> None:
+    """Assert the captured body exception carries the verification note."""
+    result.assert_outcomes(failed=1)
+    record = json.loads(teardown_artifact.read_text())
+    assert record["type"] == "AssertionError"
+    sections = dict(record["sections"])
+    section_name = "Captured cmd_mox verification teardown"
+    assert section_name in sections
+    section_content = sections[section_name]
+    verification_message = section_content.removeprefix("UnfulfilledExpectationError: ")
+    assert record["notes"] == [
+        f"cmd-mox verification also failed: {verification_message}"
+    ]
+    output = result.stdout.str()
+    assert "UnfulfilledExpectationError" in output
+    assert section_name in output
+
+
 def test_verification_failure_note_surfaces_on_failing_body(
     pytester: pytest.Pytester,
     tmp_path: Path,
@@ -307,20 +337,25 @@ def test_verification_failure_note_surfaces_on_failing_body(
         test_path=test_file,
     )
 
-    result.assert_outcomes(failed=1)
-    teardown_record = json.loads(teardown_artifact.read_text())
-    assert teardown_record["type"] == "AssertionError"
-    sections = dict(teardown_record["sections"])
-    section_name = "Captured cmd_mox verification teardown"
-    assert section_name in sections
-    section_content = sections[section_name]
-    verification_message = section_content.removeprefix("UnfulfilledExpectationError: ")
-    assert teardown_record["notes"] == [
-        f"cmd-mox verification also failed: {verification_message}"
-    ]
-    output = result.stdout.str()
-    assert "UnfulfilledExpectationError" in output
-    assert "Captured cmd_mox verification teardown" in output
+    _assert_note_probe(teardown_artifact, result)
+
+
+def test_verification_failure_note_supports_dynamic_fixture_request(
+    pytester: pytest.Pytester,
+    tmp_path: Path,
+    run_nested_pytester: cabc.Callable[..., RunResult],
+) -> None:
+    """A dynamically requested fixture still annotates the body exception."""
+    teardown_artifact = tmp_path / "teardown.json"
+    pytester.makeconftest(_note_probe_conftest(teardown_artifact))
+    test_file = pytester.makepyfile(_dynamic_note_probe_module())
+
+    result = run_nested_pytester(
+        *_DISABLE_CI_PLUGINS,
+        test_path=test_file,
+    )
+
+    _assert_note_probe(teardown_artifact, result)
 
 
 def test_subprocess_runner_preserves_custom_pytester_ini(

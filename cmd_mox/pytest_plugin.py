@@ -33,22 +33,12 @@ _AUTO_LIFECYCLE_HINT: typ.Final[str] = (
 )
 
 # Stash keys to record per-item call-stage failure state. The exception is
-# retained so teardown can annotate it when verification is suppressed.
+# retained so teardown can annotate it when verification is suppressed. It is
+# stored for every failed call because the fixture may be requested dynamically
+# with ``request.getfixturevalue("cmd_mox")``, which is absent from
+# ``item.fixturenames``; the manager consumes it only when the fixture entered.
 STASH_CALL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
 STASH_CALL_EXCEPTION: pytest.StashKey[BaseException] = pytest.StashKey()
-
-
-def _item_uses_cmd_mox(item: pytest.Item) -> bool:
-    """Return whether *item* requests the ``cmd_mox`` fixture."""
-    return "cmd_mox" in getattr(item, "fixturenames", ())
-
-
-def _stash_failed_call_exception(
-    item: pytest.Item, call: pytest.CallInfo[typ.Any]
-) -> None:
-    """Retain a failed call's exception for cmd_mox teardown."""
-    if call.excinfo is not None and _item_uses_cmd_mox(item):
-        item.stash[STASH_CALL_EXCEPTION] = call.excinfo.value
 
 
 def _build_worker_prefix(config: pytest.Config) -> str:
@@ -307,8 +297,8 @@ def pytest_runtest_makereport(
     rep = typ.cast("typ.Any", outcome).get_result()
     if rep.when == "call":
         item.stash[STASH_CALL_FAILED] = rep.failed
-        if rep.failed:
-            _stash_failed_call_exception(item, call)
+        if rep.failed and call.excinfo is not None:
+            item.stash[STASH_CALL_EXCEPTION] = call.excinfo.value
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -333,8 +323,7 @@ def pytest_runtest_call(item: pytest.Item) -> cabc.Generator[None, None, None]:
             case KeyboardInterrupt() | SystemExit():
                 # Ordinary call failures stay under Pluggy's control.
                 item.stash[STASH_CALL_FAILED] = True
-                if _item_uses_cmd_mox(item):
-                    item.stash[STASH_CALL_EXCEPTION] = err
+                item.stash[STASH_CALL_EXCEPTION] = err
 
 
 class _CmdMoxManager:

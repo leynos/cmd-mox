@@ -602,7 +602,8 @@ By default the `cmd_mox` fixture enters replay before the test body and
 verifies during teardown. If both the test body and verification fail, the
 body exception remains primary: the verification error is suppressed, attached
 to the original exception as a `cmd-mox verification also failed: ...` note,
-and shown in the failure report as a `cmd_mox verification` teardown section.
+and shown in the failure report as a `cmd_mox verification` teardown section
+when `--show-capture` permits report sections.
 An interrupt such as `KeyboardInterrupt`, or an xdist worker's `SystemExit`, is
 recorded as a test failure and re-raised once cleanup has run, so shims and
 sockets never leak. If verification also fails but cleanup succeeds, teardown

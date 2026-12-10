@@ -42,8 +42,10 @@ failures without consuming interrupts or worker exits. The fixture retains that
 exception and passes it to `_CmdMoxManager.exit()` as `body_exception`.
 
 `pytest_runtest_makereport` stores a failed call-stage exception in
-`STASH_CALL_EXCEPTION`, next to the `STASH_CALL_FAILED` boolean, but only for
-items that request the `cmd_mox` fixture. `pytest_runtest_call` stores the same
+`STASH_CALL_EXCEPTION`, next to the `STASH_CALL_FAILED` boolean. It records
+every failed call because `request.getfixturevalue("cmd_mox")` can request the
+fixture dynamically without adding it to `item.fixturenames`; the manager reads
+the entry only when the fixture entered. `pytest_runtest_call` stores the same
 exception for call-stage `KeyboardInterrupt` and `SystemExit`, which pytest can
 propagate before the reporting hook runs.
 
