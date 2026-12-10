@@ -53,6 +53,27 @@ class TestSpyArgumentRedaction:
             f"'{REDACTED_VALUE}')"
         ), "the shared value must be masked under either option name"
 
+    @pytest.mark.parametrize(
+        ("actual_option", "expected_option"),
+        [("--output", "--token"), ("--token", "--output")],
+        ids=["actual-option-sensitive", "expected-option-sensitive"],
+    )
+    def test_assert_called_with_masks_partially_redacted_value_whole(
+        self, actual_option: str, expected_option: str
+    ) -> None:
+        """An opposite-sensitive position masks a partly redacted argument whole."""
+        value = "https://alice:url-password@example.test/opaque-token"
+        spy = create_spy_with_invocation("curl", [actual_option, value], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with(expected_option, value)
+
+        message = str(exc.value)
+        assert "url-password" not in message, "URL userinfo leaked"
+        assert "opaque-token" not in message, "URL path suffix leaked"
+        assert "https://" not in message, "the whole argument should be masked"
+        assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
+
     def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
         """assert_not_called masks a credential in the last recorded arguments."""
         spy = create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})

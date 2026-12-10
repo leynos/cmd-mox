@@ -666,19 +666,20 @@ class CommandDouble:
             The argument tuple's ``repr`` with sensitive values masked. Each
             tuple's option names also mask the other tuple at the same
             positions, because the two tuples may name the option differently.
-            A position the local redactor already changed keeps its redacted
-            form, so an inline ``KEY=<redacted>`` retains its key. The tuple
-            wrapper preserves the trailing comma of a singleton.
+            A value the local redactor already reduced to the mask token keeps
+            its form, so an inline ``KEY=<redacted>`` retains its key; a
+            partially redacted value at an opposite-sensitive position is
+            replaced entirely. The tuple wrapper preserves the trailing comma
+            of a singleton.
         """
-        raw_args = list(args)
-        safe_args = format_args(self.name, raw_args)
+        safe_args = format_args(self.name, args)
         for source in (actual_args, expected_args):
             if source is None:
                 continue
             positions = sensitive_positions(source, command=self.name)
             safe_args = [
                 value
-                if index not in positions or raw_args[index] != value
+                if index not in positions or value.endswith(REDACTED_VALUE)
                 else REDACTED_VALUE
                 for index, value in enumerate(safe_args)
             ]

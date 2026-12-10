@@ -2,8 +2,9 @@
 
 These helpers mask supported secret-like option values, credential headers,
 URL userinfo and credential-bearing query parameters, and embedded
-``KEY=value`` assignments in command diagnostics. Argument positions are
-preserved so messages retain context.
+``KEY=value`` assignments in command diagnostics. Query parameter names are
+percent-decoded before classification, so an encoded name cannot bypass the
+check. Argument positions are preserved so messages retain context.
 
 Examples
 --------
@@ -16,6 +17,7 @@ from __future__ import annotations
 import re
 import typing as typ
 from pathlib import PureWindowsPath
+from urllib.parse import unquote
 
 from .domain import (
     REDACTED_VALUE,
@@ -81,15 +83,17 @@ def _is_sensitive_credential_header(arg: str) -> bool:
 
 
 def _redact_url_query_parameter(match: re.Match[str]) -> str:
-    """Mask a URL query value when its key names a credential.
+    """Mask a URL query value when its decoded key names a credential.
 
     Returns
     -------
     str
-        The original query pair or one with its credential value masked.
+        The original query pair or one with its credential value masked. The
+        key is written back exactly as it appeared so the diagnostic still
+        matches the URL the caller supplied.
     """
     key = match.group("key")
-    if not is_sensitive_recording_env_key(key):
+    if not is_sensitive_recording_env_key(unquote(key)):
         return match.group(0)
     return f"{match.group('separator')}{key}={REDACTED_VALUE}"
 
@@ -114,7 +118,9 @@ def _has_url_credentials(arg: str) -> bool:
 
     Detection reads the syntax rather than comparing the sanitizer's output:
     an already-redacted URL is left unchanged, yet its position still holds a
-    credential the diagnostics must not reveal.
+    credential the diagnostics must not reveal. Query names are
+    percent-decoded before classification, so an encoded name cannot bypass
+    the check.
 
     Returns
     -------
@@ -124,7 +130,7 @@ def _has_url_credentials(arg: str) -> bool:
     if _URL_USERINFO_RE.search(arg):
         return True
     return any(
-        is_sensitive_recording_env_key(match.group("key"))
+        is_sensitive_recording_env_key(unquote(match.group("key")))
         for match in _URL_QUERY_PARAMETER_RE.finditer(arg)
     )
 

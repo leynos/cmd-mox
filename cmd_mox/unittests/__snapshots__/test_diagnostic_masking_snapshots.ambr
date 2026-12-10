@@ -34,7 +34,7 @@
   '''
 # ---
 # name: test_spy_assert_called_with_message_snapshot
-  "'curl' called with args ('--token', '<redacted>', '-u', '<redacted>', 'https://<redacted>@example.test/path'), expected ('--token', '<redacted>', '-u', '<redacted>', 'https://<redacted>@example.test/path')"
+  "'curl' called with args ('--token', '<redacted>', '-u', '<redacted>', '<redacted>'), expected ('--token', '<redacted>', '-u', '<redacted>', '<redacted>')"
 # ---
 # name: test_spy_assert_not_called_message_snapshot
   "Expected 'curl' to be uncalled but it was called 1 time(s); last args=['--token', '<redacted>', '-u', '<redacted>', 'https://<redacted>@example.test/path'], stdin='', env={'DB_PWD': '<redacted>', 'LOG_LEVEL': 'debug'}"

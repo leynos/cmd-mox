@@ -97,6 +97,10 @@ def test_redaction_preserves_argument_count_and_is_idempotent(
             ("https://alice:opaque@example.test/path",),
             ("https://<redacted>@example.test/path",),
         ),
+        (
+            ("https://example.invalid/?%74oken=opaque",),
+            ("https://example.invalid/?%74oken=<redacted>",),
+        ),
         (("PGPASSWORD=opaque",), ("PGPASSWORD=<redacted>",)),
         (("--auth-config=opaque",), ("--auth-config=<redacted>",)),
         (
@@ -113,6 +117,7 @@ def test_redaction_preserves_argument_count_and_is_idempotent(
         "authorization-header",
         "joined-cookie-header",
         "url-userinfo",
+        "url-percent-encoded-query",
         "embedded-assignment",
         "auth-config-option",
         "safe-near-miss",
