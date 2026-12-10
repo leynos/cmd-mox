@@ -127,6 +127,10 @@ def _cancel_and_await_worker(
     )
 
 
+#: Longest single ``Thread.join`` wait the platform accepts.
+_MAX_JOIN_SECONDS: typ.Final[float] = threading.TIMEOUT_MAX
+
+
 def _join_with_timeout_and_cancel(
     thread: threading.Thread, budget: float, cancel: cabc.Callable[[], None]
 ) -> None:
@@ -141,9 +145,17 @@ def _join_with_timeout_and_cancel(
     TimeoutError
         If *thread* is still running after *budget* seconds.
     """
-    thread.join(budget)
-    if not thread.is_alive():
-        return
+    # ``Thread.join`` rejects a timeout above ``threading.TIMEOUT_MAX``, so a
+    # large budget is joined in platform-sized slices until it is spent.
+    left = budget
+    while True:
+        slice_seconds = min(left, _MAX_JOIN_SECONDS)
+        thread.join(slice_seconds)
+        if not thread.is_alive():
+            return
+        left -= slice_seconds
+        if left <= 0:
+            break
     msg = "IPC client operation timed out"
     if not _cancel_and_await_worker(thread, cancel):
         msg += "; the I/O worker did not exit after cancellation"

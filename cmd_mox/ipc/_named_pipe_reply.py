@@ -62,9 +62,11 @@ class ReplyDelivery:
 
     Notes
     -----
-    Confirmation is opportunistic within the connection budget: a client that
-    keeps the pipe open past the deadline is reported as unconfirmed rather than
-    treated as a failure, because the reply may still have been consumed.
+    Confirmation is bounded by the connection budget. A client that keeps the
+    pipe open past the deadline has its probe read cancelled and drained, and
+    delivery raises :class:`TimeoutError`, which the worker records as a
+    terminal ``Timeout`` event. ``deliver`` returns ``False`` only when the
+    client sends more data instead of closing, leaving the reply unconfirmed.
     """
 
     def __init__(

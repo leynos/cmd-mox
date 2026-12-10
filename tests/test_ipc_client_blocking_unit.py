@@ -602,3 +602,30 @@ def test_join_with_timeout_returns_promptly_for_a_finished_worker() -> None:
     client._join_with_timeout_and_cancel(worker, 0.05, cancel)
 
     assert not cancel_calls, "a finished worker was cancelled"
+
+
+def test_join_wait_is_sliced_at_the_platform_join_limit() -> None:
+    """A budget beyond ``Thread.join``'s limit is joined in slices.
+
+    ``Thread.join`` raises ``OverflowError`` above ``threading.TIMEOUT_MAX``;
+    a deadline that far away must still be honoured as a joined wait rather
+    than an exception, with cancellation once the budget is spent.
+    """
+    worker = _ControlledWorker(exits_on_cancel=True)
+    cancels: list[str] = []
+    budget = 2 * threading.TIMEOUT_MAX
+
+    def cancel() -> None:
+        """Record the cancellation and end the worker."""
+        cancels.append("called")
+        worker.released = True
+
+    with pytest.raises(TimeoutError):
+        client._join_with_timeout_and_cancel(
+            typ.cast("threading.Thread", worker), budget, cancel
+        )
+
+    assert worker.joins[:2] == [threading.TIMEOUT_MAX, threading.TIMEOUT_MAX], (
+        "the join wait was not sliced at the platform limit"
+    )
+    assert cancels == ["called"], "the worker was not cancelled after the budget"

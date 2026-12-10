@@ -1037,7 +1037,10 @@ Connection retries live in `cmd_mox/ipc/_retry.py`, not in either transport.
 narrow which failures are retried, and the sleep callable that tests replace.
 `retry_with_backoff` runs the attempt callable until it returns and re-raises
 the last exception unchanged once the attempt limit is reached, so callers can
-still catch the specific error. Neither client re-implements the retry loop.
+still catch the specific error. Exhaustion costs no extra delay: the final
+failure re-raises at once rather than sleeping once more, and the error is the
+operation's own exception rather than a wrapper. Neither client re-implements
+the retry loop.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader
