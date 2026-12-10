@@ -469,10 +469,12 @@ class _IPCHandler(socketserver.StreamRequestHandler):
             # The reply budget is spent. A second error reply would need the
             # same socket the client is no longer reading, so drop it instead.
             _emit_connection_outcome(
-                "response_dropped",
-                "TimeoutError",
-                started,
-                result.correlation_id,
+                _ConnectionReport(
+                    "response_dropped",
+                    "TimeoutError",
+                    started,
+                    result.correlation_id,
+                )
             )
             logger.info("IPC connection timed out while replying")
             return

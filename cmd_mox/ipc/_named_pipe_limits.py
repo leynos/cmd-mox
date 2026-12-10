@@ -96,8 +96,6 @@ class PipeReadCancelled(Exception):  # ruff: ignore[error-suffix-on-exception-na
         self.timed_out = timed_out
 
 
-
-
 def join_threads_before(
     threads: cabc.Iterable[threading.Thread], deadline: float
 ) -> bool:
