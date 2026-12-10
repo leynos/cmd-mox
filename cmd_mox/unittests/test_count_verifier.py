@@ -100,7 +100,7 @@ def test_count_verifier_reports_absent_command_as_unfulfilled() -> None:
         "  deploy('--flag')\n"
         "  expected calls=2\n"
         "  stdin='payload'\n"
-        "  env={'TOKEN': '***'}\n"
+        "  env={'TOKEN': '<redacted>'}\n"
         "\n"
         "Observed calls:\n"
         "  0 (expected 2)\n"
@@ -131,7 +131,7 @@ def test_count_verifier_reports_partial_calls_with_env_and_stdin() -> None:
         "  deploy('--flag')\n"
         "  expected calls=3\n"
         "  stdin='payload'\n"
-        "  env={'TOKEN': '***'}\n"
+        "  env={'TOKEN': '<redacted>'}\n"
         "\n"
         "Observed calls:\n"
         "  1 (expected 3)\n"
@@ -139,7 +139,7 @@ def test_count_verifier_reports_partial_calls_with_env_and_stdin() -> None:
         "Recorded invocations:\n"
         "  deploy('--flag')\n"
         "  stdin='payload'\n"
-        "  env={'TOKEN': '***'}"
+        "  env={'TOKEN': '<redacted>'}"
     ), "partial calls must report the observed count and the focused call details"
 
 
@@ -162,7 +162,7 @@ def test_count_verifier_reports_overflow_with_the_last_call() -> None:
         "  deploy('--flag')\n"
         "  expected calls=1\n"
         "  stdin='payload'\n"
-        "  env={'TOKEN': '***'}\n"
+        "  env={'TOKEN': '<redacted>'}\n"
         "\n"
         "Observed calls:\n"
         "  3 (expected 1)\n"
@@ -170,7 +170,7 @@ def test_count_verifier_reports_overflow_with_the_last_call() -> None:
         "Last call:\n"
         "  deploy('three')\n"
         "  stdin='payload'\n"
-        "  env={'TOKEN': '***'}"
+        "  env={'TOKEN': '<redacted>'}"
     ), "overflow must report the observed count and the final recorded call"
 
 

@@ -9,6 +9,7 @@ import typing as typ
 import pytest
 
 from cmd_mox.controller import CmdMox
+from cmd_mox.domain import REDACTED_VALUE
 from cmd_mox.errors import UnexpectedCommandError, VerificationError
 from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import RecordedInvocation
@@ -238,7 +239,9 @@ class TestControllerReplayIntegration:
             mox._handle_invocation(invocation)
 
         message = str(exc.value)
-        assert f"{key}='***'" in message, "Sensitive conflict was not masked"
+        assert f"{key}='{REDACTED_VALUE}'" in message, (
+            "Sensitive conflict was not masked"
+        )
         assert provided_value not in message, "Invocation value leaked into the message"
 
     def test_handle_invocation_records_replay_match_in_spy_and_journal(
@@ -283,6 +286,26 @@ class TestControllerReplayIntegration:
 
         assert spy.invocations == []
         assert len(mox.journal) == 0
+
+    def test_strict_replay_mismatch_redacts_sensitive_arguments(
+        self, tmp_path: Path
+    ) -> None:
+        """A strict miss renders the rejected call without its credential."""
+        mox = CmdMox()
+        fixture_path = write_minimal_replay_fixture(tmp_path)
+        mox.spy("git").replay(fixture_path)
+        invocation = Invocation(
+            command="git", args=["--token", "replay-secret"], stdin="", env={}
+        )
+
+        with pytest.raises(UnexpectedCommandError) as excinfo:
+            mox._handle_invocation(invocation)
+
+        message = str(excinfo.value)
+        assert "replay-secret" not in message, "the rejected argument leaked"
+        assert f"git --token {REDACTED_VALUE}" in message, (
+            "the miss must keep the command and mask the argument value"
+        )
 
     def test_fuzzy_replay_mismatch_falls_back_to_spy_response(
         self, tmp_path: Path

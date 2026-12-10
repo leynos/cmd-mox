@@ -5,7 +5,7 @@ from __future__ import annotations
 import enum
 import typing as typ
 
-from .domain import mask_env_mapping
+from .domain import format_args, mask_env_mapping
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
@@ -566,10 +566,11 @@ class CommandDouble:
         self._validate_spy_usage("assert_not_called")
         if self.invocations:
             last = self.invocations[-1]
+            safe_args = format_args(last.command, last.args)
             msg = (
                 f"Expected {self.name!r} to be uncalled but it was called"
                 f" {len(self.invocations)} time(s); "
-                f"last args={last.args!r}, stdin={last.stdin!r}, "
+                f"last args={safe_args!r}, stdin={last.stdin!r}, "
                 f"env={mask_env_mapping(last.env)!r}"
             )
             raise AssertionError(msg)
@@ -649,11 +650,27 @@ class CommandDouble:
             )
             raise AssertionError(msg)
 
+    def _render_arguments(self, args: tuple[str, ...]) -> str:
+        """Return a redacted tuple representation for an argument mismatch.
+
+        Returns
+        -------
+        str
+            The argument tuple's ``repr`` with sensitive values masked. The
+            tuple wrapper preserves the trailing comma of a singleton.
+        """
+        return repr(tuple(format_args(self.name, list(args))))
+
     def _validate_arguments(
         self, invocation: Invocation, expected_args: tuple[str, ...]
     ) -> None:
         """Assert that the invocation's arguments equal *expected_args*."""
-        self._assert_equal("args", tuple(invocation.args), expected_args)
+        self._assert_equal(
+            "args",
+            tuple(invocation.args),
+            expected_args,
+            render=self._render_arguments,
+        )
 
     def _validate_optional_attr[T](
         self, label: str, actual: T | None, expected: T | None

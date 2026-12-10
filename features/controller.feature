@@ -506,7 +506,7 @@ Feature: CmdMox basic functionality
     And I set environment variable "API_KEY" to "leaked-secret"
     And I run the command "deploy" with arguments "--actual"
     When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "env={'API_KEY': '***'}"
+    Then the verification error message should contain "env={'API_KEY': '<redacted>'}"
     And the verification error message should not contain "leaked-secret"
 
   Scenario: verification redacts segment-sensitive PWD environment values
@@ -517,7 +517,7 @@ Feature: CmdMox basic functionality
     And I set environment variable "DB_PWD" to "leaked-secret"
     And I run the command "deploy" with arguments "--actual"
     When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "env={'DB_PWD': '***'}"
+    Then the verification error message should contain "env={'DB_PWD': '<redacted>'}"
     And the verification error message should not contain "leaked-secret"
 
   Scenario: verification redacts segment-sensitive KEY environment values
@@ -528,7 +528,7 @@ Feature: CmdMox basic functionality
     And I set environment variable "GITHUB_KEY" to "leaked-secret"
     And I run the command "deploy" with arguments "--actual"
     When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "env={'GITHUB_KEY': '***'}"
+    Then the verification error message should contain "env={'GITHUB_KEY': '<redacted>'}"
     And the verification error message should not contain "leaked-secret"
 
   Scenario: environment conflicts mask sensitive invocation values
@@ -537,7 +537,7 @@ Feature: CmdMox basic functionality
     And the command "deploy" requires env var "DB_PWD"="expected-secret"
     When I replay the controller
     And I run the command "deploy" with env var "DB_PWD"="invocation-secret" expecting failure
-    Then the stderr should contain "conflicting environment values: DB_PWD='***'"
+    Then the stderr should contain "conflicting environment values: DB_PWD='<redacted>'"
     And the stderr should not contain "invocation-secret"
     And the stderr should not contain "expected-secret"
 

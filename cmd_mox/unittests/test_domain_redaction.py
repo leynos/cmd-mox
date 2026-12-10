@@ -11,6 +11,7 @@ import pytest
 
 from cmd_mox.domain import (
     REDACTED_VALUE,
+    format_args,
     mask_env_mapping,
     mask_env_value,
 )
@@ -77,3 +78,59 @@ def test_mask_env_mapping_handles_an_empty_mapping() -> None:
 
     assert masked == {}
     assert masked is not source
+
+
+@pytest.mark.parametrize(
+    ("command", "args", "expected"),
+    [
+        pytest.param(
+            "git",
+            ("push", "-u", "origin", "main"),
+            ["push", "-u", "origin", "main"],
+            id="known-non-secret-short-option",
+        ),
+        pytest.param(
+            "curl",
+            ("-U", "alice:opaque"),
+            ["-U", REDACTED_VALUE],
+            id="curl-proxy-user",
+        ),
+        pytest.param(
+            r"C:\Tools\curl.exe",
+            ("-U", "alice:opaque"),
+            ["-U", REDACTED_VALUE],
+            id="windows-executable",
+        ),
+        pytest.param(
+            "curl",
+            ("https://alice:opaque@example.test/path",),
+            [f"https://{REDACTED_VALUE}@example.test/path"],
+            id="url-userinfo",
+        ),
+        pytest.param("deploy", (), [], id="no-arguments"),
+    ],
+)
+def test_format_args_applies_command_aware_redaction(
+    command: str, args: tuple[str, ...], expected: list[str]
+) -> None:
+    """The shared formatter keeps command context and ordinary arguments."""
+    assert format_args(command, args) == expected
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--token", "opaque"], ("--token", "opaque")],
+    ids=["list", "tuple"],
+)
+def test_format_args_returns_a_new_list_without_mutation(
+    args: list[str] | tuple[str, ...],
+) -> None:
+    """The formatter accepts any sequence and never mutates its input."""
+    original = list(args)
+
+    formatted = format_args("deploy", args)
+
+    assert isinstance(formatted, list)
+    assert formatted == ["--token", REDACTED_VALUE]
+    assert original == list(args), "input sequence was mutated"
+    assert formatted is not args, "formatter returned the input object"

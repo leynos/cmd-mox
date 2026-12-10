@@ -59,7 +59,7 @@ def test_prepare_passthrough_masks_conflicting_secret_env() -> None:
             mox._prepare_passthrough(spy, invocation)
 
         message = str(exc.value)
-        assert f"{key}='***'" in message, "Sensitive conflict was not masked"
+        assert f"{key}='<redacted>'" in message, "Sensitive conflict was not masked"
         assert provided_value not in message, "Invocation value leaked into the message"
 
 

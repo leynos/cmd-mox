@@ -7,13 +7,7 @@ import dataclasses as dc
 import typing as typ
 
 from ._argument_redaction import (
-    is_sensitive_recording_env_key,
-)
-from ._argument_redaction import (
     mask_sensitive_positions as _mask_sensitive_positions,
-)
-from ._argument_redaction import (
-    redact_sensitive_argument_values as _redact_sensitive_argument_values,
 )
 from ._matching import (
     MismatchContext as _MismatchContext,
@@ -28,6 +22,7 @@ from ._matching import (
     redacted_literal_argument_mismatch as _redacted_literal_argument_mismatch,
 )
 from ._validators import validate_expectation_count
+from .domain import format_args, mask_env_value
 from .errors import ExpectationConfigurationError
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
@@ -71,9 +66,7 @@ class Expectation:
         """
         configured_args = list(args)
         if self.args is not None or self.match_args is not None:
-            safe_configured_args = _redact_sensitive_argument_values(
-                configured_args, command=self.name
-            )
+            safe_configured_args = format_args(self.name, configured_args)
             attempted = f"args={safe_configured_args!r}"
             error_message = self._argument_expectation_conflict(attempted)
             if error_message is not None:
@@ -137,7 +130,7 @@ class Expectation:
             return None
 
         if self.args is not None:
-            safe_args = _redact_sensitive_argument_values(self.args, command=self.name)
+            safe_args = format_args(self.name, self.args)
             existing = f"args={safe_args!r}"
         else:
             matcher_types = [
@@ -392,7 +385,7 @@ class Expectation:
         list[str]
             Diagnostic-safe arguments with positions preserved.
         """
-        safe = _redact_sensitive_argument_values(list(args), command=self.name)
+        safe = format_args(self.name, args)
         expected = self.args if self.args is not None else self.match_args
         if expected is None:
             return safe
@@ -554,9 +547,8 @@ class Expectation:
         for key, value in self.env.items():
             actual = invocation.env.get(key)
             if actual != value:
-                sensitive = is_sensitive_recording_env_key(key)
-                exp = "***" if sensitive else value
-                act = "***" if actual is not None and sensitive else actual
+                exp = mask_env_value(key, value)
+                act = mask_env_value(key, actual)
                 return f"env[{key!r}]={act!r} != {exp!r}"
         return None
 

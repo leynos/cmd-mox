@@ -119,7 +119,8 @@ def test_expectation_environment_conflict_masks_sensitive_values(key: str) -> No
 
     message = str(error.value)
     assert message == (
-        f"Invocation for 'git' provided conflicting environment values: {key}='***'"
+        "Invocation for 'git' provided conflicting environment values: "
+        f"{key}='<redacted>'"
     ), "Sensitive conflict message shape changed"
     assert expected_value not in message, "Expected value leaked into the message"
     assert provided_value not in message, "Invocation value leaked into the message"
@@ -148,7 +149,7 @@ def test_expectation_environment_conflict_masks_only_sensitive_values() -> None:
         apply_expectation_env(double, invocation)
 
     message = str(error.value)
-    assert message.endswith("DB_PWD='***', LOG_LEVEL='info'"), (
+    assert message.endswith("DB_PWD='<redacted>', LOG_LEVEL='info'"), (
         f"Mixed conflict message changed: {message!r}"
     )
     assert provided_value not in message, "Invocation value leaked into the message"

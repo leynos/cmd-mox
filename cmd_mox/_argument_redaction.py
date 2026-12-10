@@ -2,8 +2,8 @@
 
 These helpers mask supported secret-like option values, credential headers,
 URL userinfo and credential-bearing query parameters, and embedded
-``KEY=value`` assignments in configuration diagnostics. Argument positions
-are preserved so conflict messages retain context.
+``KEY=value`` assignments in command diagnostics. Argument positions are
+preserved so messages retain context.
 
 Examples
 --------
@@ -18,18 +18,15 @@ import typing as typ
 from pathlib import PureWindowsPath
 
 from .domain import (
-    SENSITIVE_ENV_KEY_PATTERN as _SECRET_ENV_KEY_RE,
+    REDACTED_VALUE,
+    is_sensitive_recording_env_key,
 )
 from .domain import (
-    is_sensitive_recording_env_key,
+    SENSITIVE_ENV_KEY_PATTERN as _SECRET_ENV_KEY_RE,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-
-REDACTED_ARGUMENT = "<redacted>"
-"""Placeholder written in place of a sensitive argument value."""
 
 _AUTHENTICATION_ARGUMENT_OPTIONS: typ.Final[frozenset[str]] = frozenset({
     "--user",
@@ -94,7 +91,7 @@ def _redact_url_query_parameter(match: re.Match[str]) -> str:
     key = match.group("key")
     if not is_sensitive_recording_env_key(key):
         return match.group(0)
-    return f"{match.group('separator')}{key}=<redacted>"
+    return f"{match.group('separator')}{key}={REDACTED_VALUE}"
 
 
 def _redact_url_credentials(arg: str) -> str:
@@ -105,7 +102,10 @@ def _redact_url_credentials(arg: str) -> str:
     str
         The argument with URL credentials masked.
     """
-    safe_arg = _URL_USERINFO_RE.sub(r"\g<prefix><redacted>@", arg)
+    # The replacement text embeds the shared token without treating it as a
+    # regex group reference.
+    userinfo_replacement = r"\g<prefix>" + REDACTED_VALUE + "@"
+    safe_arg = _URL_USERINFO_RE.sub(userinfo_replacement, arg)
     return _URL_QUERY_PARAMETER_RE.sub(_redact_url_query_parameter, safe_arg)
 
 
@@ -225,8 +225,8 @@ def _format_redacted_argument_value(option: str, separator: str) -> str:
         The redacted argument representation.
     """
     if separator:
-        return f"{option}{separator}{REDACTED_ARGUMENT}"
-    return REDACTED_ARGUMENT
+        return f"{option}{separator}{REDACTED_VALUE}"
+    return REDACTED_VALUE
 
 
 def _is_joined_short_authentication_option(
@@ -382,9 +382,9 @@ def _redact_current_argument(
     if is_sensitive_option and separator:
         return _format_redacted_argument_value(option, separator), True
     if _is_joined_sensitive_header_argument(arg):
-        return f"{_JOINED_SHORT_HEADER_OPTION}<redacted>", True
+        return f"{_JOINED_SHORT_HEADER_OPTION}{REDACTED_VALUE}", True
     if _is_joined_short_authentication_option(arg, command):
-        return f"{arg[:2]}<redacted>", True
+        return f"{arg[:2]}{REDACTED_VALUE}", True
     if not _contains_sensitive_argument_value(arg):
         return arg, False
     return _format_redacted_argument_value(option, separator), True
@@ -422,7 +422,7 @@ def _iter_redacted_arguments(
         if is_known_non_secret_option:
             is_sensitive_option = False
         if redact_next_value:
-            yield REDACTED_ARGUMENT, True
+            yield REDACTED_VALUE, True
         else:
             redacted, is_sensitive_argument = _redact_current_argument(
                 safe_arg,
@@ -547,7 +547,7 @@ def mask_argument_positions(
     ['a', '<redacted>', 'c']
     """
     return [
-        REDACTED_ARGUMENT if index in positions else value
+        REDACTED_VALUE if index in positions else value
         for index, value in enumerate(values)
     ]
 

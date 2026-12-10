@@ -221,18 +221,22 @@ methods, raises `ExpectationConfigurationError` with the existing and attempted
 expectation configurations, with sensitive option values redacted. The error
 points to the `runs()` handler pattern for commands with several distinct calls.
 
-Diagnostics that print environment values mask sensitive ones while leaving the
-key name visible. That applies to conflict errors from
-`UnexpectedCommandError`, verifier failures, and spy assertion messages alike,
-which all use `***` as the mask token. Masking uses the same key vocabulary as
+Diagnostics that print environment values or structured command arguments mask
+sensitive ones with the single `<redacted>` token while leaving key and option
+names visible. That applies to conflict errors from `UnexpectedCommandError`,
+verifier failures, spy assertion messages, replay diagnostics, and the `repr`
+of an `Invocation`. Environment masking uses the same key vocabulary as
 recording redaction, so segment-style names such as `DB_PWD`, `GITHUB_KEY`, and
 `DOCKER_AUTH_CONFIG` are masked along with the `*_SECRET`, `*_TOKEN`,
-`*_PASSWORD`, and `*_API_KEY` families. Matching and recorded data stay raw;
-only the rendered message changes. A message that names no sensitive key is
-unchanged. Interpolating an `Invocation` directly is the one exception to the
-token: its `repr` has always printed `<redacted>` for the same sensitive keys.
-Other exposures, such as interpolating a `Response` or `Expectation` directly,
-are outside this guarantee.
+`*_PASSWORD`, and `*_API_KEY` families. Argument masking covers
+credential-bearing options and headers, URL userinfo, credential-named query
+parameters, and embedded `KEY=value` assignments. Matching and recorded data
+stay raw; only the rendered message changes. A message that names no sensitive
+key or argument is unchanged. Both checks are coarse heuristics, and other
+exposures, such as interpolating a `Response` or `Expectation` directly, are
+outside this guarantee; the
+[design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics)
+lists the remaining exclusions.
 
 Argument matchers support flexible matching. Each position accepts a literal
 string, which must match exactly, or a comparator:

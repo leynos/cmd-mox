@@ -13,13 +13,11 @@ from collections import defaultdict
 from textwrap import indent
 
 from ._argument_redaction import (
-    REDACTED_ARGUMENT,
     mask_argument_positions,
     mask_sensitive_positions,
-    redact_sensitive_argument_values,
     sensitive_positions,
 )
-from .domain import mask_env_value
+from .domain import REDACTED_VALUE, format_args, mask_env_value
 from .test_doubles import DoubleKind
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
@@ -77,6 +75,32 @@ def _format_call(name: str, args_repr: str) -> str:
     return f"{name}({args_repr})" if args_repr else f"{name}()"
 
 
+def format_invocation_text(
+    invocation: Invocation,
+    *,
+    safe_args: cabc.Sequence[str] | None = None,
+) -> str:
+    """Return a redacted command line for a space-joined diagnostic.
+
+    Parameters
+    ----------
+    invocation : Invocation
+        Call to render.
+    safe_args : collections.abc.Sequence of str or None
+        Arguments already masked against an expectation. When omitted, the
+        invocation's own command and option names decide what to redact.
+
+    Returns
+    -------
+    str
+        The command and its diagnostic-safe arguments, without a trailing
+        space when the argument list is empty.
+    """
+    if safe_args is None:
+        safe_args = format_args(invocation.command, invocation.args)
+    return " ".join([invocation.command, *safe_args]).strip()
+
+
 def _redact_expected_items(
     items: cabc.Sequence[object],
     *,
@@ -97,11 +121,11 @@ def _redact_expected_items(
         Items with sensitive values masked and positions preserved.
     """
     literals = [item if isinstance(item, str) else "" for item in items]
-    redacted = redact_sensitive_argument_values(literals, command=command)
+    redacted = format_args(command, literals)
     for args in actual_calls or ():
         redacted = mask_sensitive_positions(redacted, list(args), command=command)
     return [
-        safe if isinstance(item, str) or safe == REDACTED_ARGUMENT else item
+        safe if isinstance(item, str) or safe == REDACTED_VALUE else item
         for item, safe in zip(items, redacted, strict=True)
     ]
 
@@ -140,7 +164,7 @@ def _masked_call_arguments(
 
     masked: list[list[str]] = []
     for inv in invocations:
-        safe = redact_sensitive_argument_values(list(inv.args), command=inv.command)
+        safe = format_args(inv.command, inv.args)
         for exp in by_command[inv.command]:
             safe = exp.redacted_arguments(safe)
         masked.append(mask_argument_positions(safe, peer_positions[inv.command]))
@@ -260,9 +284,7 @@ def _describe_invocation(
         Multi-line diagnostic description.
     """
     if safe_args is None:
-        safe_args = redact_sensitive_argument_values(
-            list(inv.args), command=inv.command
-        )
+        safe_args = format_args(inv.command, inv.args)
     lines = [_format_call(inv.command, _format_items(safe_args))]
     if include_stdin:
         lines.append(f"stdin={inv.stdin!r}")

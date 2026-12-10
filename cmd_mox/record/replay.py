@@ -16,6 +16,7 @@ from __future__ import annotations
 import threading
 import typing as typ
 
+from cmd_mox.domain import format_args
 from cmd_mox.errors import LifecycleError, VerificationError
 
 from .fixture import FixtureFile
@@ -235,7 +236,8 @@ class ReplaySession:
             details: list[str] = []
             for idx in sorted(unconsumed_indices):
                 rec = fixture.recordings[idx]
-                details.append(f"  [{idx}] {rec.command} {' '.join(rec.args)}")
+                safe_args = format_args(rec.command, rec.args)
+                details.append(f"  [{idx}] {rec.command} {' '.join(safe_args)}")
 
             msg = (
                 f"Not all fixture recordings were consumed during replay "

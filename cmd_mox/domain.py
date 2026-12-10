@@ -4,11 +4,13 @@ Create :class:`Invocation` and :class:`Response` values for handlers and
 recording. Existing imports from :mod:`cmd_mox.ipc` expose the same classes.
 
 This module also owns the shared sensitive-environment classifier,
-:func:`is_sensitive_recording_env_key`, and the masking helpers built on it:
-:func:`mask_env_value` and :func:`mask_env_mapping`. Recording subset
-filtering, argument redaction, and the diagnostic messages of the response
-policy, verifiers, and spy assertions all consult the same vocabulary, so a
-key is classified once and consistently everywhere.
+:func:`is_sensitive_recording_env_key`, the masking helpers built on it
+(:func:`mask_env_value` and :func:`mask_env_mapping`), the single
+:data:`REDACTED_VALUE` diagnostic token, and :func:`format_args`, the entry
+point for argument diagnostics. Recording subset filtering, argument
+redaction, and the diagnostic messages of the response policy, verifiers, spy
+assertions, replay reporting, and :func:`repr` all consult the same
+vocabulary, so a key is classified once and consistently everywhere.
 
 Masking is a formatting concern. The helpers return new values and never
 mutate the invocation or expectation data they are given; matching and
@@ -23,7 +25,9 @@ Examples
 >>> invocation.stdout
 'ok'
 >>> mask_env_mapping({"DB_PWD": "hunter2", "PATH": "/bin"})
-{'DB_PWD': '***', 'PATH': '/bin'}
+{'DB_PWD': '<redacted>', 'PATH': '/bin'}
+>>> format_args("curl", ["--token", "opaque", "--output", "json"])
+['--token', '<redacted>', '--output', 'json']
 """
 
 from __future__ import annotations
@@ -57,11 +61,11 @@ SENSITIVE_ENV_KEY_PATTERN: typ.Final[re.Pattern[str]] = re.compile(
 
 _REPR_FIELD_LIMIT: typ.Final[int] = 256
 
-# The mask token used by the conflict, verifier, and spy-assertion messages.
-# It matches what those messages have always printed, so adopting the shared
-# helper leaves non-sensitive messages byte-identical. It is not universal:
-# ``Invocation.__repr__`` keeps its own ``<redacted>`` token.
-REDACTED_VALUE: typ.Final[str] = "***"
+# The single token every diagnostic substitutes for a sensitive value. A
+# shared token lets readers recognize a masked value regardless of which
+# formatter produced it, including ``Invocation.__repr__`` and argument
+# diagnostics.
+REDACTED_VALUE: typ.Final[str] = "<redacted>"
 
 
 def is_sensitive_recording_env_key(key: str) -> bool:
@@ -98,7 +102,7 @@ def mask_env_value(key: str, value: str | None) -> str | None:
     Examples
     --------
     >>> mask_env_value("DB_PWD", "hunter2")
-    '***'
+    '<redacted>'
     >>> mask_env_value("LOG_LEVEL", "debug")
     'debug'
     """
@@ -127,6 +131,48 @@ def mask_env_mapping(
         A new mapping with sensitive values replaced by :data:`REDACTED_VALUE`.
     """
     return {key: mask_env_value(key, value) for key, value in mapping.items()}
+
+
+def format_args(command: str | None, args: cabc.Sequence[str]) -> list[str]:
+    """Return diagnostic-safe arguments with sensitive values masked.
+
+    This is the single entry point for rendering structured command arguments
+    in diagnostics. It preserves argument positions so a message can still
+    identify which option held the credential, and it returns a new list so
+    callers never mask the raw data they matched or recorded.
+
+    The redactor is imported inside the function because
+    :mod:`cmd_mox._argument_redaction` imports this module's classifier and
+    token; a module-level import would create an import cycle. The redaction
+    heuristic is deliberately coarse and applies to diagnostic output only:
+    matching, arity checks, recording, and IPC continue to use raw values.
+
+    Parameters
+    ----------
+    command : str or None
+        Executable name or path, used to preserve known non-secret options
+        such as ``git push -u`` and to normalize a Windows ``.exe`` suffix.
+    args : collections.abc.Sequence of str
+        Command arguments to make safe for diagnostic output.
+
+    Returns
+    -------
+    list[str]
+        A new list with sensitive option values, headers, URL userinfo, and
+        credential assignments replaced by :data:`REDACTED_VALUE`.
+
+    Examples
+    --------
+    >>> format_args("curl", ["--token", "opaque", "--output", "json"])
+    ['--token', '<redacted>', '--output', 'json']
+    >>> format_args("git", ["push", "-u", "origin", "main"])
+    ['push', '-u', 'origin', 'main']
+    """
+    # Deferred import: argument redaction imports this module's classifier and
+    # token, so a module-level import would form a cycle.
+    from ._argument_redaction import redact_sensitive_argument_values
+
+    return redact_sensitive_argument_values(list(args), command=command)
 
 
 def _shorten(text: str, limit: int = _REPR_FIELD_LIMIT) -> str:
@@ -194,23 +240,25 @@ class Invocation:
     def __repr__(self) -> str:
         """Return a bounded diagnostic representation with secrets redacted.
 
+        Arguments and environment values are routed through the shared
+        diagnostic helpers, so their credentials use the same mask token as
+        verifier, spy-assertion, and replay messages. The raw invocation is
+        never mutated.
+
         Returns
         -------
         str
-            A representation with sensitive environment values redacted.
+            A representation with sensitive arguments and environment values
+            redacted.
         """
-        safe_env = {
-            key: ("<redacted>" if is_sensitive_recording_env_key(key) else value)
-            for key, value in self.env.items()
-        }
         data = {
             "command": self.command,
-            "args": list(self.args),
+            "args": format_args(self.command, self.args),
             "stdin": _shorten(self.stdin),
             "stdout": _shorten(self.stdout),
             "stderr": _shorten(self.stderr),
             "exit_code": self.exit_code,
-            "env": safe_env,
+            "env": mask_env_mapping(self.env),
         }
         return f"Invocation({data!r})"
 
@@ -285,9 +333,13 @@ class Response:
 
 
 __all__ = [
+    "REDACTED_VALUE",
     "Invocation",
     "PassthroughRequest",
     "PassthroughResult",
     "Response",
+    "format_args",
     "is_sensitive_recording_env_key",
+    "mask_env_mapping",
+    "mask_env_value",
 ]
