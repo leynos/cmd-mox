@@ -2727,6 +2727,16 @@ Key responsibilities:
 - Filter environment variables to the configured subset
 - Generate fixture metadata including timestamps and platform info
 
+`command_filter` decides which invocations are recorded. The constructor
+case-folds every supplied entry into a fresh list, so the caller's list cannot
+change what a constructed session records, and matching compares the command
+name case-folded against those entries. The command's spelling is used as
+given: paths such as `/usr/bin/git` and extensions such as `git.exe` are not
+stripped, so neither gains a match. `None` and an empty list both disable
+filtering; an empty-string entry is a real filter that matches only the empty
+command name. The lookup mirrors `filter_env_subset()`, which also case-folds
+the command before consulting its whole-name prefix tables.
+
 The following sequence diagram illustrates the complete `RecordingSession`
 lifecycle, including environment filtering, optional scrubbing, and idempotent
 finalization:
@@ -2769,6 +2779,29 @@ sequenceDiagram
     end
     deactivate Session
 ```
+
+Concurrency is governed by two locks. `_finalize_lock` wraps the entire
+finalize sequence — cached-fixture check, state snapshot, save, and cache
+assignment — so, when the save succeeds, concurrent finalizers write one
+fixture and all receive the same object. A failed save caches nothing, so a
+later call builds and writes again. `_lock` guards only short in-memory
+transitions: the lifecycle flags, the fields of a recording being built, and
+the append. File I/O never holds `_lock`, so a slow filesystem cannot block
+`record()` or `start()`.
+
+`record()` builds its provisional recording under `_lock`, releases the lock to
+run the scrubber, then re-acquires it to reject a finalized session, assign the
+append-order sequence, and append. Running scrubbers outside the lock keeps a
+scrubber free to call back into the session, and makes scrubber thread-safety
+the implementation's responsibility. Because the sequence is assigned after
+scrubbing, a scrubber cannot choose or reorder it, and a scrubber that raises
+discards the recording without consuming a sequence.
+
+`finalize()` on a session that was never started raises `LifecycleError` rather
+than persisting an empty fixture. A failed save leaves the session finalized
+but uncached, so a later call retries; the append race between a scrub in
+flight and a concurrent finalize is resolved by rejecting the pending recording
+with `LifecycleError`.
 
 #### 9.5.2 ReplaySession
 

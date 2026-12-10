@@ -14,6 +14,7 @@ import typing as typ
 import pytest
 from pytest_bdd import given, parsers, then, when
 
+from cmd_mox.errors import LifecycleError
 from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import (
     FixtureFile,
@@ -57,6 +58,24 @@ def recording_session_with_allowlist(tmp_path: Path, key: str) -> RecordingSessi
         tmp_path / "fixture.json",
         env_allowlist=[key],
     )
+
+
+@given(
+    parsers.parse('a recording session with command filter "{value}"'),
+    target_fixture="session",
+)
+def recording_session_with_command_filter(
+    tmp_path: Path,
+    value: str,
+) -> RecordingSession:
+    """Create a session that records only *value*'s command.
+
+    Returns
+    -------
+    RecordingSession
+        A session configured with *value* as its command filter.
+    """
+    return RecordingSession(tmp_path / "fixture.json", command_filter=value)
 
 
 @when("the session is started")
@@ -108,10 +127,39 @@ def finalize_session(session: RecordingSession) -> FixtureFile:
     return session.finalize()
 
 
+@when(
+    "the session is finalized without being started",
+    target_fixture="lifecycle_error",
+)
+def finalize_unstarted_session(session: RecordingSession) -> LifecycleError:
+    """Finalize an unstarted session and return the lifecycle error.
+
+    Returns
+    -------
+    LifecycleError
+        The error the unstarted session raised.
+    """
+    with pytest.raises(LifecycleError) as excinfo:
+        session.finalize()
+    return excinfo.value
+
+
 @then("the fixture file exists on disk")
 def fixture_file_exists(session: RecordingSession) -> None:
     """Assert that the fixture file was written to disk."""
     assert session.fixture_path.exists(), "Assertion failed"
+
+
+@then("the fixture file does not exist")
+def fixture_file_does_not_exist(session: RecordingSession) -> None:
+    """Assert that no fixture file was written."""
+    assert not session.fixture_path.exists(), "Assertion failed"
+
+
+@then("a lifecycle error is raised")
+def lifecycle_error_was_raised(lifecycle_error: LifecycleError) -> None:
+    """Assert that a LifecycleError was captured."""
+    assert isinstance(lifecycle_error, LifecycleError), "Assertion failed"
 
 
 @then(parsers.re(r"the fixture contains (?P<count>\d+) recordings?"))

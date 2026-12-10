@@ -179,6 +179,27 @@ environment returned to the shim, but its keys are not added to the
 explicit-key snapshot and therefore do not become recording provenance. Only
 `.with_env()` keys and the session's `env_allowlist` do that.
 
+## Recording session concurrency
+
+`RecordingSession` uses two locks. `_finalize_lock` serializes the whole
+finalize sequence — cached-fixture check, state snapshot, save, and cache
+assignment — so, when the first save succeeds, concurrent finalizers perform
+one write and share one `FixtureFile`. A failed save propagates its exception,
+leaves no cached fixture, and allows a later `finalize()` call to retry the
+save. `_lock` guards only short in-memory transitions: the lifecycle flags, the
+fields of a recording being built, and the append. File I/O never holds
+`_lock`, so `record()` and `start()` are not blocked by a slow filesystem.
+
+The lock order is `_finalize_lock` then `_lock`; no path acquires them in the
+opposite order. `record()` builds a provisional recording under `_lock`,
+releases the lock to run the scrubber, then re-acquires `_lock` to reject a
+finalized session, assign the append-order sequence, and append. Running
+scrubbers outside the lock is what lets a scrubber call back into the session
+without deadlocking, and it makes scrubber thread-safety the implementation's
+responsibility; the `Scrubber` protocol documents that contract, including the
+ignored provisional sequence and the rule that a raising scrubber consumes no
+sequence number.
+
 ## Diagnostic environment masking
 
 `cmd_mox.domain` owns both halves of diagnostic masking. The shared

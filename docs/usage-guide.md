@@ -610,6 +610,49 @@ fixture = session.finalize()                 # Persist and return FixtureFile
 - `finalize()` writes the fixture to disk and returns the `FixtureFile`. It
   is idempotent: calling it again returns the same object. Calling `record()`
   after `finalize()` raises `LifecycleError`.
+- Finalizing a session that was never started raises `LifecycleError` and
+  writes nothing, so an unstarted session cannot replace an existing fixture
+  with an empty one.
+
+### Record safely from several threads
+
+A session may be shared by threads that record passthrough results while
+another thread finalizes it:
+
+- `finalize()` is serialized. When the save succeeds, concurrent calls write
+  one fixture and every caller receives the same `FixtureFile`. A failed write
+  leaves the session finalized but uncached, so a later call builds and writes
+  again.
+- Scrubbers run outside the session lock. A scrubber may therefore call back
+  into the session, for example to read `is_started` or `fixture_path`, without
+  deadlocking, and independent scrubs may run concurrently. Implementations
+  must be thread-safe when one session is shared.
+- The session assigns `sequence` after the scrubber returns, in append order.
+  The provisional sequence a scrubber receives is a placeholder that the
+  session replaces, so a scrubber cannot choose or reorder sequences. Raising
+  from `scrub()` discards the recording and consumes no sequence number.
+- If another thread finalizes while a scrub is in flight, that pending
+  recording is rejected with `LifecycleError` instead of being appended to a
+  fixture that has already been written.
+
+### Limit which commands are recorded
+
+Pass `command_filter=` to record only named commands. A string matches one
+command; a list matches any of its entries. Matching ignores case, so a filter
+of `"GIT"` records `git`, `Git` and `GIT`, and filter entries are normalized
+when the session is constructed.
+
+- `command_filter=None` and `command_filter=[]` disable filtering: every
+  invocation is recorded.
+- An empty-string entry (`command_filter=""` or `[""]`) is a real filter. It
+  matches only the empty command name, not every command.
+
+```python
+session = RecordingSession(
+    Path("fixtures/git.json"),
+    command_filter=["git", "gh"],
+)
+```
 
 ### Decide what a recording keeps
 
