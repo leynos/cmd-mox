@@ -86,6 +86,44 @@ def _relevant_commands(expected: list[str]) -> set[str]:
     return set(expected)
 
 
+def _build_controller(
+    specs: cabc.Sequence[DoubleSpec],
+    toggles: cabc.Sequence[tuple[int, bool]],
+) -> CmdMox:
+    """Create the doubles, apply initial flags, then apply global toggles."""
+    mox = CmdMox()
+    doubles: list[CommandDouble] = []
+    for index, spec in enumerate(specs):
+        double = mox.stub(f"cmd{index}").returns()
+        double.times(spec.count)
+        _toggle(_owner(double, spec), ordered=spec.initial_ordered)
+        doubles.append(double)
+    for index, ordered in toggles:
+        _toggle(_owner(doubles[index], specs[index]), ordered=ordered)
+    return mox
+
+
+def _dispatch_sequence(mox: CmdMox, sequence: cabc.Sequence[str]) -> None:
+    """Dispatch each command in *sequence* through *mox*."""
+    for name in sequence:
+        mox._handle_invocation(Invocation(command=name, args=[], stdin="", env={}))
+
+
+def _assert_verification_result(
+    mox: CmdMox,
+    expected: list[str],
+    sequence: cabc.Sequence[str],
+) -> None:
+    """Assert verification accepts exactly the expected ordered calls."""
+    relevant = _relevant_commands(expected)
+    observed = [name for name in sequence if name in relevant]
+    if observed == expected:
+        mox._run_verifiers()
+    else:
+        with pytest.raises(VerificationError):
+            mox._run_verifiers()
+
+
 @given(specs=_DOUBLE_LISTS, data=st.data())
 @settings(deadline=None, max_examples=60)
 def test_ordered_verification_matches_the_creation_order_expansion(
@@ -106,7 +144,6 @@ def test_ordered_verification_matches_the_creation_order_expansion(
         ordered_flags[index] = ordered
 
     expected = _expected_sequence(specs, ordered_flags)
-    relevant_commands = _relevant_commands(expected)
     names = [f"cmd{index}" for index in range(len(specs))]
     sequence = data.draw(
         st.one_of(
@@ -115,23 +152,6 @@ def test_ordered_verification_matches_the_creation_order_expansion(
         )
     )
 
-    mox = CmdMox()
-    doubles: list[CommandDouble] = []
-    for index, spec in enumerate(specs):
-        double = mox.stub(f"cmd{index}").returns()
-        double.times(spec.count)
-        _toggle(_owner(double, spec), ordered=spec.initial_ordered)
-        doubles.append(double)
-
-    for index, ordered in toggles:
-        _toggle(_owner(doubles[index], specs[index]), ordered=ordered)
-
-    for name in sequence:
-        mox._handle_invocation(Invocation(command=name, args=[], stdin="", env={}))
-
-    observed = [name for name in sequence if name in relevant_commands]
-    if observed == expected:
-        mox._run_verifiers()
-    else:
-        with pytest.raises(VerificationError):
-            mox._run_verifiers()
+    mox = _build_controller(specs, toggles)
+    _dispatch_sequence(mox, sequence)
+    _assert_verification_result(mox, expected, sequence)
