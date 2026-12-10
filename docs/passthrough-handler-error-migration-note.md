@@ -42,8 +42,13 @@ except ValueError as exc:
     record_failure("passthrough", category=type(exc).__name__)
 ```
 
-Log or metric queries that filter on the old `Exception in passthrough handler`
-text should match on the exception message and class instead.
+Do not look for the old text, or the exception message, in dispatch logs or
+counters. Dispatch records carry only the exception class as `error_category`,
+and counters keep `error_category` only for the closed backend, named-pipe, and
+Unix-connection categories, so an application exception class collapses to
+`None` there. Read the message from the caller's failure response, and select
+application handler failures in counters by the `handler_error` outcome rather
+than by exception class.
 
 ## Keep the unchanged defaults
 
