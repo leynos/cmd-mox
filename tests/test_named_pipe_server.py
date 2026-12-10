@@ -261,12 +261,19 @@ def test_stalled_handler_commits_its_effect_before_the_client_budget_expires(
         handlers=IPCHandlers(handler=handler),
     ):
         monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(socket_path))
-        for _attempt in range(2):
+        for attempt in range(2):
             with pytest.raises(TimeoutError):
                 invoke_server(
-                    Invocation(command="cmd", args=[], stdin="", env={}),
+                    Invocation(
+                        command="cmd",
+                        args=[],
+                        stdin="",
+                        env={},
+                        invocation_id=f"attempt-{attempt}",
+                    ),
                     timeout=budget,
                 )
 
-    assert len(handled) == 2, "the retry did not reach the handler"
-    assert len(set(handled)) == 2, "the retry reused the first invocation"
+    assert handled == ["attempt-0", "attempt-1"], (
+        "each retry must reach the handler as a distinct invocation"
+    )
