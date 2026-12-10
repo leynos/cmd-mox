@@ -1027,6 +1027,18 @@ also accepts a completion only while budget remains, so an operation that
 finishes just past the deadline is reported as expired and cancelled rather
 than handed on. The named-pipe read and reply waits both go through it.
 
+Connection retries live in `cmd_mox/ipc/_retry.py`, not in either transport.
+`RetryConfig` carries `retries` (total attempts, default 3), `backoff` (default
+0.05 s, the base of the linear delay `backoff * (attempt + 1)`) and `jitter`
+(default 0.2, scaling each delay by a uniform factor in
+`[1 - jitter, 1 + jitter]`). `calculate_retry_delay` floors every delay at
+`MIN_RETRY_SLEEP` (1 ms), so a zero or tiny backoff still yields a real wait.
+`RetryStrategy` supplies the per-attempt failure hook, the predicate that can
+narrow which failures are retried, and the sleep callable that tests replace.
+`retry_with_backoff` runs the attempt callable until it returns and re-raises
+the last exception unchanged once the attempt limit is reached, so callers can
+still catch the specific error. Neither client re-implements the retry loop.
+
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader
 cannot renew its budget mid-exchange. The Unix handler updates the socket
@@ -1037,10 +1049,13 @@ than attempting a second error reply. The named-pipe worker anchors the same
 kind of deadline from `outer.timeout` when it starts serving; the independent
 30-second client read limit is gone.
 
-Named-pipe reply delivery replaces `FlushFileBuffers`. On a server-side pipe
-handle that call does wait until the client has read the buffered data, but it
-takes no timeout and cannot be cancelled, so a client that never reads blocks
-the handler and server shutdown indefinitely. Delivery instead writes the reply
+Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
+from the connection handler: `_NamedPipeState._deliver_reply` builds a
+`ReplyDelivery` per reply and delegates to its `deliver()` method.
+`ReplyDelivery` replaces `FlushFileBuffers`. On a server-side pipe handle that
+call does wait until the client has read the buffered data, but it takes no
+timeout and cannot be cancelled, so a client that never reads blocks the
+handler and server shutdown indefinitely. Delivery instead writes the reply
 with one overlapped `WriteFile` and then issues a bounded overlapped probe
 read, treating the client's close (`ERROR_BROKEN_PIPE` or `ERROR_NO_DATA`) as
 the acknowledgement. A close acknowledges the exchange rather than consumption:
@@ -1056,8 +1071,13 @@ operation too, so no pending I/O outlives the buffer it was given. A reply is
 written as a single message even past `PIPE_CHUNK_SIZE`, because a client stops
 reading at the first status that is not `ERROR_MORE_DATA`.
 
-`accept_timeout` is the accept loop's poll interval on both transports: Unix
-passes it to `serve_forever`, bounded to the longest wait a selector accepts,
+`accept_timeout` is the accept loop's poll interval on both transports.
+`TimeoutConfig` and `_BaseIPCServer` validate it with
+`validate_accept_timeout()`, which delegates the positive-finite check and
+rejects any value above `MAX_ACCEPT_TIMEOUT` (`0x7FFF_FFFF` ms, about 24.8
+days): that is the longest wait a Unix selector can represent, and the limit is
+enforced for both transports rather than leaving a value only the clamping
+Windows accept wait could take. Unix passes the interval to `serve_forever`,
 and the Windows connect wait is sliced at it and re-waits on the same pending
 `ConnectNamedPipe`. It never limits how long a client may take to connect. On
 Unix the interval also bounds how long an idle `stop()` takes to be noticed; on
@@ -1277,10 +1297,10 @@ its backend type rather than restating the constructor signature.
 The Windows transport reaches `pywin32` through an injected backend rather than
 through module globals of its own. `NamedPipeBackend`, in
 `cmd_mox/ipc/windows.py`, is the port: a `typing.Protocol` covering the pipe
-lifecycle, the event handles, the overlapped read path, synchronous file I/O,
-and handle closure. Handles, buffers, and overlapped structures stay opaque
-`object` values because they are created by the port and only ever passed back
-to it.
+lifecycle, the event handles, the overlapped read and write paths (the reply's
+`write_file` and the request's `read_file`), synchronous file I/O, and handle
+closure. Handles, buffers, and overlapped structures stay opaque `object`
+values because they are created by the port and only ever passed back to it.
 
 The port also carries the Win32 constants the transport builds its calls from,
 and two module views: `win32file` and `pywintypes`. Those views exist because

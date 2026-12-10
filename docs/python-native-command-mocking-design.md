@@ -1032,7 +1032,6 @@ external metrics or tracing collector.
 #### Named-pipe resource bounds (2026-08-28)
 
 The Windows named-pipe transport bounds concurrency, message size, and client
-The Windows named-pipe transport bounds concurrency, message size, and client
 lifetime so a single misbehaving peer cannot exhaust the server. The bounds
 themselves are transport-neutral and live in `cmd_mox.ipc._limits`, which both
 transports import: `MAX_ACTIVE_CLIENTS` (64) caps simultaneously served clients
