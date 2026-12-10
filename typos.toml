@@ -43,13 +43,13 @@ extend-ignore-re = [
     "\\b(?:carousel|dropdown|footer|indicator|items|navbar|toast)-center\\b",
     "\\bAppFactory<Ser\\b",
     "\\bartifact-(?:name|server-path)\\b",
+    "\\bassert_caled\\b",
     "\\bcolor-(?:mix|contrast)\\b",
     "\\brust-analyzer\\b",
     "\\{COLOR\\}",
     "\\{color\\}",
     "`color`",
     "`var\\.iamge_id` instead of `var\\.image_id`",
-    "assert_caled",
     "currentColor",
 ]
 
