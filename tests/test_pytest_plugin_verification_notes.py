@@ -6,6 +6,7 @@ import typing as typ
 
 import pytest
 
+from cmd_mox import pytest_plugin
 from cmd_mox.pytest_plugin import (
     STASH_CALL_EXCEPTION,
     STASH_CALL_FAILED,
@@ -117,6 +118,22 @@ def test_exit_before_enter_clears_call_failure_stash(
     node.stash[STASH_CALL_EXCEPTION] = RuntimeError("stashed body boom")
 
     manager.exit(body_failed=True, body_exception=RuntimeError("body boom"))
+
+    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
+    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+
+
+def test_teardown_releases_call_failure_stash() -> None:
+    """The teardown hook clears state for items without a cmd_mox manager."""
+    node = StubNode()
+    node.stash[STASH_CALL_FAILED] = True
+    node.stash[STASH_CALL_EXCEPTION] = RuntimeError("body boom")
+
+    generator = pytest_plugin.pytest_runtest_teardown(
+        typ.cast("pytest.Item", node), None
+    )
+    next(generator)
+    generator.close()
 
     assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
     assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"

@@ -47,7 +47,10 @@ every failed call because `request.getfixturevalue("cmd_mox")` can request the
 fixture dynamically without adding it to `item.fixturenames`; the manager reads
 the entry only when the fixture entered. `pytest_runtest_call` stores the same
 exception for call-stage `KeyboardInterrupt` and `SystemExit`, which pytest can
-propagate before the reporting hook runs.
+propagate before the reporting hook runs. `pytest_runtest_teardown` deletes any
+remaining call-failure entries after fixture teardown, so a failing test that
+never uses the fixture does not retain its traceback for the rest of the
+session.
 
 During teardown, `_CmdMoxManager.exit()` consumes both stash entries and
 combines them with `body_failed`. The exception thrown through the fixture wins

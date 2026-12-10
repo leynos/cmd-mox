@@ -41,6 +41,15 @@ STASH_CALL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
 STASH_CALL_EXCEPTION: pytest.StashKey[BaseException] = pytest.StashKey()
 
 
+def _release_call_failure_stash(item: pytest.Item) -> None:
+    """Remove call-stage failure state once the item's teardown ends."""
+    stash = item.stash
+    if STASH_CALL_FAILED in stash:
+        del stash[STASH_CALL_FAILED]
+    if STASH_CALL_EXCEPTION in stash:
+        del stash[STASH_CALL_EXCEPTION]
+
+
 def _build_worker_prefix(config: pytest.Config) -> str:
     """Return an environment-manager prefix scoped to the current worker.
 
@@ -324,6 +333,31 @@ def pytest_runtest_call(item: pytest.Item) -> cabc.Generator[None, None, None]:
                 # Ordinary call failures stay under Pluggy's control.
                 item.stash[STASH_CALL_FAILED] = True
                 item.stash[STASH_CALL_EXCEPTION] = err
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> cabc.Generator[None, None, None]:
+    """Release call-stage failure state after fixture teardown.
+
+    Parameters
+    ----------
+    item : pytest.Item
+        Test item whose teardown is completing.
+    nextitem : pytest.Item or None
+        Next item pytest will run, supplied by the hook signature.
+
+    Yields
+    ------
+    None
+        Control while pytest finalizes the item's fixtures.
+    """
+    del nextitem
+    try:
+        yield
+    finally:
+        _release_call_failure_stash(item)
 
 
 class _CmdMoxManager:
