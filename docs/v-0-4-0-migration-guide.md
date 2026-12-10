@@ -103,3 +103,29 @@ local unblock rather than a way to keep a stale fixture.
 - [Decide what a recording keeps](usage-guide.md#decide-what-a-recording-keeps)
 - [IPC timeout migration note](ipc-timeout-migration-note.md)
 - [Fixture schema migration note](fixture-schema-migration-note.md)
+
+## Shim creation API and late registration
+
+`create_shim_symlinks()` is now `create_shims()`. The old name remains
+available but emits `DeprecationWarning`; update imports and calls to the new
+name. `create_shims()` keeps its bulk replacement behaviour in the
+session-private shim directory prepared at replay start: it replaces POSIX
+symlinks and Windows regular launchers, but raises `FileExistsError` for an
+existing POSIX regular file.
+
+Late registration now uses `shimgen.ensure_shim()`, which changes behaviour for
+callers of `CmdMox.register_command()` during replay:
+
+- A healthy shim is reused instead of rewritten. On POSIX that means a live
+  symlink to the shim template; on Windows a `name.cmd` launcher whose bytes
+  match the generator exactly.
+- A foreign regular entry raises `FileExistsError` rather than being
+  overwritten. On POSIX a symlink that points at another file is repaired
+  instead, so callers must not rely on such a link being preserved. An
+  unreadable Windows launcher raises `shimgen.ShimInspectionError`.
+- Command names that differ only by case are rejected on Windows.
+- A failed late registration removes only the name that registration added, so
+  the same command can be registered again once the failure is fixed.
+
+`create_shims` and the deprecated alias are both exported from the top-level
+`cmd_mox` package. `ensure_shim()` is available from `cmd_mox.shimgen`.

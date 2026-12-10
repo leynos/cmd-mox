@@ -22,11 +22,11 @@ from cmd_mox.ipc import IPCServer
 from cmd_mox.shimgen import (
     _escape_batch_literal,
     _format_windows_launcher,
-    _validate_command_uniqueness,
     _validate_no_nul_bytes,
     _validate_no_path_separators,
     _validate_not_dot_directories,
     _validate_not_empty,
+    validate_command_uniqueness,
 )
 
 if typ.TYPE_CHECKING:  # pragma: no cover - typing helpers only
@@ -97,21 +97,17 @@ def test_escape_batch_literal_escapes_metacharacters() -> None:
     assert escaped == '^^%%""path""'
 
 
-def test_validate_command_uniqueness_respects_platform(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Uniqueness checks should reflect filesystem case sensitivity."""
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
-    _validate_command_uniqueness(["git", "GIT"])
+def test_validate_command_uniqueness_respects_platform() -> None:
+    """Uniqueness checks should reflect the supplied platform."""
+    validate_command_uniqueness(["git", "GIT"], is_windows=False)
 
-    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     with pytest.raises(ValueError, match="Duplicate command names"):
-        _validate_command_uniqueness(["git", "GIT"])
+        validate_command_uniqueness(["git", "GIT"], is_windows=True)
 
 
 @pytest.mark.requires_unix_sockets
 @pytest.mark.skipif(path_utils.IS_WINDOWS, reason="POSIX symlink execution only")
-def test_create_shim_symlinks_and_execution(
+def test_create_shims_and_execution(
     run: cabc.Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
     """POSIX shims execute the shared shim and expose the command name."""
@@ -120,7 +116,7 @@ def test_create_shim_symlinks_and_execution(
         assert env.shim_dir is not None
         assert env.socket_path is not None
         with IPCServer(env.socket_path):
-            mapping = shimgen.create_shim_symlinks(env.shim_dir, commands)
+            mapping = shimgen.create_shims(env.shim_dir, commands)
             assert set(mapping) == set(commands)
             assert os.environ[CMOX_IPC_SOCKET_ENV] == str(env.socket_path)
             assert os.environ[CMOX_IPC_TIMEOUT_ENV] == "5.0"
@@ -140,7 +136,7 @@ def test_create_windows_launchers(
     if not path_utils.IS_WINDOWS:
         monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
 
-    mapping = shimgen.create_shim_symlinks(tmp_path, ["git"])
+    mapping = shimgen.create_shims(tmp_path, ["git"])
     assert set(mapping) == {"git"}
     launcher = mapping["git"]
     assert launcher.suffix == ".cmd"
@@ -154,7 +150,7 @@ def test_create_windows_launchers_use_crlf(
 ) -> None:
     """Windows launchers should always use CRLF delimiters."""
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
-    mapping = shimgen.create_shim_symlinks(tmp_path, ["git"])
+    mapping = shimgen.create_shims(tmp_path, ["git"])
     launcher = mapping["git"]
     assert b"\r\n" in launcher.read_bytes()
 
@@ -182,7 +178,7 @@ def test_create_windows_shim_retries_locked_file(
     sleeps: list[float] = []
     monkeypatch.setattr("cmd_mox.fs_retry.time.sleep", sleeps.append)
 
-    mapping = shimgen.create_shim_symlinks(tmp_path, ["git"])
+    mapping = shimgen.create_shims(tmp_path, ["git"])
     assert mapping["git"].exists()
     assert attempts[0] == 3
     assert sleeps == [0.5, 0.5]
@@ -204,7 +200,7 @@ def test_create_windows_shim_raises_after_retries(
     monkeypatch.setattr("cmd_mox.fs_retry.time.sleep", lambda _duration: None)
 
     with pytest.raises(FileExistsError, match="Failed to remove existing launcher"):
-        shimgen.create_shim_symlinks(tmp_path, ["git"])
+        shimgen.create_shims(tmp_path, ["git"])
 
 
 def test_create_windows_shim_uses_shared_retry_config(
@@ -230,7 +226,7 @@ def test_create_windows_shim_uses_shared_retry_config(
 
     monkeypatch.setattr(shimgen, "retry_unlink", fake_retry_unlink)
 
-    shimgen.create_shim_symlinks(tmp_path, ["git"])
+    shimgen.create_shims(tmp_path, ["git"])
 
     assert calls == [(launcher, shimgen.DEFAULT_UNLINK_RETRY)]
 
@@ -252,26 +248,89 @@ def test_create_windows_shim_retry_failure_message(
 
     msg = "Failed to remove existing launcher"
     with pytest.raises(FileExistsError, match=msg):
-        shimgen.create_shim_symlinks(tmp_path, ["git"])
+        shimgen.create_shims(tmp_path, ["git"])
 
 
-def test_create_shim_symlinks_missing_target_dir() -> None:
+@pytest.mark.parametrize("creates_partial", [True, False])
+def test_failed_launcher_write_leaves_no_retry_blocker(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    creates_partial: bool,
+) -> None:
+    """A failed launcher write does not leave a file that blocks a retry."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    original_write_bytes = pathlib.Path.write_bytes
+
+    def failing_write_bytes(self: pathlib.Path, data: bytes) -> int:
+        """Optionally create a truncated launcher, then fail like a full disk."""
+        if creates_partial:
+            original_write_bytes(self, b"")
+        msg = "disk full"
+        raise OSError(msg)
+
+    monkeypatch.setattr(pathlib.Path, "write_bytes", failing_write_bytes)
+
+    with pytest.raises(OSError, match="disk full"):
+        shimgen.create_shims(tmp_path, ["git"])
+
+    assert not launcher.exists()
+
+    monkeypatch.setattr(pathlib.Path, "write_bytes", original_write_bytes)
+    assert shimgen.create_shims(tmp_path, ["git"])["git"] == launcher
+
+
+def test_failed_launcher_write_reports_refused_cleanup(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A partial launcher that cannot be removed is reported, not hidden."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    original_write_bytes = pathlib.Path.write_bytes
+
+    def failing_write_bytes(self: pathlib.Path, data: bytes) -> int:
+        """Create a truncated launcher, then fail like a full disk."""
+        original_write_bytes(self, b"")
+        msg = "disk full"
+        raise OSError(msg)
+
+    def locked_unlink(self: pathlib.Path) -> None:
+        """Simulate a launcher that another process still holds open."""
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(pathlib.Path, "write_bytes", failing_write_bytes)
+    monkeypatch.setattr(pathlib.Path, "unlink", locked_unlink)
+
+    with pytest.raises(OSError, match="disk full"):
+        shimgen.create_shims(tmp_path, ["git"])
+
+    assert any(
+        "Failed to remove partial launcher" in record.getMessage()
+        and str(launcher) in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_create_shims_missing_target_dir() -> None:
     """Error raised when directory does not exist."""
     with tempfile.TemporaryDirectory() as tmpdir:
         missing = pathlib.Path(tmpdir) / "absent"
         with pytest.raises(FileNotFoundError):
-            shimgen.create_shim_symlinks(missing, ["ls"])
+            shimgen.create_shims(missing, ["ls"])
 
 
-def test_create_shim_symlinks_rejects_non_directory(tmp_path: pathlib.Path) -> None:
+def test_create_shims_rejects_non_directory(tmp_path: pathlib.Path) -> None:
     """Non-directory shim paths raise ``FileNotFoundError`` with context."""
     file_path = tmp_path / "not-a-dir"
     file_path.write_text("content")
     with pytest.raises(FileNotFoundError, match="not a directory"):
-        shimgen.create_shim_symlinks(file_path, ["ls"])
+        shimgen.create_shims(file_path, ["ls"])
 
 
-def test_create_shim_symlinks_existing_non_symlink_file() -> None:
+def test_create_shims_existing_non_symlink_file() -> None:
     """Error raised when an existing file collides with the shim name."""
     with tempfile.TemporaryDirectory() as tmpdir:
         path = pathlib.Path(tmpdir)
@@ -279,10 +338,10 @@ def test_create_shim_symlinks_existing_non_symlink_file() -> None:
         file_path = path / file_name
         file_path.write_text("not a shim")
         with pytest.raises(FileExistsError):
-            shimgen.create_shim_symlinks(path, ["ls"])
+            shimgen.create_shims(path, ["ls"])
 
 
-def test_create_shim_symlinks_missing_or_non_executable_shim(
+def test_create_shims_missing_or_non_executable_shim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Handle missing or non-executable shim templates."""
@@ -291,13 +350,13 @@ def test_create_shim_symlinks_missing_or_non_executable_shim(
         missing_shim = tempdir / "missing"
         monkeypatch.setattr("cmd_mox.shimgen.SHIM_PATH", missing_shim)
         with pytest.raises(FileNotFoundError):
-            shimgen.create_shim_symlinks(tempdir, ["ls"])
+            shimgen.create_shims(tempdir, ["ls"])
 
         shim_path = tempdir / "fake_shim"
         shim_path.write_text("#!/bin/sh\necho fake")
         shim_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
         monkeypatch.setattr("cmd_mox.shimgen.SHIM_PATH", shim_path)
-        mapping = shimgen.create_shim_symlinks(tempdir, ["ls"])
+        mapping = shimgen.create_shims(tempdir, ["ls"])
         _assert_is_shim(mapping["ls"])
         assert os.access(shim_path, os.X_OK)
 
@@ -309,28 +368,28 @@ def test_create_posix_symlink_replaces_existing(tmp_path: pathlib.Path) -> None:
     link.symlink_to(tmp_path / "missing")
     assert link.is_symlink()
 
-    mapping = shimgen.create_shim_symlinks(tmp_path, ["ls"])
+    mapping = shimgen.create_shims(tmp_path, ["ls"])
     assert mapping["ls"].resolve() == shimgen.SHIM_PATH
 
 
 @pytest.mark.parametrize(
     "name", ["../evil", "bad/name", "bad\\name", "..", "", "bad\x00name"]
 )
-def test_create_shim_symlinks_invalid_command_name(name: str) -> None:
+def test_create_shims_invalid_command_name(name: str) -> None:
     """Invalid command names should raise ValueError."""
     with EnvironmentManager() as env:
         assert env.shim_dir is not None
         with pytest.raises(ValueError, match="Invalid command name"):
-            shimgen.create_shim_symlinks(env.shim_dir, [name])
+            shimgen.create_shims(env.shim_dir, [name])
 
 
-def test_create_shim_symlinks_detects_case_insensitive_duplicates(
+def test_create_shims_detects_case_insensitive_duplicates(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Case-insensitive collisions should be rejected on Windows."""
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     with pytest.raises(ValueError, match="Duplicate command names"):
-        shimgen.create_shim_symlinks(tmp_path, ["git", "GIT"])
+        shimgen.create_shims(tmp_path, ["git", "GIT"])
 
 
 @pytest.mark.parametrize(
@@ -361,3 +420,21 @@ def test_validators_accept_valid_name() -> None:
         _validate_no_nul_bytes,
     ]:
         validator("good", "error")
+
+
+def test_create_shims_is_exported_from_the_package() -> None:
+    """The bulk creator and its alias are exported with the same identity."""
+    import cmd_mox
+
+    assert cmd_mox.create_shims is shimgen.create_shims
+    assert cmd_mox.create_shim_symlinks is shimgen.create_shim_symlinks
+
+
+def test_create_shim_symlinks_alias_warns_and_creates(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The deprecated alias warns and delegates to :func:`create_shims`."""
+    with pytest.warns(DeprecationWarning, match="create_shims"):
+        mapping = shimgen.create_shim_symlinks(tmp_path, ["git"])
+
+    _assert_is_shim(mapping["git"])

@@ -335,3 +335,35 @@ the classification table; to inspect Windows launchers on another host, patch
 helpers, and the
 [design document](python-native-command-mocking-design.md#813-design-decisions-for-the-platform-override)
 records the decision.
+
+## Shim creation and late registration
+
+CmdMox writes a shim for every mocked command and puts the shim directory on
+`PATH` while replay is active. On Linux and macOS the shim is a symlink named
+after the command that resolves to the shared `shim.py` script. On Windows it
+is a `name.cmd` batch launcher that runs `shim.py` with the current interpreter.
+
+Registering a command while replay is already running creates its shim
+immediately. A healthy shim is reused and left untouched: a live symlink to the
+shim template, or a Windows launcher whose bytes match the generator exactly. A
+dangling or foreign-targeted POSIX link is repaired. Any other entry at the
+shim path is reported as `FileExistsError` instead of being overwritten, and an
+unreadable launcher raises `shimgen.ShimInspectionError`. A failed late
+registration removes only the name that registration added, so it can be
+retried after the underlying problem is fixed.
+
+Case-variant duplicate names are rejected on Windows. Other hosts, including
+macOS volumes formatted case-insensitively, do not fold case for this check.
+
+`create_shims` (previously `create_shim_symlinks`) remains available as a
+low-level bulk creator for the session-private shim directory prepared at
+replay start. On POSIX it replaces an existing symlink but raises
+`FileExistsError` for an existing regular file; on Windows it replaces an
+existing regular launcher.
+
+Late registration through `CmdMox` or `shimgen.ensure_shim` preserves entries
+only where the collision policy applies: a healthy shim is reused, and a
+foreign regular entry on Windows or a non-symlink entry on POSIX raises
+`FileExistsError`. A POSIX symlink that is dangling or points at another file
+is repaired rather than preserved, and command registration before Windows
+replay relies on the bulk creator, which can replace a regular launcher.

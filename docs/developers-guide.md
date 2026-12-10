@@ -774,6 +774,50 @@ unresolvable entry stays on `sys.path`. The covering tests in
 deleted working directory, an injected `ELOOP`, a symlink cycle, an embedded
 null byte, and the bootstrap-level retention test.
 
+## Shim generation and late registration
+
+`cmd_mox.shimgen` owns the platform policy for shim paths.
+`ensure_shim( directory, name)` is the entry point `CmdMox.register_command`
+uses when a command is registered during replay:
+
+- `inspect_shim(directory, name, expected_launcher=..., template=...)` is the
+  read-only query behind the command. It returns `ShimHealth.HEALTHY`,
+  `ShimHealth.REPAIRABLE`, or `ShimHealth.FOREIGN`, and never writes, unlinks,
+  symlinks, or chmods. Both platform oracles are injected, so tests exercise it
+  without reading `sys.executable` or the module-level `SHIM_PATH`.
+- On POSIX a link is healthy when it resolves to the template. Dangling,
+  looping, and foreign-targeted links are repairable.
+- On Windows a regular launcher is healthy only when its bytes equal the
+  generator's output. Symlinks, directories, and byte mismatches are foreign.
+  An unreadable launcher raises `ShimInspectionError`, keeping environmental
+  read failures distinct from collisions.
+- `ensure_shim` reuses a healthy entry, rewrites a repairable one, and raises
+  `FileExistsError` for a foreign entry. The template `chmod` runs only on the
+  repair path, so a healthy shim costs no writes.
+- Windows late registration publishes atomically: the launcher bytes go to a
+  private temporary file that is hard-linked into place. A concurrent entry
+  makes the link fail, so no partial launcher is visible at the final path and
+  no pathname cleanup can remove another writer's file. When the volume does
+  not support hard links (FAT, exFAT), publication falls back to `Path.rename`,
+  which on Windows also refuses an existing destination, so the collision
+  behaviour is unchanged.
+- `create_shims` is the bulk creator used when replay starts. It deliberately
+  replaces existing entries in the session-private shim directory instead of
+  applying the collision policy; on POSIX a non-symlink entry still raises.
+
+`validate_command_uniqueness` is public because `CmdMox` calls it to reject
+case-variant duplicate names. Case folding is Windows-only: macOS
+case-insensitive volumes are not detected, and the user guide states that limit.
+
+Regression coverage combines example tests for each classification with
+Hypothesis properties for exact-byte launcher health, `ensure_shim` idempotence
+over generated names, and the registration rollback invariant. A dedicated
+read-only test patches `Path.write_bytes`, `write_text`, `unlink`, `symlink_to`,
+`chmod`, `rename`, `replace`, and `os.chmod`, then asserts `inspect_shim`
+still classifies entries without invoking any of them. It proves the query
+performs no writes through those intercepted operations; it does not intercept
+every possible filesystem mutation.
+
 ## Platform classification internals
 
 Support classification lives in `cmd_mox/platform.py`. The public helpers
