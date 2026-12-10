@@ -103,6 +103,8 @@ _If you are upgrading: please see the
 
 ### Fixed
 
+- Stop installing the repository's `tests`, `scripts`, and `examples`
+  directories as top-level packages alongside `cmd_mox` ([#392])
 - Preserve `KeyboardInterrupt` and `SystemExit` raised during a test while the
   fixture tears down ([#324])
 - Keep unresolvable `sys.path` entries during shim bootstrap instead of
