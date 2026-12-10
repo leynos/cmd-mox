@@ -16,6 +16,8 @@ if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     import collections.abc as cabc
     import subprocess
 
+    from cmd_mox.test_doubles import CommandDouble
+
 
 def _dispatch_sequence(
     run: cabc.Callable[..., subprocess.CompletedProcess[str]],
@@ -62,30 +64,27 @@ def test_direct_expectation_in_order_accepts_creation_order(
     mox.verify()
 
 
-def test_direct_expectation_any_order_excludes_a_double(
+@pytest.mark.parametrize(
+    "clear_order",
+    [
+        pytest.param(
+            lambda double: double.expectation.any_order(),
+            id="expectation-any-order",
+        ),
+        pytest.param(lambda double: double.any_order(), id="double-any-order"),
+    ],
+)
+def test_any_order_excludes_a_double(
     run: cabc.Callable[..., subprocess.CompletedProcess[str]],
+    clear_order: cabc.Callable[[CommandDouble], object],
 ) -> None:
     """Clearing the flag after in_order() removes the double from the sequence."""
 
     def configure(mox: CmdMox) -> None:
-        """Order both mocks, then clear the second one's flag directly."""
+        """Order both mocks, then clear the second one through the chosen API."""
         mox.mock("first").returns(stdout="1").in_order()
-        mox.mock("second").returns(stdout="2").in_order().expectation.any_order()
-
-    mox = _dispatch_sequence(run, configure, ["second", "first"])
-
-    mox.verify()
-
-
-def test_double_any_order_excludes_a_double(
-    run: cabc.Callable[..., subprocess.CompletedProcess[str]],
-) -> None:
-    """The double-level any_order() removes a previously ordered mock."""
-
-    def configure(mox: CmdMox) -> None:
-        """Order both mocks, then clear the second one through the double."""
-        mox.mock("first").returns(stdout="1").in_order()
-        mox.mock("second").returns(stdout="2").in_order().any_order()
+        second = mox.mock("second").returns(stdout="2").in_order()
+        clear_order(second)
 
     mox = _dispatch_sequence(run, configure, ["second", "first"])
 
