@@ -2330,19 +2330,22 @@ used by the cuprum project:
 - `tested-example` fences are Python that the suite executes in a fresh
   interpreter. A fence defining `test_*` functions runs under pytest with the
   document's own `conftest-example` written as `conftest.py`, so the published
-  plugin set-up is exercised too; anything else runs as a script. Each must
-  contain an `assert`, so passing proves an outcome rather than merely an
-  absence of exceptions.
+  plugin set-up is exercised too; a `Test*` class counts as well, and anything
+  else runs as a script. Each must contain an `assert` on something other than
+  a constant, so passing proves an outcome rather than merely an absence of
+  exceptions.
 - `fixture-example` fences are JSON recording fixtures, loaded through
   `FixtureFile.from_dict()` so the documented schema cannot drift.
 - `shell-example` fences (installation commands) are published but not run.
 - `illustrative-example` fences are excluded from execution only with a
   bullet in the document that names them and states the reason.
 
-An unmarked fence fails the suite, so a new example cannot escape testing
-unnoticed. The parser lives in `tests/helpers/documentation_examples.py`; the
-executing tests are in `tests/test_documentation_examples.py`, with a
-`pytest-bdd` scenario in `features/documentation.feature`.
+An unmarked fence, or any fence inside a blockquote, fails the suite, so a new
+example cannot escape testing unnoticed. Marker names are unique across all
+gated documents, including fences that are never run. The parser lives in
+`tests/helpers/documentation_examples.py`; the executing tests are in
+`tests/test_documentation_examples.py`, with a `pytest-bdd` scenario in
+`features/documentation.feature`.
 
 ### 8.11 Design Decisions for the `shellmock` Migration Guide
 

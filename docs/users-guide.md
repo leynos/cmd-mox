@@ -398,9 +398,10 @@ redacted, and points to the handler pattern in
 
 ### Canned output
 
-`returns(stdout="", stderr="", exit_code=0)` gives a fixed answer. CmdMox works
-in text mode, so all three output values are strings. For binary payloads, use
-passthrough or encode at the boundary (base64, for example).
+`returns(stdout="", stderr="", exit_code=0)` gives a fixed answer: `stdout` and
+`stderr` are strings, and `exit_code` is an integer. CmdMox works in text mode
+throughout, and passthrough captures the real command's output as text too, so
+binary payloads must be encoded at the boundary (base64, for example).
 
 ### Handlers
 

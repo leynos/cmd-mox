@@ -8,7 +8,9 @@ rules that stop a new example from escaping that contract unnoticed.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 import typing as typ
 
 import pytest
@@ -17,6 +19,8 @@ from cmd_mox.record import FixtureFile
 from tests.helpers.documentation_examples import (
     DOCUMENTS,
     ROOT,
+    ExampleGateError,
+    _child_environment,
     conftest_for,
     describe_failure,
     documented_examples,
@@ -60,8 +64,13 @@ def test_every_published_document_exists(path: str) -> None:
 
 def test_readme_quick_start_is_gated() -> None:
     """The README's first example is executed, not merely published."""
-    readme = {example.name for example in EXAMPLES if example.path == "README.md"}
+    readme = {
+        example.name: example for example in EXAMPLES if example.path == "README.md"
+    }
     assert "readme-quick-start" in readme, "README quick start is not gated"
+    assert readme["readme-quick-start"].is_pytest_module, (
+        "the README quick start must stay a pytest test so its assertion runs"
+    )
 
 
 def test_readme_publishes_the_plugin_set_up() -> None:
@@ -178,10 +187,15 @@ def test_a_longer_fence_needs_an_equally_long_closer() -> None:
 @pytest.mark.parametrize(
     ("code", "expected"),
     [
-        pytest.param("def test_x():\n    assert 1\n", True, id="pytest-function"),
-        pytest.param("assert 1\n", False, id="script"),
+        pytest.param("def test_x():\n    assert x == 1\n", True, id="pytest-function"),
         pytest.param(
-            "def helper():\n    def test_inner():\n        pass\nassert 1\n",
+            "class TestThing:\n    def test_x(self):\n        assert x == 1\n",
+            True,
+            id="pytest-class",
+        ),
+        pytest.param("assert x == 1\n", False, id="script"),
+        pytest.param(
+            "def helper():\n    def test_inner():\n        pass\nassert x == 1\n",
             False,
             id="nested-test-name-is-not-collected",
         ),
@@ -259,3 +273,134 @@ def test_malformed_examples_report_their_location(text: str, diagnostic: str) ->
     """Placement and outcome errors name the document and the offending line."""
     with pytest.raises(AssertionError, match=re.escape(diagnostic)):
         parse_examples("doc.md", text)
+
+
+def _tested(name: str, code: str) -> Example:
+    """Return the single tested example parsed from ``code``."""
+    (example,) = parse_examples(
+        "doc.md", f"<!-- tested-example: {name} -->\n```python\n{code}```\n"
+    )
+    return example
+
+
+def test_constant_assertions_are_not_outcome_checks() -> None:
+    """``assert True`` proves nothing, so it cannot satisfy the gate."""
+    with pytest.raises(ExampleGateError, match="example has no outcome check"):
+        parse_examples(
+            "doc.md", "<!-- tested-example: trivial -->\n```python\nassert True\n```\n"
+        )
+
+
+def test_fences_inside_blockquotes_are_rejected() -> None:
+    """A quoted fence cannot carry a marker, so it must not pass as prose."""
+    text = "> Quoted example:\n>\n> ```python\n> print(1)\n> ```\n"
+    with pytest.raises(ExampleGateError, match="fences inside blockquotes"):
+        parse_examples("doc.md", text)
+
+
+def test_illustrative_fences_must_declare_a_language() -> None:
+    """An excluded fence still states what language it shows."""
+    text = (
+        "- `bare`: needs a prepared runner.\n"
+        "<!-- illustrative-example: bare -->\n```\nsomething\n```\n"
+    )
+    with pytest.raises(ExampleGateError, match="must declare a language"):
+        parse_examples("doc.md", text)
+
+
+def test_a_tab_indented_fence_line_stays_inside_the_example() -> None:
+    """A tab advances to column four, beyond a closer's allowed indentation."""
+    code = 'text = """\n\t```\n"""\nassert "```" in text\n'
+    assert _tested("tabbed", code).code == code, "the tab line closed the fence"
+
+
+@pytest.mark.parametrize("excluded", ["shell", "illustrative"])
+def test_duplicate_names_are_rejected_across_documents(
+    tmp_path: Path, excluded: str
+) -> None:
+    """Every marker name is unique across the set, excluded fences included."""
+    (tmp_path / "a.md").write_text(
+        "<!-- tested-example: shared -->\n```python\nassert x == 1\n```\n"
+    )
+    language = "shell" if excluded == "shell" else "yaml"
+    (tmp_path / "b.md").write_text(
+        "- `shared`: needs a prepared runner.\n"
+        f"<!-- {excluded}-example: shared -->\n```{language}\nstep\n```\n"
+    )
+    with pytest.raises(ExampleGateError, match=r"duplicate examples: \['shared'\]"):
+        documented_examples(("a.md", "b.md"), root=tmp_path)
+
+
+def test_a_document_without_any_conftest_is_rejected() -> None:
+    """A pytest example needs a published conftest.py from somewhere."""
+    with pytest.raises(ExampleGateError, match="no conftest example governs"):
+        conftest_for("docs/other.md", [])
+
+
+def test_two_conftest_examples_in_one_document_are_rejected() -> None:
+    """One document publishes at most one conftest.py."""
+    text = (
+        "<!-- conftest-example: one -->\n```python\nA = 1\n```\n"
+        "<!-- conftest-example: two -->\n```python\nB = 2\n```\n"
+    )
+    examples = parse_examples("README.md", text)
+    with pytest.raises(ExampleGateError, match="more than one conftest example"):
+        conftest_for("README.md", examples)
+
+
+def test_child_environment_drops_session_variables(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Children inherit neither the outer pytest session nor CmdMox state."""
+    for key in ("PYTEST_ADDOPTS", "CMOX_IPC_SOCKET", "CMD_MOX_PLATFORM_OVERRIDE"):
+        monkeypatch.setenv(key, "leak")
+    monkeypatch.setenv("KEEP_ME", "yes")
+    monkeypatch.setenv("PYTHONPATH", "/elsewhere")
+
+    env = _child_environment()
+
+    leaked = sorted(
+        key for key in env if key.startswith(("PYTEST_", "CMOX_", "CMD_MOX_"))
+    )
+    assert not leaked, f"session variables leaked into the child: {leaked}"
+    assert env["KEEP_ME"] == "yes", "unrelated variables must be inherited"
+    assert env["PYTHONPATH"].split(os.pathsep) == [str(ROOT), "/elsewhere"], (
+        "the checkout must come first on the child's PYTHONPATH"
+    )
+
+
+@pytest.mark.parametrize(
+    ("returncode", "expected"),
+    [
+        pytest.param(5, "no tests were collected", id="nothing-collected"),
+        pytest.param(3, "exit status 3", id="other-failure"),
+    ],
+)
+def test_failure_descriptions_name_the_cause(returncode: int, expected: str) -> None:
+    """The diagnostic distinguishes an empty pytest run from other failures."""
+    example = _tested("probe", "assert x == 1\n")
+    result = subprocess.CompletedProcess(
+        args=[], returncode=returncode, stdout="", stderr=""
+    )
+    assert expected in describe_failure(example, result), (
+        "diagnostic names the wrong cause"
+    )
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param("value = 1\nassert value == 2\n", id="script"),
+        pytest.param(
+            "def test_fails():\n    assert 1 + 1 == 3\n", id="pytest-function"
+        ),
+        pytest.param(
+            "class TestFails:\n    def test_fails(self):\n        assert 1 + 1 == 3\n",
+            id="pytest-class",
+        ),
+    ],
+)
+def test_a_failing_example_fails_the_gate(tmp_path: Path, code: str) -> None:
+    """A broken published example makes the gate fail, whatever its shape."""
+    result = run_example(_tested("broken", code), tmp_path, conftest="")
+    assert result.returncode != 0, "a failing example must not pass the gate"

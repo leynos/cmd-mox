@@ -1,0 +1,115 @@
+"""Property checks for the documentation gate's fence parsing.
+
+The named cases in ``test_documentation_examples.py`` pin representative
+shapes and their diagnostics. These properties sample the wider space the
+parser accepts: delimiter characters and lengths, closer lengths, container
+indentation, and surrounding prose. Each compares the gate with an
+independent statement of the CommonMark rule rather than with a value the
+gate itself produced.
+"""
+
+from __future__ import annotations
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from tests.helpers.documentation_examples import ExampleGateError, parse_examples
+
+FENCE_CHARS = st.sampled_from(["`", "~"])
+OPENER_LENGTHS = st.integers(min_value=3, max_value=6)
+INDENTS = st.integers(min_value=0, max_value=3)
+# Body and prose lines never start a fence, a blockquote, or a marker.
+SAFE_TEXT = st.text(
+    alphabet=st.sampled_from("abcXYZ 0123456789_=+()"), min_size=0, max_size=20
+)
+
+
+def _tested_fence(
+    *, char: str, opener: int, closer: int, indent: int, body: list[str]
+) -> str:
+    """Return a marked tested fence with the given delimiter geometry."""
+    pad = " " * indent
+    lines = [
+        f"{pad}<!-- tested-example: probe -->",
+        f"{pad}{char * opener}python",
+        *(f"{pad}{line}" for line in body),
+        f"{pad}assert value == 1",
+        f"{pad}{char * closer}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+@given(
+    char=FENCE_CHARS,
+    opener=OPENER_LENGTHS,
+    extra=st.integers(min_value=0, max_value=3),
+    indent=INDENTS,
+    body=st.lists(SAFE_TEXT.map(lambda text: f"# {text}"), max_size=4),
+)
+def test_a_closer_at_least_as_long_as_the_opener_ends_the_fence(
+    char: str, opener: int, extra: int, indent: int, body: list[str]
+) -> None:
+    """Any closer of the same character and sufficient length closes the fence."""
+    text = _tested_fence(
+        char=char, opener=opener, closer=opener + extra, indent=indent, body=body
+    )
+
+    (example,) = parse_examples("doc.md", text)
+
+    expected = "\n".join([*body, "assert value == 1"]) + "\n"
+    assert example.code == expected, (
+        "the parsed body must equal the dedented fence body"
+    )
+
+
+@given(
+    char=FENCE_CHARS,
+    opener=st.integers(min_value=4, max_value=6),
+    shortfall=st.integers(min_value=1, max_value=3),
+    indent=INDENTS,
+)
+def test_a_shorter_closer_never_ends_the_fence(
+    char: str, opener: int, shortfall: int, indent: int
+) -> None:
+    """A closing run shorter than the opener is content, so the fence stays open."""
+    closer = max(3, opener - shortfall)
+    if closer >= opener:
+        closer = opener - 1
+    text = _tested_fence(
+        char=char, opener=opener, closer=closer, indent=indent, body=[]
+    )
+
+    with pytest.raises(ExampleGateError, match="unterminated fence"):
+        parse_examples("doc.md", text)
+
+
+@given(char=FENCE_CHARS, opener=OPENER_LENGTHS)
+def test_the_other_fence_character_never_ends_the_fence(char: str, opener: int) -> None:
+    """A backtick fence is not closed by tildes, nor a tilde fence by backticks."""
+    other = "~" if char == "`" else "`"
+    text = _tested_fence(char=char, opener=opener, closer=opener, indent=0, body=[])
+    text = text.rstrip("\n").rsplit("\n", 1)[0] + f"\n{other * opener}\n"
+
+    with pytest.raises(ExampleGateError, match="unterminated fence"):
+        parse_examples("doc.md", text)
+
+
+@given(prose=st.lists(SAFE_TEXT, max_size=12))
+def test_prose_without_fences_yields_no_examples(prose: list[str]) -> None:
+    """Documents made only of prose publish nothing and break no rule."""
+    assert not parse_examples("doc.md", "\n".join(prose) + "\n"), (
+        "prose alone must not produce examples"
+    )
+
+
+@given(char=FENCE_CHARS, opener=OPENER_LENGTHS, indent=INDENTS)
+def test_every_unmarked_fence_is_rejected(char: str, opener: int, indent: int) -> None:
+    """No delimiter geometry lets an unmarked fence escape the gate."""
+    pad = " " * indent
+    text = (
+        f"Intro.\n\n{pad}{char * opener}python\n{pad}print(1)\n{pad}{char * opener}\n"
+    )
+
+    with pytest.raises(ExampleGateError, match="unmarked fence"):
+        parse_examples("doc.md", text)

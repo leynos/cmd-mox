@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import socket
 import sys
 import tempfile
@@ -242,7 +243,9 @@ def run_nested_pytester(
                 # checkout through pytest's own `pythonpath` option, which
                 # every process applies at start-up.
                 "-o",
-                f"pythonpath={_REPOSITORY_ROOT}",
+                # pytest splits this value with shlex, so quote the path to
+                # keep spaces and Windows backslashes intact.
+                f"pythonpath={shlex.quote(str(_REPOSITORY_ROOT))}",
                 str(generated_path.resolve(strict=True)),
                 plugins=plugins,
             )

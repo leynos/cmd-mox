@@ -103,9 +103,10 @@ def test_latest_tag(cmd_mox):
 
 Three things happened there:
 
-1. The `cmd_mox` fixture put a `git` shim at the front of `PATH` before the
-   test body started.
-2. `mock("git")` declared exactly which call to expect and what to answer.
+1. Before the test body started, the `cmd_mox` fixture put a temporary shim
+   directory at the front of `PATH`.
+2. `mock("git")` created the `git` shim in that directory and declared exactly
+   which call to expect and what to answer.
 3. When the test finished, CmdMox checked that `git` was called exactly as
    declared. A missing call, an extra call, or different arguments would fail
    the test with a diff.

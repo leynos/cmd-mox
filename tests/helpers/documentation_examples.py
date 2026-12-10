@@ -65,6 +65,9 @@ ILLUSTRATIVE = "illustrative"
 # Both CommonMark fence characters open a block, so neither can hide an
 # example from marker validation.
 FENCE_DELIMITERS = ("```", "~~~")
+# A fence nested in a blockquote cannot carry a marker beside it, so the gate
+# rejects it rather than letting it pass as prose.
+QUOTED_FENCE = re.compile(r"^\s*(?:>\s*)+(?:```|~~~)")
 # Variables that would leak the outer pytest session into a child run.
 _INHERITED_PREFIXES = ("PYTEST_", "CMOX_", "CMD_MOX_")
 # A child pytest run that collects nothing exits with this status.
@@ -103,18 +106,37 @@ class Example:
 
     @property
     def is_pytest_module(self) -> bool:
-        """Whether the example defines module-level pytest tests."""
-        tree = ast.parse(self.code)
-        return any(
-            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-            and node.name.startswith("test_")
-            for node in tree.body
-        )
+        """Whether pytest would collect tests from the example's module.
+
+        A module-level ``test_*`` function or a ``Test*`` class makes the
+        example a pytest module, so its assertions run inside collected tests
+        rather than being skipped by a plain script run.
+        """
+        return any(_is_collected_test(node) for node in ast.parse(self.code).body)
+
+
+def _is_collected_test(node: ast.stmt) -> bool:
+    """Return whether pytest's default rules collect ``node`` as a test."""
+    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+        return node.name.startswith("test_")
+    return isinstance(node, ast.ClassDef) and node.name.startswith("Test")
 
 
 def _has_outcome_assertion(code: str) -> bool:
-    """Return whether ``code`` contains an executable ``assert`` statement."""
-    return any(isinstance(node, ast.Assert) for node in ast.walk(ast.parse(code)))
+    """Return whether ``code`` asserts something that can actually fail.
+
+    An ``assert`` on a constant, such as ``assert True``, proves nothing, so
+    it does not count as an outcome check.
+
+    Returns
+    -------
+    bool
+        Whether at least one non-constant ``assert`` statement is present.
+    """
+    return any(
+        isinstance(node, ast.Assert) and not isinstance(node.test, ast.Constant)
+        for node in ast.walk(ast.parse(code))
+    )
 
 
 def _dedent_body(lines: list[str], indent: str) -> str:
@@ -270,6 +292,7 @@ class _DocumentScan:
     examples: list[Example] = dc.field(default_factory=list)
     prose: list[str] = dc.field(default_factory=list)
     illustrative: list[tuple[str, int]] = dc.field(default_factory=list)
+    marker_names: list[str] = dc.field(default_factory=list)
     pending: tuple[str, str] | None = None
 
     def step(self, index: int) -> int:
@@ -281,6 +304,10 @@ class _DocumentScan:
             return index + 1
         if line.lstrip().startswith(FENCE_DELIMITERS):
             return self._consume_marked_fence(index)
+        _require(
+            QUOTED_FENCE.match(line) is None,
+            f"{self.path}:{index + 1}: fences inside blockquotes are not supported",
+        )
         self._record_prose(index, line)
         return index + 1
 
@@ -290,6 +317,7 @@ class _DocumentScan:
             self.pending is None, f"{self.path}:{index + 1}: marker without a fence"
         )
         self.pending = (marker.group(1), marker.group(2))
+        self.marker_names.append(self.pending[1])
         if self.pending[0] == ILLUSTRATIVE:
             self.illustrative.append((self.pending[1], index + 1))
 
@@ -324,6 +352,16 @@ class _DocumentScan:
         return self.examples
 
 
+def _scan_document(path: str, text: str) -> _DocumentScan:
+    """Scan ``text`` completely, raising on the first rule it breaks."""
+    scan = _DocumentScan(path=path, lines=text.splitlines())
+    index = 0
+    while index < len(scan.lines):
+        index = scan.step(index)
+    scan.finish()
+    return scan
+
+
 def parse_examples(path: str, text: str) -> list[Example]:
     """Return a document's checked examples, rejecting uncovered fences.
 
@@ -339,26 +377,36 @@ def parse_examples(path: str, text: str) -> list[Example]:
     list[Example]
         The tested, conftest, and fixture examples, in document order.
     """
-    scan = _DocumentScan(path=path, lines=text.splitlines())
-    index = 0
-    while index < len(scan.lines):
-        index = scan.step(index)
-    return scan.finish()
+    return _scan_document(path, text).examples
 
 
-def documented_examples(documents: cabc.Iterable[str] = DOCUMENTS) -> list[Example]:
+def documented_examples(
+    documents: cabc.Iterable[str] = DOCUMENTS, *, root: Path = ROOT
+) -> list[Example]:
     """Load every checked example across the published documents.
+
+    Every marker name must be unique across the set, including the names of
+    shell and illustrative fences that are never run, so a reader can refer
+    to any published example by name.
+
+    Parameters
+    ----------
+    documents : cabc.Iterable[str]
+        Paths of the gated documents, relative to ``root``.
+    root : Path
+        Directory the document paths are resolved against.
 
     Returns
     -------
     list[Example]
-        Examples from every document, with names unique across the set.
+        Checked examples from every document, in document order.
     """
     examples: list[Example] = []
+    names: list[str] = []
     for path in documents:
-        text = (ROOT / path).read_text(encoding="utf-8")
-        examples.extend(parse_examples(path, text))
-    names = [example.name for example in examples]
+        scan = _scan_document(path, (root / path).read_text(encoding="utf-8"))
+        examples.extend(scan.examples)
+        names.extend(scan.marker_names)
     duplicates = sorted({name for name in names if names.count(name) > 1})
     _require(not duplicates, f"duplicate examples: {duplicates}")
     return examples

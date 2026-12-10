@@ -1,4 +1,4 @@
-# CmdMox 0.3.0 migration guide
+# Migrating from CmdMox 0.2 to 0.3.0
 
 This guide covers upgrading a test suite from CmdMox 0.2 to 0.3.0. Changes that
 can break a 0.2 suite come first, each with its fix; most suites need only a
@@ -12,25 +12,86 @@ so request it explicitly with `python -m pip install "cmd-mox>=0.3.0b1"` or
 `uv add --dev "cmd-mox>=0.3.0b1"`; the same requirement keeps working once
 0.3.0 itself is released.
 
-| Change                                                                           | Who is affected                                                      |
-| -------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| [Python 3.12 or newer](#python-312-or-newer-is-required)                         | Suites still running on Python 3.11                                  |
-| [One argument expectation per double](#one-argument-expectation-per-double)      | Tests that call `with_args()` twice on one command                   |
-| [Literal strings in `with_matching_args()`](#literal-strings-match-exactly)      | Tests that pass strings or other non-callables as matchers           |
-| [Validated and enforced counts](#counts-are-validated-and-enforced-on-spies)     | Tests that set `times()` on spies, or pass unusual counts            |
-| [Ordering toggles take effect](#ordering-toggles-on-the-expectation-take-effect) | Tests that call `double.expectation.in_order()` or `any_order()`     |
-| [Plain `CommandDouble`](#commanddouble-is-a-plain-class)                         | Code that catches spy misuse, sets ad hoc attributes, or weakrefs    |
-| [Handler environment](#handlers-read-with_env-values-from-the-invocation)        | Handlers that read `with_env()` values from `os.environ`             |
-| [Bounded standard input](#shims-stop-waiting-for-standard-input)                 | Code that runs commands with an open stdin pipe                      |
-| [IPC payload functions](#ipc-values-no-longer-convert-themselves)                | Tools that build or parse IPC payloads by hand                       |
-| [Passthrough handler errors](#passthrough-handler-failures-keep-their-class)     | Custom IPC servers with a `passthrough_handler`                      |
-| [Diagnostic masking](#diagnostics-mask-more-and-use-one-token)                   | Tests that assert on the text of CmdMox errors                       |
-| [IPC resource limits](#ipc-messages-and-clients-are-bounded)                     | Tools that send very large messages or hold many shims open          |
-| [`create_shims` rename](#create_shim_symlinks-is-now-create_shims)               | Code that calls `create_shim_symlinks` or re-registers during replay |
-| [Platform override deprecation](#the-platform-override-is-deprecated)            | Code that sets `CMD_MOX_PLATFORM_OVERRIDE` or passes `platform=`     |
-| [Moved internal names](#internal-names-moved)                                    | Code importing CmdMox private modules                                |
+| Change                                                                           | Obligation           | Who is affected                                                        |
+| -------------------------------------------------------------------------------- | -------------------- | ---------------------------------------------------------------------- |
+| [Python 3.12 or newer](#python-312-or-newer-is-required)                         | Required             | Suites still running on Python 3.11                                    |
+| [One argument expectation per double](#one-argument-expectation-per-double)      | Required if affected | Tests that call `with_args()` twice on one command                     |
+| [Literal strings in `with_matching_args()`](#literal-strings-match-exactly)      | Required if affected | Tests that pass non-callable matchers other than strings               |
+| [Validated and enforced counts](#counts-are-validated-and-enforced-on-spies)     | Required if affected | Tests that set `times()` on spies, or pass unusual counts              |
+| [Ordering toggles take effect](#ordering-toggles-on-the-expectation-take-effect) | Required if affected | Tests that call `double.expectation.in_order()` or `any_order()`       |
+| [Plain `CommandDouble`](#commanddouble-is-a-plain-class)                         | Required if affected | Code that catches spy misuse, sets ad hoc attributes, or weakrefs      |
+| [Handler environment](#handlers-read-with_env-values-from-the-invocation)        | Required if affected | Handlers that read `with_env()` values from `os.environ`               |
+| [Bounded standard input](#shims-stop-waiting-for-standard-input)                 | Required if affected | Code that runs commands with an open stdin pipe                        |
+| [IPC payload functions](#ipc-values-no-longer-convert-themselves)                | Required if affected | Tools that build or parse IPC payloads by hand                         |
+| [Passthrough handler errors](#passthrough-handler-failures-keep-their-class)     | Required if affected | Custom IPC servers with a `passthrough_handler`                        |
+| [Diagnostic masking](#diagnostics-mask-more-and-use-one-token)                   | Required if affected | Tests that assert on the text of CmdMox errors                         |
+| [IPC resource limits](#ipc-messages-and-clients-are-bounded)                     | Review               | Tools that send very large messages or hold many shims open            |
+| [`create_shims` rename](#create_shim_symlinks-is-now-create_shims)               | Recommended          | Code that calls `create_shim_symlinks` or re-registers during replay   |
+| [Platform override deprecation](#the-platform-override-is-deprecated)            | Recommended          | Code that sets `CMD_MOX_PLATFORM_OVERRIDE` or passes `platform=`       |
+| [Moved internal names](#internal-names-moved)                                    | Required if affected | Code importing CmdMox private modules or the installed `tests` package |
 
 _Table 1: Changes in CmdMox 0.3.0 that can break a 0.2 suite._
+
+The obligation column says what an upgrade must do about each change:
+
+- **Required**: every suite must act before upgrading.
+- **Required if affected**: act only when the "who is affected" column
+  describes the suite; otherwise nothing changes.
+- **Review**: no code change is expected, but check the stated limit against
+  the suite's usage.
+- **Recommended**: the old form still works but warns; move off it before it
+  is removed.
+
+## Upgrade checklist
+
+Work through these tasks in order. Each links to the section with the fix.
+
+1. [ ] Move the test environment to Python 3.12 or newer
+   ([details](#python-312-or-newer-is-required)).
+2. [ ] Install the beta with `cmd-mox>=0.3.0b1` and run the suite once,
+   unchanged, to see which of the following tasks apply.
+3. [ ] Replace any second `with_args()` or `with_matching_args()` on one
+   double with a single `runs()` handler
+   ([details](#one-argument-expectation-per-double)).
+4. [ ] Fix matcher, count, and ordering configuration errors reported at
+   set-up:
+
+   - [Literal strings match exactly](#literal-strings-match-exactly)
+   - [Counts are validated and enforced on spies](#counts-are-validated-and-enforced-on-spies)
+   - [Ordering toggles take effect](#ordering-toggles-on-the-expectation-take-effect)
+
+5. [ ] Make handlers read `with_env()` values from `invocation.env`
+   ([details](#handlers-read-with_env-values-from-the-invocation)).
+6. [ ] Close or redirect standard input wherever a test now fails with
+   `stdin read timed out` ([details](#shims-stop-waiting-for-standard-input)).
+7. [ ] Update code that builds IPC payloads, wraps passthrough handler
+   errors, or matches CmdMox error text:
+
+   - [IPC payload functions](#ipc-values-no-longer-convert-themselves)
+   - [Passthrough handler errors](#passthrough-handler-failures-keep-their-class)
+   - [Diagnostic masking](#diagnostics-mask-more-and-use-one-token)
+
+8. [ ] Replace deprecated names to silence `DeprecationWarning`
+   ([`create_shims`](#create_shim_symlinks-is-now-create_shims),
+   [platform override](#the-platform-override-is-deprecated)).
+9. [ ] If pre-release record-mode fixtures are in use, work through
+   [Changes for pre-release record-mode users](#changes-for-pre-release-record-mode-users).
+10. [ ] Run the suite again; it should pass without CmdMox warnings.
+
+## What does not change
+
+These stay exactly as they were in 0.2, so no task above touches them:
+
+- Registering the plugin with `pytest_plugins = ("cmd_mox.pytest_plugin",)`,
+  the `cmd_mox` fixture, and its automatic replay-then-verify lifecycle.
+- Mocks still answer a mismatched call and report it at verification;
+  fail-fast mode is opt-in.
+- Stubs are still never verified, and spies without an explicit count are
+  still observers.
+- The IPC payload format on the wire, and the `CMOX_IPC_SOCKET` and
+  `CMOX_IPC_TIMEOUT` variables with their five-second default.
+- The public names exported from `cmd_mox`, apart from the deprecated
+  `create_shim_symlinks` alias.
 
 ## Changes for 0.2 users
 
@@ -332,7 +393,26 @@ clients; on Unix it bounds how quickly an idle `stop()` is noticed.
 
 The low-level shim generator is renamed `create_shims`, because Windows shims
 are `.cmd` launchers rather than symbolic links. `create_shim_symlinks` remains
-as an alias that emits `DeprecationWarning`; update imports and calls.
+as an alias that emits
+`DeprecationWarning: create_shim_symlinks is deprecated; use create_shims instead`;
+update imports and calls:
+
+<!-- tested-example: migration-create-shims -->
+
+```python
+import os
+import tempfile
+from pathlib import Path
+
+# Before (0.2): from cmd_mox import create_shim_symlinks
+from cmd_mox import create_shims
+
+shim_dir = Path(tempfile.mkdtemp())
+create_shims(shim_dir, ["git"])
+
+shim = shim_dir / ("git.cmd" if os.name == "nt" else "git")
+assert shim.exists()
+```
 
 Registering a command while replay is running is also stricter about what
 already sits at the shim's path. A healthy shim is reused untouched, and a
@@ -364,6 +444,9 @@ These names were never part of the documented API, but were importable:
   imports through `cmd_mox.ipc` are unaffected.
 - The internal `execute_handler()` no longer accepts an `overrides` argument;
   pass the values through `Invocation.env`.
+- The installed distribution no longer contains top-level `tests`, `scripts`,
+  or `examples` packages. The 0.2.0 wheel installed a `tests` package by
+  mistake; code that imported from it must vendor what it needs.
 
 ## Changes for pre-release record-mode users
 
@@ -399,13 +482,16 @@ writes need no conversion. A hand-edited fixture in another encoding, such as
 `cp1252`, must be decoded from that encoding and re-saved; check the values
 after re-saving, because a successful load does not prove the text is right.
 
-Saves are atomic on POSIX, and a failed save leaves the previous fixture
-intact. New fixtures are owner-only (`0o600`) on POSIX, so a workflow that
-reads freshly recorded fixtures as another user must adjust the mode
-afterwards; committed fixtures are unaffected. Fixture bytes now use LF on
-Windows too, so a byte-for-byte comparison with a Windows-recorded fixture
-changes once on its first re-save. Add `.*.tmp` to `.gitignore` in repositories
-that record fixtures, in case a killed process leaves a temporary file behind.
+Saves are atomic on POSIX. A save that fails before the new fixture replaces
+the old one leaves the previous fixture intact; one that fails afterwards (for
+example while flushing the directory) leaves the new fixture in place and
+raises an `OSError` whose `target_replaced` attribute is true. New fixtures are
+owner-only (`0o600`) on POSIX, so a workflow that reads freshly recorded
+fixtures as another user must adjust the mode afterwards; committed fixtures
+are unaffected. Fixture bytes now use LF on Windows too, so a byte-for-byte
+comparison with a Windows-recorded fixture changes once on its first re-save.
+Add `.*.tmp` to `.gitignore` in repositories that record fixtures, in case a
+killed process leaves a temporary file behind.
 
 ### What recordings keep
 
@@ -474,6 +560,22 @@ avoid comparing whole fixture files byte for byte.
   that raises discards that recording.
 - `RecordingSession.record()` accepts `explicit_keys=` for variables requested
   for that call, as `.with_env()` does.
+
+## Common errors and fixes
+
+| Error after upgrading                                                                                   | Cause                                                      | Fix                                                                                                        |
+| ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ExpectationConfigurationError: Command 'x' already has args=[...]; cannot set args=[...]`              | A second argument expectation on one double                | Use one `runs()` handler ([details](#one-argument-expectation-per-double))                                 |
+| `ExpectationConfigurationError: Command 'git' matcher at position 0 must be a str or callable, got int` | A non-callable matcher                                     | Pass a string, a comparator, or use `with_args()` ([details](#literal-strings-match-exactly))              |
+| `TypeError: count must be an integer` or `ValueError: count must be >= 0`                               | An invalid `times()` count                                 | Pass a non-negative `int` ([details](#counts-are-validated-and-enforced-on-spies))                         |
+| `UnfulfilledExpectationError` or `UnexpectedCommandError` for a spy                                     | A spy count that 0.2 ignored is now verified               | Fix the count or remove it ([details](#counts-are-validated-and-enforced-on-spies))                        |
+| `TypeError: assert_called() is only valid for spies`                                                    | A spy assertion on a stub or mock                          | Use a spy ([details](#commanddouble-is-a-plain-class))                                                     |
+| `AttributeError: 'CommandDouble' object has no attribute ...`                                           | A misspelt method or an ad hoc attribute                   | Fix the name, or keep the state in the test ([details](#commanddouble-is-a-plain-class))                   |
+| `IPC error: stdin read timed out after 5 seconds`                                                       | A command's standard input never reached end of file       | Pass `stdin=subprocess.DEVNULL` or `input=...` ([details](#shims-stop-waiting-for-standard-input))         |
+| `WireFormatError: stdout must be a string`                                                              | A hand-built payload with a wrong type                     | Build payloads with the `cmd_mox.ipc.wire` functions ([details](#ipc-values-no-longer-convert-themselves)) |
+| `ValueError: Invalid fixture schema: recordings[0].stdout: expected str, got NoneType`                  | A pre-release fixture missing a field or with a wrong type | Add the field or fix its type ([details](#fixture-versions-and-validation))                                |
+
+_Table 3: Errors a 0.2 suite may meet after upgrading, and their fixes._
 
 ## New in 0.3.0
 
