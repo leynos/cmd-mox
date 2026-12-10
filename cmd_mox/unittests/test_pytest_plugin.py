@@ -11,7 +11,6 @@ teardown behaviour.
 from __future__ import annotations
 
 import dataclasses as dc
-import json
 import textwrap
 import typing as typ
 from pathlib import Path
@@ -23,7 +22,15 @@ from cmd_mox.controller import Phase
 from cmd_mox.unittests import pytest_plugin_module_utils as plugin_utils
 from cmd_mox.unittests.pytest_plugin_module_utils import LifecyclePhase
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
-from tests.helpers.pytest_plugin import load_parallel_suite, read_parallel_records
+from tests.helpers.pytest_plugin import (
+    NOTE_TEARDOWN_SECTION,
+    dynamic_note_probe_module,
+    load_parallel_suite,
+    note_probe_conftest,
+    note_probe_module,
+    read_note_probe,
+    read_parallel_records,
+)
 
 # pylint: disable-next=reexport-by-assignment  # pytest marker hook
 pytestmark = pytest.mark.requires_unix_sockets
@@ -238,117 +245,37 @@ def test_verification_outcomes(
     result.stdout.fnmatch_lines([test_case.expected_output])
 
 
-def _note_probe_conftest(teardown_artifact: Path) -> str:
-    """Return the conftest recording call notes and teardown sections."""
-    return textwrap.dedent(
-        f"""
-        import json
-        from pathlib import Path
-
-        import pytest
-
-        pytest_plugins = ("cmd_mox.pytest_plugin",)
-
-        TEARDOWN_ARTIFACT = Path({str(teardown_artifact)!r})
-        CALL_EXCEPTION = None
-
-        @pytest.hookimpl(hookwrapper=True)
-        def pytest_runtest_makereport(item, call):
-            global CALL_EXCEPTION
-            outcome = yield
-            report = outcome.get_result()
-            if report.when == "call" and call.excinfo is not None:
-                CALL_EXCEPTION = call.excinfo.value
-
-        @pytest.hookimpl(hookwrapper=True)
-        def pytest_runtest_logreport(report):
-            yield
-            if report.when == "teardown" and CALL_EXCEPTION is not None:
-                TEARDOWN_ARTIFACT.write_text(
-                    json.dumps(
-                        {{
-                            "type": type(CALL_EXCEPTION).__name__,
-                            "notes": list(
-                                getattr(CALL_EXCEPTION, "__notes__", [])
-                            ),
-                            "sections": [
-                                list(section) for section in report.sections
-                            ],
-                        }}
-                    )
-                )
-        """
-    )
-
-
-def _note_probe_module() -> str:
-    """Return the failing test module used by the note probe."""
-    return textwrap.dedent(
-        """
-        def test_body_failure(cmd_mox):
-            cmd_mox.mock("late").returns(stdout="ok")
-            assert False, "body boom"
-        """
-    )
-
-
-def _dynamic_note_probe_module() -> str:
-    """Return a failing module that requests cmd_mox dynamically."""
-    return textwrap.dedent(
-        """
-        def test_body_failure(request):
-            mox = request.getfixturevalue("cmd_mox")
-            mox.mock("late").returns(stdout="ok")
-            assert False, "body boom"
-        """
-    )
-
-
 def _assert_note_probe(teardown_artifact: Path, result: RunResult) -> None:
     """Assert the captured body exception carries the verification note."""
     result.assert_outcomes(failed=1)
-    record = json.loads(teardown_artifact.read_text())
-    assert record["type"] == "AssertionError"
-    sections = dict(record["sections"])
-    section_name = "Captured cmd_mox verification teardown"
-    assert section_name in sections
-    section_content = sections[section_name]
+    record = read_note_probe(teardown_artifact)
+    assert record.type == "AssertionError"
+    assert NOTE_TEARDOWN_SECTION in record.sections
+    section_content = record.sections[NOTE_TEARDOWN_SECTION]
     verification_message = section_content.removeprefix("UnfulfilledExpectationError: ")
-    assert record["notes"] == [
-        f"cmd-mox verification also failed: {verification_message}"
-    ]
+    assert record.notes == [f"cmd-mox verification also failed: {verification_message}"]
     output = result.stdout.str()
     assert "UnfulfilledExpectationError" in output
-    assert section_name in output
+    assert NOTE_TEARDOWN_SECTION in output
 
 
-def test_verification_failure_note_surfaces_on_failing_body(
+@pytest.mark.parametrize(
+    "module_factory",
+    [
+        pytest.param(note_probe_module, id="static-fixture"),
+        pytest.param(dynamic_note_probe_module, id="dynamic-fixture"),
+    ],
+)
+def test_verification_failure_note_is_attached(
     pytester: pytest.Pytester,
     tmp_path: Path,
     run_nested_pytester: cabc.Callable[..., RunResult],
+    module_factory: cabc.Callable[[], str],
 ) -> None:
     """A failing body keeps its exception and carries the verification note."""
     teardown_artifact = tmp_path / "teardown.json"
-    pytester.makeconftest(_note_probe_conftest(teardown_artifact))
-    test_file = pytester.makepyfile(_note_probe_module())
-
-    result = run_nested_pytester(
-        *_DISABLE_CI_PLUGINS,
-        test_path=test_file,
-    )
-
-    _assert_note_probe(teardown_artifact, result)
-
-
-def test_verification_failure_note_supports_dynamic_fixture_request(
-    pytester: pytest.Pytester,
-    tmp_path: Path,
-    run_nested_pytester: cabc.Callable[..., RunResult],
-) -> None:
-    """A dynamically requested fixture still annotates the body exception."""
-    teardown_artifact = tmp_path / "teardown.json"
-    pytester.makeconftest(_note_probe_conftest(teardown_artifact))
-    test_file = pytester.makepyfile(_dynamic_note_probe_module())
+    pytester.makeconftest(note_probe_conftest(teardown_artifact))
+    test_file = pytester.makepyfile(module_factory())
 
     result = run_nested_pytester(
         *_DISABLE_CI_PLUGINS,

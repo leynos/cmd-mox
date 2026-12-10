@@ -11,7 +11,14 @@ import pytest
 from pytest_bdd import given, scenario, then, when
 
 import cmd_mox as cmd_mox_package
-from tests.helpers.pytest_plugin import load_parallel_suite, read_parallel_records
+from tests.helpers.pytest_plugin import (
+    NOTE_TEARDOWN_SECTION,
+    load_parallel_suite,
+    note_probe_conftest,
+    note_probe_module,
+    read_note_probe,
+    read_parallel_records,
+)
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used for type checking only
     import collections.abc as cabc
@@ -237,24 +244,15 @@ def create_default_mock_test_file(pytester: Pytester) -> Path:
     target_fixture="test_file",
 )
 def create_failing_body_test_file(pytester: Pytester) -> Path:
-    """Write a test whose body fails while a mock remains unfulfilled.
+    """Write a failing test and a conftest that captures the call note.
 
     Returns
     -------
     Path
         The generated pytest module.
     """
-    return pytester.makepyfile(
-        textwrap.dedent(
-            """
-            pytest_plugins = ("cmd_mox.pytest_plugin",)
-
-            def test_body_failure(cmd_mox):
-                cmd_mox.mock("late").returns(stdout="ok")
-                assert False, "body boom"
-            """
-        )
-    )
+    pytester.makeconftest(note_probe_conftest(pytester.path / "note.json"))
+    return pytester.makepyfile(note_probe_module())
 
 
 @when("I run pytest on the file", target_fixture="result")
@@ -298,13 +296,18 @@ def assert_deferred_mismatch(result: RunResult) -> None:
 
 
 @then("the failure output should note the suppressed verification failure")
-def assert_verification_failure_note(result: RunResult) -> None:
-    """Assert the body failure keeps its error and reports verification."""
+def assert_verification_failure_note(result: RunResult, test_file: Path) -> None:
+    """Assert the body failure carries the note and reports verification."""
     result.assert_outcomes(failed=1)
+    record = read_note_probe(test_file.with_name("note.json"))
+    assert record.type == "AssertionError", record.type
+    assert record.notes, record.notes
+    assert record.notes[0].startswith("cmd-mox verification also failed:"), record.notes
+    assert NOTE_TEARDOWN_SECTION in record.sections, record.sections
     output = result.stdout.str()
     assert "AssertionError: body boom" in output, "Assertion failed"
     assert "UnfulfilledExpectationError" in output, "Assertion failed"
-    assert "Captured cmd_mox verification teardown" in output, "Assertion failed"
+    assert NOTE_TEARDOWN_SECTION in output, "Assertion failed"
     assert "cmd_mox teardown failure" not in output, "Assertion failed"
 
 
