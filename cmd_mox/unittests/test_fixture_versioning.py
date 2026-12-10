@@ -53,11 +53,11 @@ class TestFixtureMigration:
         path.write_text(json.dumps(data))
 
         results = (FixtureFile.from_dict(data), FixtureFile.load(path))
+        expected = {**data, "version": "1.0.0"}
 
         for result in results:
             _assert_normalized_to_v1(result)
-            assert result.metadata.created_at == data["metadata"]["created_at"]
-            assert result.recordings[0].stdout == data["recordings"][0]["stdout"]
+            assert result.to_dict() == expected
 
     def test_from_dict_does_not_mutate_input(self) -> None:
         """from_dict() does not modify the caller's dict."""
@@ -466,6 +466,7 @@ def test_same_major_version_preserves_known_fields(minor: int, patch: int) -> No
 
     result = FixtureFile.from_dict(data)
 
+    expected = {key: value for key, value in data.items() if key != "future_field"}
+    expected["version"] = "1.0.0"
     assert result.version == "1.0.0"
-    assert result.recordings[0].command == "git"
-    assert "future_field" not in result.to_dict()
+    assert result.to_dict() == expected
