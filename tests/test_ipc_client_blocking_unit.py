@@ -7,6 +7,7 @@ by pinning the worker lifecycle, deadline handling, and timeout reporting.
 
 from __future__ import annotations
 
+import functools
 import threading
 import time
 import types
@@ -14,7 +15,8 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.ipc import client
+from cmd_mox.ipc import _deadline, client
+from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -249,6 +251,109 @@ def test_run_blocking_io_skips_the_operation_when_the_worker_starts_late(
     assert worker.joins == [pytest.approx(0.01)], (
         "the caller did not join the finished worker with the budget left"
     )
+
+
+class _FinishingWorker:
+    """Thread stand-in that has already finished before the caller joins.
+
+    The target runs as the worker is created, which is as early as a scheduler
+    could run a real thread body after ``start``; the join hook then advances a
+    fake clock, modelling a worker that completed after the deadline the caller
+    was given.
+    """
+
+    def __init__(
+        self,
+        *,
+        target: cabc.Callable[[], None],
+        on_join: cabc.Callable[[], None],
+    ) -> None:
+        """Run the worker's target and keep the hook that ends the worker."""
+        self._on_join = on_join
+        self.joins: list[float | None] = []
+        target()
+
+    def start(self) -> None:
+        """Run no target; the worker body already ran at construction."""
+
+    def join(self, timeout: float | None = None) -> bool:
+        """Record the budget, finish the worker, and report its exit."""
+        self.joins.append(timeout)
+        self._on_join()
+        return True
+
+    def is_alive(self) -> bool:
+        """Report that the worker has exited."""
+        return False
+
+
+@pytest.mark.parametrize(
+    ("finish_at", "is_accepted"),
+    [
+        pytest.param(9.5, True, id="before-expiry"),
+        pytest.param(10.0, False, id="at-expiry"),
+        pytest.param(10.5, False, id="after-expiry"),
+    ],
+)
+def test_run_blocking_io_accepts_a_result_only_while_the_budget_remains(
+    monkeypatch: pytest.MonkeyPatch,
+    finish_at: float,
+    *,
+    is_accepted: bool,
+) -> None:
+    """A worker result that arrives at or past the deadline is a timeout.
+
+    The join returns as soon as the worker exits, so the deadline can expire
+    after the post-start re-read and before the value is extracted. Accepting
+    the value then would report I/O that completed past the caller's deadline
+    as a success.
+    """
+    clock = _FakeClock(0.0)
+    deadline = 10.0
+    monkeypatch.setattr(
+        client,
+        "remaining",
+        functools.partial(_deadline.remaining, clock=clock),
+    )
+    monkeypatch.setattr(
+        client,
+        "remaining_or_none",
+        functools.partial(_deadline.remaining_or_none, clock=clock),
+    )
+
+    def finish() -> None:
+        """Move the clock to the moment the worker exited."""
+        clock.now = finish_at
+
+    def thread(*, target: cabc.Callable[[], None], **_kwargs: object) -> object:
+        """Build the finishing worker the client asked for."""
+        return _FinishingWorker(target=target, on_join=finish)
+
+    monkeypatch.setattr(client, "threading", types.SimpleNamespace(Thread=thread))
+    ran: list[str] = []
+    cancels: list[str] = []
+
+    def produce() -> str:
+        """Record that the operation ran and return its value."""
+        ran.append("ran")
+        return "reply"
+
+    if is_accepted:
+        result = client._run_blocking_io(
+            produce, deadline=deadline, cancel=lambda: cancels.append("called")
+        )
+        assert result == "reply", "a result inside the budget was discarded"
+    else:
+        with pytest.raises(TimeoutError) as excinfo:
+            client._run_blocking_io(
+                produce, deadline=deadline, cancel=lambda: cancels.append("called")
+            )
+        assert str(excinfo.value) == "IPC client operation timed out", (
+            "a late result was not reported as the shared timeout"
+        )
+
+    assert ran == ["ran"], "the operation was not exercised"
+    assert not cancels, "an exited worker must not be cancelled"
 
 
 def test_run_blocking_io_cancels_a_worker_that_outlives_the_deadline(

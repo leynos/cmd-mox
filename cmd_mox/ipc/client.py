@@ -197,6 +197,13 @@ def _run_blocking_io[T](
     outcome guard, so a worker that finds the budget spent re-raises its
     ``TimeoutError`` on the caller's thread instead of returning ``None``.
 
+    A worker's result is accepted only while the budget remains. The join
+    returns as soon as the worker exits, which can be after the post-start
+    re-read saw a spent deadline; accepting the value then would report I/O
+    that completed past the caller's deadline as a success. A worker that
+    raised is still reported with its own error, which is the more specific
+    diagnosis.
+
     Returns
     -------
     T
@@ -219,6 +226,11 @@ def _run_blocking_io[T](
 
     left = remaining_or_none(deadline)
     _join_with_timeout_and_cancel(thread, 0.0 if left is None else left, cancel)
+    if outcome.get("error") is None:
+        # The join returns as soon as the worker exits, so a worker that
+        # finished after the deadline would otherwise hand back a result the
+        # caller has already stopped waiting for.
+        remaining(deadline)
     return typ.cast("T", _extract_outcome(outcome))
 
 

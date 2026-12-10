@@ -1491,9 +1491,11 @@ server = Server(
 
 `timeout` is the per-connection budget shared by a connection's request read
 and its reply delivery. `accept_timeout` is the accept loop's poll interval on
-both transports: it bounds how quickly `stop()` is noticed, not how long a
-client may take to connect, so a large value makes shutdown correspondingly
-slower. Leaving it `None` derives it from `timeout`.
+both transports, and it never limits how long a client may take to connect. On
+Unix it also bounds how quickly an idle `stop()` is noticed, so a large value
+makes Unix shutdown correspondingly slower. The Windows accept wait is woken by
+a stop event rather than by the interval expiring, so Windows shutdown does not
+wait for it. Leaving it `None` derives it from `timeout`.
 
 ## Environment variables
 

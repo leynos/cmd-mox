@@ -1047,9 +1047,12 @@ written as a single message even past `PIPE_CHUNK_SIZE`, because a client stops
 reading at the first status that is not `ERROR_MORE_DATA`.
 
 `accept_timeout` is the accept loop's poll interval on both transports: Unix
-passes it to `serve_forever`, and the Windows connect wait is sliced at it and
-re-waits on the same pending `ConnectNamedPipe`. It bounds how quickly `stop()`
-is noticed, not how long a client may take to connect.
+passes it to `serve_forever`, bounded to the longest wait a selector accepts,
+and the Windows connect wait is sliced at it and re-waits on the same pending
+`ConnectNamedPipe`. It never limits how long a client may take to connect. On
+Unix the interval also bounds how long an idle `stop()` takes to be noticed; on
+Windows `stop()` signals the accept wait's stop event, which wakes it
+immediately, so the interval does not delay shutdown there.
 
 Stdin capture is bounded by `CMOX_IPC_TIMEOUT` on every platform and for every
 stream kind, and all of that logic lives in `cmd_mox._stdin_capture`. Limiting

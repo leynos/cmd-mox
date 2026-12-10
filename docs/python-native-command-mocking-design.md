@@ -1146,11 +1146,13 @@ re-drawn before the reply write and again before the flush, and a spent budget
 takes the existing `response_dropped` path.
 
 `accept_timeout` is the accept loop's poll interval on both transports. Unix
-passes it to `serve_forever` instead of assigning `server.timeout`, and the
-Windows connect wait is sliced at it, re-waiting on the same pending
-`ConnectNamedPipe` so a client arriving between slices is not dropped. It
-bounds how quickly `stop()` is noticed, not how long a client may take to
-connect.
+passes it to `serve_forever` instead of assigning `server.timeout`, bounded to
+the longest wait a selector accepts, and the Windows connect wait is sliced at
+it, re-waiting on the same pending `ConnectNamedPipe` so a client arriving
+between slices is not dropped. It never limits how long a client may take to
+connect. On Unix it also bounds how long an idle `stop()` takes to be noticed;
+on Windows `stop()` signals the accept wait's stop event, so shutdown is
+immediate whatever the interval.
 
 The Unix server applies a read deadline to each accepted connection. A
 non-empty malformed or invalid request receives a bounded error response that

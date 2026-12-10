@@ -44,6 +44,40 @@ logger = logging.getLogger(__name__)
 
 type _RequestValidator = cabc.Callable[[object], Invocation | PassthroughResult]
 
+#: Longest accept-loop poll interval the Unix backend can represent.
+#: ``socketserver`` hands the interval to a selector, which converts it to a
+#: millisecond timeout held in a C ``int`` and raises :class:`OverflowError`
+#: beyond this value. That error would kill the serving thread as soon as it
+#: started, so the limit is enforced for both transports rather than leaving a
+#: value that only the Windows accept wait, which clamps, could take.
+MAX_ACCEPT_TIMEOUT: typ.Final[float] = 0x7FFF_FFFF / 1000
+
+
+def validate_accept_timeout(value: float | None) -> None:
+    """Validate an optional accept-loop poll interval.
+
+    Parameters
+    ----------
+    value:
+        The configured interval in seconds, or ``None`` to derive it.
+
+    Raises
+    ------
+    TypeError
+        If *value* is not a number.
+    ValueError
+        If *value* is not a positive finite number, or exceeds
+        :data:`MAX_ACCEPT_TIMEOUT`, which the Unix accept loop's selector
+        cannot represent.
+    """  # ruff: ignore[docstring-extraneous-exception] - the delegated validator raises the documented TypeError.
+    validate_optional_timeout(value, name="accept_timeout")
+    if value is not None and value > MAX_ACCEPT_TIMEOUT:
+        msg = (
+            f"accept_timeout must not exceed {MAX_ACCEPT_TIMEOUT} seconds; "
+            "the Unix accept loop's selector cannot represent a longer wait"
+        )
+        raise ValueError(msg)
+
 
 class _ServerLifecycle[BackendT](abc.ABC):
     """Shared lifecycle management for IPC transports."""
@@ -57,9 +91,10 @@ class _ServerLifecycle[BackendT](abc.ABC):
         """Store the socket path and timeouts.
 
         ``accept_timeout`` defaults to a tenth of ``timeout``, capped at a
-        tenth of a second. It is the accept loop's poll interval, so it bounds
-        how quickly ``stop()`` is noticed; a large value makes ``stop()``
-        correspondingly slower.
+        tenth of a second. It is the accept loop's poll interval, so on Unix it
+        also bounds how quickly ``stop()`` is noticed and a large value shuts
+        down correspondingly slower. The Windows accept wait is woken by a stop
+        event instead, so the interval does not delay shutdown there.
         """
         self.socket_path = Path(socket_path)
         self.timeout = timeout
@@ -162,10 +197,11 @@ class TimeoutConfig:
         Per-connection budget in seconds, shared by a connection's request
         read and its reply delivery.
     accept_timeout:
-        How long the accept loop waits for a connection before re-checking for
-        shutdown, in seconds. It bounds ``stop()`` latency rather than how long
-        a client may take to connect: a larger value makes ``stop()`` slower.
-        ``None`` derives it from ``timeout``.
+        The accept loop's poll interval in seconds; it never limits how long a
+        client may take to connect. On Unix it also bounds how long an idle
+        ``stop()`` takes, so a larger value shuts down more slowly. On Windows
+        ``stop()`` signals the accept wait directly, so the interval does not
+        delay shutdown there. ``None`` derives it from ``timeout``.
     """
 
     timeout: float = 5.0
@@ -174,7 +210,7 @@ class TimeoutConfig:
     def __post_init__(self) -> None:
         """Validate timeout values to catch misconfiguration early."""
         validate_positive_finite_timeout(self.timeout)
-        validate_optional_timeout(self.accept_timeout, name="accept_timeout")
+        validate_accept_timeout(self.accept_timeout)
 
 
 def _callback_wiring(
@@ -216,11 +252,13 @@ class _BaseIPCServer[BackendT](_ServerLifecycle[BackendT]):
         """Validate the timeouts and store the optional request handlers.
 
         ``accept_timeout`` is the accept loop's poll interval, not a limit on
-        how long a client may take to connect, so raising it makes ``stop()``
-        slower; it is derived from ``timeout`` when left as ``None``.
+        how long a client may take to connect. Raising it makes an idle
+        ``stop()`` slower on Unix only: the Windows accept wait is woken by a
+        stop event instead. It is derived from ``timeout`` when left as
+        ``None``.
         """
         validate_positive_finite_timeout(timeout)
-        validate_optional_timeout(accept_timeout, name="accept_timeout")
+        validate_accept_timeout(accept_timeout)
         super().__init__(Path(socket_path), timeout, accept_timeout)
         handlers = handlers or IPCHandlers()
         self._handler = handlers.handler

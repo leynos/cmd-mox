@@ -28,6 +28,7 @@ from cmd_mox.ipc import (
     Response,
     RetryConfig,
     _observability,
+    _server_core,
     _unix_server_base,
     invoke_server,
 )
@@ -98,6 +99,26 @@ def test_ipc_server_passes_accept_timeout_as_the_serve_poll_interval(
     assert backend.timeout is _UNASSIGNED_TIMEOUT, (
         "the backend still assigned server.timeout"
     )
+
+
+def test_ipc_server_rejects_an_accept_timeout_no_selector_can_represent(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unrepresentable poll interval is refused before a backend exists.
+
+    ``serve_forever`` converts the interval to a millisecond timeout held in a
+    C ``int``, so an oversized value raises ``OverflowError`` inside the
+    serving thread, which would leave the server unable to accept at all.
+    """
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
+
+    with pytest.raises(ValueError, match="accept_timeout must not exceed"):
+        IPCServer(
+            tmp_path / "unused.sock",
+            timeout=5.0,
+            accept_timeout=_server_core.MAX_ACCEPT_TIMEOUT * 2,
+        )
 
 
 def test_ipc_server_stop_is_bounded_by_the_accept_poll_interval(

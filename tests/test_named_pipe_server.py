@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import time
 import typing as typ
 
 import pytest
@@ -233,3 +234,39 @@ def test_named_pipe_server_passthrough_handler_error(
     assert not response.stdout, "A failure must not emit stdout"
     [event] = dispatch_events(caplog)
     assert event["error_category"] == "ValueError", "Real exception class lost"
+
+
+def test_stalled_handler_commits_its_effect_before_the_client_budget_expires(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply past the shared budget never reaches the client, but the effect stays.
+
+    The handler outlives the budget the server and the client both use, so each
+    call raises :class:`TimeoutError` rather than returning the late reply, and
+    a retry repeats the handler's committed effect as a second dispatch.
+    """
+    socket_path = tmp_path / "ipc.sock"
+    budget = 0.4
+    handled: list[str | None] = []
+
+    def handler(invocation: Invocation) -> Response:
+        """Commit the effect, then answer too late for the budget."""
+        handled.append(invocation.invocation_id)
+        time.sleep(1.5)
+        return Response(stdout="late")
+
+    with NamedPipeServer(
+        socket_path,
+        timeout=budget,
+        handlers=IPCHandlers(handler=handler),
+    ):
+        monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(socket_path))
+        for _attempt in range(2):
+            with pytest.raises(TimeoutError):
+                invoke_server(
+                    Invocation(command="cmd", args=[], stdin="", env={}),
+                    timeout=budget,
+                )
+
+    assert len(handled) == 2, "the retry did not reach the handler"
+    assert len(set(handled)) == 2, "the retry reused the first invocation"
