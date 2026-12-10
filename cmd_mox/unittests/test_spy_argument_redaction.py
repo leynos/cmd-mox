@@ -101,6 +101,21 @@ class TestSpyArgumentRedaction:
         assert "https://" not in message, "the whole argument should be masked"
         assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
 
+    def test_assert_called_with_masks_non_identifier_inline_key_content(
+        self,
+    ) -> None:
+        """Text before ``=`` is retained only when it is a real key name."""
+        value = "token-live-ABC=opaque"
+        spy = create_spy_with_invocation("curl", ["--label", value], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with("--token", value)
+
+        message = str(exc.value)
+        assert "token-live-ABC" not in message, "Embedded key-like content leaked"
+        assert "opaque" not in message, "Embedded value leaked"
+        assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
+
     def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
         """assert_not_called masks a credential in the last recorded arguments."""
         spy = create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})

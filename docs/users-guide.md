@@ -151,11 +151,13 @@ argument differed.
 
 The guarantee covers conflict errors from `UnexpectedCommandError`, verifier
 failures, spy assertion messages, strict replay misses and unconsumed-recording
-reports, and the `repr` of an `Invocation`. Matching, arity checks, predicate
-call counts, recorded data, and fixtures stay raw; only the rendered message
-changes. Both checks are heuristics, so a false negative is possible for an
-unusual encoding; review fixtures and diagnostics before sharing them. The
-[usage guide](usage-guide.md) covers the exact vocabulary, and the
+reports, and the `repr` of an `Invocation`. Diagnostic masking does not change
+matching, arity checks, predicate call counts, recorded data, or fixtures; only
+the rendered message changes. Recording filters and scrubbers still apply
+separately to fixture data. Both checks are heuristics, so a false negative is
+possible for an unusual encoding; review fixtures and diagnostics before
+sharing them. The [usage guide](usage-guide.md) covers the exact vocabulary,
+and the
 [design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics)
 records which diagnostic paths the guarantee covers and which remain outside
 it.

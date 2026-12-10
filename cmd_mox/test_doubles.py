@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import enum
+import functools
 import typing as typ
 
-from ._argument_diagnostics import render_argument_tuple
+from ._argument_diagnostics import render_argument_side
 from .domain import format_args, mask_env_mapping
 from .expectations import Expectation
 from .ipc import Invocation, Response
@@ -651,6 +652,21 @@ class CommandDouble:
             )
             raise AssertionError(msg)
 
+    def _render_arguments(
+        self,
+        args: tuple[str, ...],
+        *,
+        actual_args: tuple[str, ...],
+        expected_args: tuple[str, ...],
+    ) -> str:
+        """Render one side of an argument comparison for the mismatch message."""
+        return render_argument_side(
+            self.name,
+            args,
+            actual_args=actual_args,
+            expected_args=expected_args,
+        )
+
     def _validate_arguments(
         self, invocation: Invocation, expected_args: tuple[str, ...]
     ) -> None:
@@ -662,10 +678,10 @@ class CommandDouble:
             expected_args,
             # Only the opposite tuple contributes cross-masking; positions
             # within each tuple are already handled by format_args.
-            render=lambda args: render_argument_tuple(
-                self.name,
-                args,
-                other_args=expected_args if args is actual_args else actual_args,
+            render=functools.partial(
+                self._render_arguments,
+                actual_args=actual_args,
+                expected_args=expected_args,
             ),
         )
 

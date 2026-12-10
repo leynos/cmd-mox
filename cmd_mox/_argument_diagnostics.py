@@ -10,7 +10,19 @@ from .domain import REDACTED_VALUE, format_args
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     import collections.abc as cabc
 
-_INLINE_KEY_FORBIDDEN_CHARS: typ.Final[frozenset[str]] = frozenset("/?&;: ")
+
+def _is_inline_key_name(key: str) -> bool:
+    """Return whether *key* looks like an option or environment key name.
+
+    Returns
+    -------
+    bool
+        ``True`` for a dash-prefixed option or an identifier, which are the
+        shapes the redactor treats as key names rather than opaque content.
+    """
+    if key.startswith("-"):
+        return len(key) > 1 and all(char.isalnum() or char in "_-" for char in key[1:])
+    return key.isidentifier()
 
 
 def _is_inline_redacted_form(value: str) -> bool:
@@ -19,18 +31,33 @@ def _is_inline_redacted_form(value: str) -> bool:
     Returns
     -------
     bool
-        ``True`` for the whole mask token or a non-URL key followed by the
-        token, where retaining the key is useful and safe.
+        ``True`` for the whole mask token or an option/identifier key followed
+        by the token, where retaining the key is useful and the retained text
+        is independently recognizable as a key name.
     """
     if value == REDACTED_VALUE:
         return True
     key, separator, suffix = value.partition("=")
-    return (
-        bool(separator)
-        and suffix == REDACTED_VALUE
-        and bool(key)
-        and not any(char in key for char in _INLINE_KEY_FORBIDDEN_CHARS)
-    )
+    return bool(separator) and suffix == REDACTED_VALUE and _is_inline_key_name(key)
+
+
+def render_argument_side(
+    command: str,
+    args: cabc.Sequence[str],
+    *,
+    actual_args: cabc.Sequence[str],
+    expected_args: cabc.Sequence[str],
+) -> str:
+    """Render one side of an argument comparison.
+
+    Returns
+    -------
+    str
+        The redacted tuple ``repr``, using the opposite tuple as the mask
+        source.
+    """
+    other_args = expected_args if args is actual_args else actual_args
+    return render_argument_tuple(command, args, other_args=other_args)
 
 
 def render_argument_tuple(

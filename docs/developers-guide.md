@@ -298,10 +298,11 @@ reports `arg[i]=... failed ...`, and a callable exception reports the exception
 class and message. Literal equality cannot raise, so it is reported without the
 exception wrapper used for caller-supplied predicates.
 
-Raw argument values remain visible in matcher diagnostics. That exposure is
-deliberate and belongs to the documented boundary in the
-[design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics);
-argument redaction covers expectation configuration errors only.
+Matcher diagnostics mask values at positions the call or expectation marks
+sensitive; matcher `repr` output at other positions remains visible. That
+exposure is deliberate and belongs to the documented boundary in the
+[design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics),
+which also lists every structured diagnostic covered by argument redaction.
 
 ## Command double internals
 
