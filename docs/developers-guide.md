@@ -717,6 +717,24 @@ Because the module is not a `test_*.py` file, it does not receive the test
 per-file ignores: keep functions within `max-args = 4`, avoid bare `assert`,
 and give every helper a docstring.
 
+## Fixture test helpers
+
+`cmd_mox/unittests/_fixture_helpers.py` is shared test scaffolding, not library
+code. It has no `test_` prefix, so pytest does not collect it, and it exports:
+
+- `sample_invocation()` — builds a sample `git status` recording with the given
+  sequence number.
+- `sample_metadata()` — returns fixture metadata created with the default
+  factory.
+- `sample_fixture()` — builds a fixture from sample metadata and the supplied
+  or default recordings.
+- `fixture_with_rule()` — returns a sample fixture mapping that includes one
+  scrubbing rule.
+
+Its consumers are `cmd_mox/unittests/test_fixture_file.py` and
+`cmd_mox/unittests/test_fixture_versioning.py`. The latter is the dedicated
+home for schema version parsing and migration tests.
+
 ## Atomic file persistence
 
 Internal JSON and state writers must call
