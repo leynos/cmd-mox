@@ -19,6 +19,7 @@ from cmd_mox.ipc import (
 )
 from tests.helpers.ipc_dispatch import (
     assert_bounded_duration,
+    assert_bounded_fields,
     assert_single_counter_increment,
     dispatch_events,
 )
@@ -31,19 +32,6 @@ if typ.TYPE_CHECKING:
 # Every test here drives ``_request_pipeline``/``_parse_payload`` directly, and
 # constructing ``IPCServer`` only stores values, so nothing binds a socket and
 # the module needs no ``requires_unix_sockets`` gate.
-
-# Structured-field names that must never appear on an emitted record. The
-# stdlib ``LogRecord`` owns ``args``, so command arguments are guarded by the
-# value scan in :func:`_assert_bounded_fields` instead.
-_NEVER_LOGGED_KEYS: frozenset[str] = frozenset({
-    "command",
-    "env",
-    "payload",
-    "socket_path",
-    "stderr",
-    "stdin",
-    "stdout",
-})
 
 
 @pytest.fixture
@@ -80,34 +68,6 @@ def passthrough_handler() -> cabc.Callable[[PassthroughResult], Response]:
     return handler
 
 
-def _assert_bounded_fields(
-    event: dict[str, object], secrets: cabc.Sequence[str]
-) -> None:
-    """Assert only allowed metadata keys carry payload-free values.
-
-    The dispatch record must never surface command text, arguments, streams, or
-    environment data, so each known-secret value is checked against every
-    structured field the emitter contributes.
-    """
-    allowed = {
-        "operation",
-        "transport",
-        "kind",
-        "outcome",
-        "duration_ms",
-        "invocation_id",
-        "correlation_id",
-        "error_category",
-    }
-    emitted = {key: event[key] for key in allowed if key in event}
-    rendered = " ".join(str(value) for value in emitted.values())
-    rendered += f" {event.get('msg', '')}"
-    for secret in secrets:
-        assert secret not in rendered, f"{secret!r} leaked into dispatch metadata"
-    banned = _NEVER_LOGGED_KEYS & set(event)
-    assert not banned, f"payload fields leaked as metadata: {sorted(banned)}"
-
-
 def test_request_pipeline_logs_successful_invocation_dispatch(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -137,7 +97,7 @@ def test_request_pipeline_logs_successful_invocation_dispatch(
     assert "invocation_id" not in event, "Invocation ID must be omitted"
     assert "error_category" not in event, "Success must not include an error"
     assert_bounded_duration(event)
-    _assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
+    assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
 
 
 def test_request_pipeline_logs_successful_passthrough_dispatch(
@@ -177,7 +137,7 @@ def test_request_pipeline_logs_successful_passthrough_dispatch(
     assert event["outcome"] == "success", "Wrong dispatch outcome"
     assert "error_category" not in event, "Success must not include an error"
     assert_bounded_duration(event)
-    _assert_bounded_fields(event, ["secret-stdout", "secret-stderr"])
+    assert_bounded_fields(event, ["secret-stdout", "secret-stderr"])
 
 
 def test_request_pipeline_logs_invalid_request(
@@ -269,7 +229,7 @@ def test_request_pipeline_logs_rejection_frame(
     assert event["error_category"] == "RequestParseError", "Wrong error"
     assert_bounded_duration(event)
     assert_single_counter_increment(emitted, counters_before)
-    _assert_bounded_fields(event, secrets)
+    assert_bounded_fields(event, secrets)
     rendered = result.response_bytes.decode("utf-8")
     for secret in secrets:
         assert secret not in rendered, f"{secret!r} leaked into the rejection frame"
@@ -374,7 +334,7 @@ def test_request_pipeline_never_logs_malformed_payload_contents(
     assert event["outcome"] == "invalid_request", "Wrong outcome"
     assert event["kind"] == kind, "Wrong request kind"
     assert "request" not in event, "The rejected payload must not be attached"
-    _assert_bounded_fields(event, [sentinel])
+    assert_bounded_fields(event, [sentinel])
     leaked = [
         record.getMessage()
         for record in caplog.records
@@ -476,7 +436,7 @@ def test_request_pipeline_rejects_wrong_types_without_dispatch(
     assert "request" not in event, "Rejected payload must not be attached"
     assert_bounded_duration(event)
     assert_single_counter_increment(emitted, counters_before)
-    _assert_bounded_fields(event, case.secrets)
+    assert_bounded_fields(event, case.secrets)
     rendered = result.response_bytes.decode("utf-8")
     for secret in case.secrets:
         assert secret not in rendered, f"{secret!r} leaked into the rejection frame"
@@ -515,7 +475,7 @@ def test_request_pipeline_records_transport_and_correlation_id(
     [event] = dispatch_events(caplog)
     assert event["transport"] == "unix", "Wrong transport"
     assert event["correlation_id"] == "corr-abc", "Wrong correlation id"
-    _assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
+    assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
 
 
 def test_request_pipeline_omits_correlation_id_for_legacy_invocations(

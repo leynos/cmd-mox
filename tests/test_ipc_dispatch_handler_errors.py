@@ -18,6 +18,7 @@ from cmd_mox.ipc import (
 )
 from tests.helpers.ipc_dispatch import (
     assert_bounded_duration,
+    assert_bounded_fields,
     assert_single_counter_increment,
     dispatch_events,
 )
@@ -107,6 +108,9 @@ def test_request_pipeline_logs_handler_failure(
     else:
         assert "invocation_id" not in event, "Invocation ID must be omitted"
     assert_bounded_duration(event)
+    # The passthrough invocation_id is an approved bounded field, so only the
+    # command text and the exception message are treated as secrets here.
+    assert_bounded_fields(event, ["git", "boom"])
     assert_single_counter_increment(emitted, counters_before)
 
 
