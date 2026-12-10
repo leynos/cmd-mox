@@ -11,6 +11,7 @@ teardown behaviour.
 from __future__ import annotations
 
 import dataclasses as dc
+import json
 import textwrap
 import typing as typ
 from pathlib import Path
@@ -235,6 +236,85 @@ def test_verification_outcomes(
     )
     result.assert_outcomes(**test_case.expected_outcomes)
     result.stdout.fnmatch_lines([test_case.expected_output])
+
+
+def test_verification_failure_note_surfaces_on_failing_body(
+    pytester: pytest.Pytester,
+    tmp_path: Path,
+    run_nested_pytester: cabc.Callable[..., RunResult],
+) -> None:
+    """A failing body keeps its exception and carries the verification note."""
+    teardown_artifact = tmp_path / "teardown.json"
+    pytester.makeconftest(
+        textwrap.dedent(
+            f"""
+            import json
+            from pathlib import Path
+
+            import pytest
+
+            pytest_plugins = ("cmd_mox.pytest_plugin",)
+
+            TEARDOWN_ARTIFACT = Path({str(teardown_artifact)!r})
+            CALL_EXCEPTION = None
+
+            @pytest.hookimpl(hookwrapper=True)
+            def pytest_runtest_makereport(item, call):
+                global CALL_EXCEPTION
+                outcome = yield
+                report = outcome.get_result()
+                if report.when == "call" and call.excinfo is not None:
+                    CALL_EXCEPTION = call.excinfo.value
+
+            @pytest.hookimpl(hookwrapper=True)
+            def pytest_runtest_logreport(report):
+                yield
+                if report.when == "teardown" and CALL_EXCEPTION is not None:
+                    TEARDOWN_ARTIFACT.write_text(
+                        json.dumps(
+                            {{
+                                "type": type(CALL_EXCEPTION).__name__,
+                                "notes": list(
+                                    getattr(CALL_EXCEPTION, "__notes__", [])
+                                ),
+                                "sections": [
+                                    list(section) for section in report.sections
+                                ],
+                            }}
+                        )
+                    )
+            """
+        )
+    )
+    test_file = pytester.makepyfile(
+        textwrap.dedent(
+            """
+            def test_body_failure(cmd_mox):
+                cmd_mox.mock("late").returns(stdout="ok")
+                assert False, "body boom"
+            """
+        )
+    )
+
+    result = run_nested_pytester(
+        *_DISABLE_CI_PLUGINS,
+        test_path=test_file,
+    )
+
+    result.assert_outcomes(failed=1)
+    teardown_record = json.loads(teardown_artifact.read_text())
+    assert teardown_record["type"] == "AssertionError"
+    sections = dict(teardown_record["sections"])
+    section_name = "Captured cmd_mox verification teardown"
+    assert section_name in sections
+    section_content = sections[section_name]
+    verification_message = section_content.removeprefix("UnfulfilledExpectationError: ")
+    assert teardown_record["notes"] == [
+        f"cmd-mox verification also failed: {verification_message}"
+    ]
+    output = result.stdout.str()
+    assert "UnfulfilledExpectationError" in output
+    assert "Captured cmd_mox verification teardown" in output
 
 
 def test_subprocess_runner_preserves_custom_pytester_ini(

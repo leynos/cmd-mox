@@ -217,13 +217,20 @@ class ExitSpyCmdMoxManager(_CmdMoxManager):
         """Initialize the manager spy for one fixture instance."""
         super().__init__(request)
         self.body_failed_values: list[bool] = []
+        self.body_exceptions: list[BaseException | None] = []
         type(self).last_instance = self
 
     @typ.override
-    def exit(self, *, body_failed: bool) -> None:
+    def exit(
+        self,
+        *,
+        body_failed: bool,
+        body_exception: BaseException | None = None,
+    ) -> None:
         """Record the fixture decision before delegating to manager teardown."""
         self.body_failed_values.append(body_failed)
-        super().exit(body_failed=body_failed)
+        self.body_exceptions.append(body_exception)
+        super().exit(body_failed=body_failed, body_exception=body_exception)
 
 
 def assert_teardown_sections(node: StubNode, *expected: tuple[str, str, str]) -> None:

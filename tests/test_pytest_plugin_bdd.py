@@ -66,6 +66,15 @@ def test_cmd_mox_deferred_mismatch() -> None:
     pass
 
 
+@scenario(
+    str(FEATURES_DIR / "pytest_plugin.feature"),
+    "verification failure is noted on a failing test body",
+)
+def test_cmd_mox_verification_note() -> None:
+    """Bind scenario steps for the suppressed verification note."""
+    pass
+
+
 @dc.dataclass(slots=True)
 class ParallelSuite:
     """Paths for the generated parallel isolation test suite."""
@@ -223,6 +232,31 @@ def create_default_mock_test_file(pytester: Pytester) -> Path:
     return pytester.makepyfile(_mismatch_test_module(fail_fast=False))
 
 
+@given(
+    "a temporary test file with a failing body and an unfulfilled mock",
+    target_fixture="test_file",
+)
+def create_failing_body_test_file(pytester: Pytester) -> Path:
+    """Write a test whose body fails while a mock remains unfulfilled.
+
+    Returns
+    -------
+    Path
+        The generated pytest module.
+    """
+    return pytester.makepyfile(
+        textwrap.dedent(
+            """
+            pytest_plugins = ("cmd_mox.pytest_plugin",)
+
+            def test_body_failure(cmd_mox):
+                cmd_mox.mock("late").returns(stdout="ok")
+                assert False, "body boom"
+            """
+        )
+    )
+
+
 @when("I run pytest on the file", target_fixture="result")
 def run_pytest(
     test_file: Path,
@@ -261,6 +295,17 @@ def assert_deferred_mismatch(result: RunResult) -> None:
     output = result.stdout.str()
     assert "UnexpectedCommandError" in output, "Assertion failed"
     assert "git('push')" in output, "Assertion failed"
+
+
+@then("the failure output should note the suppressed verification failure")
+def assert_verification_failure_note(result: RunResult) -> None:
+    """Assert the body failure keeps its error and reports verification."""
+    result.assert_outcomes(failed=1)
+    output = result.stdout.str()
+    assert "AssertionError: body boom" in output, "Assertion failed"
+    assert "UnfulfilledExpectationError" in output, "Assertion failed"
+    assert "Captured cmd_mox verification teardown" in output, "Assertion failed"
+    assert "cmd_mox teardown failure" not in output, "Assertion failed"
 
 
 @then("the failure should explain how to disable auto lifecycle")

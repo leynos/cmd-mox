@@ -13,6 +13,7 @@ import pytest
 from ._pytest_flags import resolve_flags
 from .controller import CmdMox, Phase
 from .environment import EnvironmentManager
+from .errors import add_verification_failure_note
 from .platform import skip_if_unsupported
 
 if typ.TYPE_CHECKING:
@@ -31,8 +32,23 @@ _AUTO_LIFECYCLE_HINT: typ.Final[str] = (
     "overrides the ini option."
 )
 
-# Stash key to record per-item call-stage failure state.
+# Stash keys to record per-item call-stage failure state. The exception is
+# retained so teardown can annotate it when verification is suppressed.
 STASH_CALL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
+STASH_CALL_EXCEPTION: pytest.StashKey[BaseException] = pytest.StashKey()
+
+
+def _item_uses_cmd_mox(item: pytest.Item) -> bool:
+    """Return whether *item* requests the ``cmd_mox`` fixture."""
+    return "cmd_mox" in getattr(item, "fixturenames", ())
+
+
+def _stash_failed_call_exception(
+    item: pytest.Item, call: pytest.CallInfo[typ.Any]
+) -> None:
+    """Retain a failed call's exception for cmd_mox teardown."""
+    if call.excinfo is not None and _item_uses_cmd_mox(item):
+        item.stash[STASH_CALL_EXCEPTION] = call.excinfo.value
 
 
 def _build_worker_prefix(config: pytest.Config) -> str:
@@ -280,18 +296,19 @@ def pytest_runtest_makereport(
         Test item whose call-stage status is being recorded.
     call : pytest.CallInfo
         Call information supplied by pytest; the wrapper obtains the final
-        report from the yielded outcome.
+        report from the yielded outcome and reads any call-stage exception.
 
     Yields
     ------
     None
         Control while pytest executes the wrapped reporting hook.
     """
-    del call
     outcome = yield
     rep = typ.cast("typ.Any", outcome).get_result()
     if rep.when == "call":
         item.stash[STASH_CALL_FAILED] = rep.failed
+        if rep.failed:
+            _stash_failed_call_exception(item, call)
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -311,10 +328,13 @@ def pytest_runtest_call(item: pytest.Item) -> cabc.Generator[None, None, None]:
     outcome = yield
     excinfo = typ.cast("typ.Any", outcome).excinfo
     if excinfo is not None:
-        match excinfo[1]:
+        err = excinfo[1]
+        match err:
             case KeyboardInterrupt() | SystemExit():
                 # Ordinary call failures stay under Pluggy's control.
                 item.stash[STASH_CALL_FAILED] = True
+                if _item_uses_cmd_mox(item):
+                    item.stash[STASH_CALL_EXCEPTION] = err
 
 
 class _CmdMoxManager:
@@ -371,19 +391,31 @@ class _CmdMoxManager:
         if self._auto_lifecycle:
             self.mox.replay()
 
-    def exit(self, *, body_failed: bool) -> None:
+    def exit(
+        self,
+        *,
+        body_failed: bool,
+        body_exception: BaseException | None = None,
+    ) -> None:
         """Verify (when appropriate) and tear down the controller.
 
         Parameters
         ----------
         body_failed : bool
             Whether setup or the test body already reported a failure.
+        body_exception : BaseException or None
+            Exception thrown through the fixture or recorded for the call stage,
+            when available. Teardown annotates it if verification is suppressed.
         """
         if not self._entered:
+            self._consume_call_failure()
             return
 
-        effective_body_failed = self._determine_effective_failure(
-            body_failed=body_failed
+        effective_body_failed, effective_body_exception = (
+            self._determine_effective_failure(
+                body_failed=body_failed,
+                body_exception=body_exception,
+            )
         )
 
         verify_error, exit_error = self._run_teardown_operations()
@@ -395,30 +427,59 @@ class _CmdMoxManager:
         if self._should_suppress_errors(
             verify_error, exit_error, effective_body_failed=effective_body_failed
         ):
+            if verify_error is not None and effective_body_exception is not None:
+                add_verification_failure_note(effective_body_exception, verify_error)
             return
 
         self._handle_teardown_errors(verify_error, exit_error)
 
-    def _determine_effective_failure(self, *, body_failed: bool) -> bool:
-        """Return whether the body or call stage reported a failure.
+    def _determine_effective_failure(
+        self,
+        *,
+        body_failed: bool,
+        body_exception: BaseException | None,
+    ) -> tuple[bool, BaseException | None]:
+        """Return whether a failure preceded teardown and its exception.
 
         Parameters
         ----------
         body_failed : bool
             Whether fixture setup or test execution raised an exception.
+        body_exception : BaseException or None
+            Exception thrown through the fixture, when one was captured.
 
         Returns
         -------
-        bool
-            ``True`` when either the body or pytest call phase failed.
+        tuple[bool, BaseException or None]
+            Whether the body or call stage failed, and the exception to
+            annotate. The fixture exception takes precedence because it is the
+            object that will propagate.
         """
-        try:
-            call_failed = bool(self.request.node.stash[STASH_CALL_FAILED])
-        except KeyError:
-            call_failed = False
-        else:
-            del self.request.node.stash[STASH_CALL_FAILED]
-        return body_failed or call_failed
+        call_failed, call_exception = self._consume_call_failure()
+        effective_exception = (
+            body_exception if body_exception is not None else call_exception
+        )
+        return body_failed or call_failed, effective_exception
+
+    def _consume_call_failure(self) -> tuple[bool, BaseException | None]:
+        """Read and clear the call-stage failure stash entries.
+
+        Returns
+        -------
+        tuple[bool, BaseException or None]
+            Whether the call stage failed and the associated exception, when
+            pytest recorded one.
+        """
+        stash = self.request.node.stash
+        call_failed = False
+        call_exception: BaseException | None = None
+        if STASH_CALL_FAILED in stash:
+            call_failed = bool(stash[STASH_CALL_FAILED])
+            del stash[STASH_CALL_FAILED]
+        if STASH_CALL_EXCEPTION in stash:
+            call_exception = stash[STASH_CALL_EXCEPTION]
+            del stash[STASH_CALL_EXCEPTION]
+        return call_failed, call_exception
 
     def _run_teardown_operations(self) -> tuple[Exception | None, Exception | None]:
         """Execute verification and cleanup, returning captured errors.
@@ -546,26 +607,29 @@ def cmd_mox(request: pytest.FixtureRequest) -> cabc.Generator[CmdMox, None, None
 
     manager = _CmdMoxManager(request)
     body_failed = False
+    body_exception: BaseException | None = None
     try:
         try:
             manager.enter()
-        except BaseException:
+        except BaseException as err:
             # KeyboardInterrupt and xdist worker SystemExit must set body_failed
             # before they propagate; this observer immediately re-raises.
             body_failed = True
+            body_exception = err
             logger.exception("Error during cmd_mox fixture setup or test execution")
             raise
 
         try:
             yield manager.mox
-        except BaseException:
+        except BaseException as err:
             # KeyboardInterrupt and xdist worker SystemExit must set body_failed
             # before they propagate; this observer immediately re-raises.
             body_failed = True
+            body_exception = err
             logger.debug(
                 "Error during cmd_mox fixture setup or test execution",
                 exc_info=True,
             )
             raise
     finally:
-        manager.exit(body_failed=body_failed)
+        manager.exit(body_failed=body_failed, body_exception=body_exception)
