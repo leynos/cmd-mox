@@ -121,10 +121,12 @@ def test_late_registration_writes_launcher_once(
     created: list[str] = []
     original_create = shimgen._create_windows_shim
 
-    def counting_create(directory: Path, name: str) -> Path:
+    def counting_create(
+        directory: Path, name: str, *, replace_existing: bool = True
+    ) -> Path:
         """Record each launcher write, then delegate to the real creator."""
         created.append(name)
-        return original_create(directory, name)
+        return original_create(directory, name, replace_existing=replace_existing)
 
     monkeypatch.setattr(shimgen, "_create_windows_shim", counting_create)
 
