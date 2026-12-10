@@ -3,8 +3,9 @@
 The oracle is independent of the verifier: it expands the ordered doubles in
 creation order, repeats each by its configured count, and ignores calls to
 unordered doubles. Verification must pass exactly when the filtered call
-sequence equals that expansion. Because the expansion is built in creation
-order, a toggle that moved a double would fail the property.
+sequence equals that expansion. Toggles are generated across already-created
+doubles, including earlier doubles after later ones are ordered, so a toggle
+that moved a double would fail the property.
 """
 
 from __future__ import annotations
@@ -32,25 +33,18 @@ class DoubleSpec:
     """One generated double configuration."""
 
     initial_ordered: bool
-    toggles: tuple[bool, ...]
     count: int
     via_double: bool
-
-    @property
-    def final_ordered(self) -> bool:
-        """Whether the expectation is ordered after every toggle."""
-        return self.toggles[-1] if self.toggles else self.initial_ordered
 
 
 _DOUBLE_SPECS = st.builds(
     DoubleSpec,
     initial_ordered=st.booleans(),
-    toggles=st.lists(st.booleans(), max_size=4).map(tuple),
     count=st.integers(min_value=0, max_value=3),
     via_double=st.booleans(),
 )
 
-_CONFIGS = st.lists(_DOUBLE_SPECS, min_size=1, max_size=4)
+_DOUBLE_LISTS = st.lists(_DOUBLE_SPECS, min_size=1, max_size=4)
 
 
 def _toggle(owner: CommandDouble | Expectation, *, ordered: bool) -> None:
@@ -61,19 +55,19 @@ def _toggle(owner: CommandDouble | Expectation, *, ordered: bool) -> None:
         owner.any_order()
 
 
-def _apply_order(double: CommandDouble, spec: DoubleSpec) -> None:
-    """Apply *spec*'s initial flag and toggle sequence to *double*."""
-    owner = double if spec.via_double else double.expectation
-    _toggle(owner, ordered=spec.initial_ordered)
-    for ordered in spec.toggles:
-        _toggle(owner, ordered=ordered)
+def _owner(double: CommandDouble, spec: DoubleSpec) -> CommandDouble | Expectation:
+    """Return the API object that *spec* selects for *double*."""
+    return double if spec.via_double else double.expectation
 
 
-def _expected_sequence(specs: cabc.Sequence[DoubleSpec]) -> list[str]:
+def _expected_sequence(
+    specs: cabc.Sequence[DoubleSpec],
+    ordered_flags: cabc.Sequence[bool],
+) -> list[str]:
     """Expand ordered doubles into their creation-order call sequence."""
     expected: list[str] = []
-    for index, spec in enumerate(specs):
-        if spec.final_ordered:
+    for index, (spec, ordered) in enumerate(zip(specs, ordered_flags, strict=True)):
+        if ordered:
             expected.extend([f"cmd{index}"] * spec.count)
     return expected
 
@@ -92,13 +86,26 @@ def _relevant_commands(expected: list[str]) -> set[str]:
     return set(expected)
 
 
-@given(specs=_CONFIGS, data=st.data())
+@given(specs=_DOUBLE_LISTS, data=st.data())
 @settings(deadline=None, max_examples=60)
 def test_ordered_verification_matches_the_creation_order_expansion(
     specs: list[DoubleSpec], data: st.DataObject
 ) -> None:
     """Verification passes exactly when ordered calls match the expansion."""
-    expected = _expected_sequence(specs)
+    toggles = data.draw(
+        st.lists(
+            st.tuples(
+                st.integers(min_value=0, max_value=len(specs) - 1),
+                st.booleans(),
+            ),
+            max_size=8,
+        )
+    )
+    ordered_flags = [spec.initial_ordered for spec in specs]
+    for index, ordered in toggles:
+        ordered_flags[index] = ordered
+
+    expected = _expected_sequence(specs, ordered_flags)
     relevant_commands = _relevant_commands(expected)
     names = [f"cmd{index}" for index in range(len(specs))]
     sequence = data.draw(
@@ -109,10 +116,15 @@ def test_ordered_verification_matches_the_creation_order_expansion(
     )
 
     mox = CmdMox()
+    doubles: list[CommandDouble] = []
     for index, spec in enumerate(specs):
         double = mox.stub(f"cmd{index}").returns()
         double.times(spec.count)
-        _apply_order(double, spec)
+        _toggle(_owner(double, spec), ordered=spec.initial_ordered)
+        doubles.append(double)
+
+    for index, ordered in toggles:
+        _toggle(_owner(doubles[index], specs[index]), ordered=ordered)
 
     for name in sequence:
         mox._handle_invocation(Invocation(command=name, args=[], stdin="", env={}))

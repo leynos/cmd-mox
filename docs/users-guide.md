@@ -16,7 +16,9 @@ Verification uses double creation order, so toggling the flag never repositions
 a double, and an ordered `times(n)` expectation occupies `n` consecutive slots.
 `double.in_order()` raises `ExpectationConfigurationError` when a bounded
 journal already discarded that command's stub calls; direct
-`double.expectation.in_order()` defers that check to verification. See the
+`double.expectation.in_order()` defers that check to verification. See
+[controller configuration and journals](usage-guide.md#controller-configuration-and-journals)
+for the bounded-journal details, and the
 [fluent API reference](usage-guide.md#fluent-api-reference) and
 [Spies and passthrough mode](usage-guide.md#spies-and-passthrough-mode) for the
 full rules.
