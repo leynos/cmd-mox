@@ -31,6 +31,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
 )
 from cmd_mox.unittests._named_pipe_test_helpers import (
     _assert_bounded,
+    _clocked_wait,
     _run_worker,
     _worker_events,
 )
@@ -202,6 +203,7 @@ def test_read_chunk_wait_covers_the_deadline_and_the_stop_handle(
 )
 def test_read_chunk_cancels_and_drains_on_wait_failure(
     patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
     wait_result: int,
     timed_out: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized expectation, not an API flag
 ) -> None:
@@ -211,6 +213,7 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(
         win32event=FakeWin32Event([wait_result]),
     )
     state = build_state()
+    _clocked_wait(state, monkeypatch)
     handle = object()
 
     with pytest.raises(PipeReadCancelled) as excinfo:
@@ -225,6 +228,7 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(
 
 def test_blocked_client_read_times_out_and_cleans_up(
     patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A silent client is timed out; its worker finishes and frees its permit."""
     file_fake, pipe_fake = patch_win32(
@@ -232,6 +236,7 @@ def test_blocked_client_read_times_out_and_cleans_up(
         win32event=FakeWin32Event([FakeWin32Event.WAIT_TIMEOUT]),
     )
     state = build_state()
+    _clocked_wait(state, monkeypatch)
     state._client_slots = threading.BoundedSemaphore(1)
     handle = object()
 

@@ -8,6 +8,7 @@ production responsibility.
 
 from __future__ import annotations
 
+import time
 import typing as typ
 
 from cmd_mox.ipc._named_pipe_limits import (
@@ -15,9 +16,12 @@ from cmd_mox.ipc._named_pipe_limits import (
     ClientSlot,
     acquire_client_slot,
 )
+from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    import pytest
 
     from cmd_mox.ipc import _observability, named_pipe
 
@@ -76,3 +80,33 @@ def _run_worker(state: named_pipe._NamedPipeState, handle: object) -> ClientSlot
             "worker thread did not finish"
         )
     return slot
+
+
+def _clocked_wait(
+    state: named_pipe._NamedPipeState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> _FakeClock:
+    """Make *state*'s waits advance a fake clock by the requested wait.
+
+    A wait that reports a timeout must move the deadline arithmetic forward
+    the way a real wait does; otherwise the transport would recheck an
+    unchanged clock and believe the budget outlives the timeout. The clock
+    starts at the current monotonic reading, so deadlines built with
+    ``time.monotonic() + timeout`` stay comparable.
+
+    Returns
+    -------
+    cmd_mox.unittests.test_ipc_deadline._FakeClock
+        The clock the state now reads and every wait advances.
+    """
+    clock = _FakeClock(time.monotonic())
+    state._clock = clock
+    original = state._wait_for_overlapped
+
+    def wait_for_overlapped(event: object, wait_ms: int) -> int:
+        """Advance the clock, then report the scripted wait result."""
+        clock.now += wait_ms / 1000
+        return original(event, wait_ms)
+
+    monkeypatch.setattr(state, "_wait_for_overlapped", wait_for_overlapped)
+    return clock

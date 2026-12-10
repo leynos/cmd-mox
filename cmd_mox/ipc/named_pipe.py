@@ -99,9 +99,8 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
         state = self._server
         if state is None:
             return
-        # The accept loop sets ``ready_event`` on its way out of a failed pipe
-        # creation too, so the event alone would report a dead server as ready;
-        # ``startup_failed`` is what distinguishes the two.
+        # A failed pipe creation also sets ``ready_event``, so the event alone
+        # would report a dead server as ready; ``startup_failed`` says which.
         ready = state.ready_event.wait(self.timeout)
         if ready and not state.startup_failed:
             return
@@ -172,6 +171,7 @@ class _NamedPipeState:
         self.pipe_name, self.outer = pipe_name, outer
         self.accept_timeout = accept_timeout
         self._backend = backend
+        self._clock: cabc.Callable[[], float] = time.monotonic  # deadline clock
         self.stop_event = threading.Event()
         self.ready_event = threading.Event()
         # Set when the accept loop never created its first pipe instance.
@@ -334,8 +334,7 @@ class _NamedPipeState:
         try:
             admitted = self._spawn_handler_thread(handle, slot)
         except RuntimeError:
-            # The interpreter refused a new thread, so the worker will never
-            # run and cannot release the permit; do it here instead.
+            # The interpreter refused a new thread; release its permit here.
             logger.exception("Named pipe handler thread could not start")
             self._refuse_client(handle, slot, "ThreadStartFailed")
             return
@@ -542,9 +541,8 @@ class _NamedPipeState:
         except PipeReadCancelled as exc:
             emit_worker_event(self._cancellation_event(exc, started))
         except TimeoutError:
-            # Only the reply can raise this: a spent read budget is reported as
-            # ``PipeReadCancelled``. The request was handled, so the worker
-            # ends here rather than escaping with an exception.
+            # Only the reply can raise this; the request was handled, so the
+            # worker ends here rather than escaping with an exception.
             emit_worker_event(self._reply_timeout_event(started))
         except self._backend.error as exc:
             if exc.winerror not in {ERROR_BROKEN_PIPE, ERROR_NO_DATA}:
@@ -601,6 +599,7 @@ class _NamedPipeState:
             self._backend,
             wait=self._wait_for_overlapped,
             cancel=self._cancel_overlapped,
+            clock=self._clock,
         )
         return delivery.deliver(handle, payload, deadline)
 
@@ -740,17 +739,19 @@ class _NamedPipeState:
     ) -> None:
         """Wait for the pending read, the deadline, or shutdown.
 
+        Re-waits are bounded by the deadline, so cancellation means expiry or
+        stop.
+
         Raises
         ------
         PipeReadCancelled
-            If the deadline expires or the server stops. The read is cancelled
-            and drained before the signal propagates, so the kernel is no
-            longer writing into the buffer once this returns.
+            If the deadline expires or the server stops.
         """
         result = wait_with_budget(
             deadline,
             lambda wait_ms: self._wait_for_overlapped(event, wait_ms),
             wait_timeout=self._backend.WAIT_TIMEOUT,
+            clock=self._clock,
         )
         if result == self._backend.WAIT_OBJECT_0:
             return
@@ -772,9 +773,8 @@ class _NamedPipeState:
         except self._backend.error as exc:
             if exc.winerror != ERROR_MORE_DATA:
                 raise
-            # ERROR_MORE_DATA means the buffer was filled and the message
-            # continues; pywin32 does not surface the count alongside the
-            # error, but a filled buffer is by definition ``chunk_size`` bytes.
+            # ERROR_MORE_DATA means the buffer filled and the message continues;
+            # a filled buffer is by definition ``chunk_size`` bytes.
             return ERROR_MORE_DATA, bytes(memoryview(buffer)[:chunk_size])
         return 0, bytes(memoryview(buffer)[:transferred])
 

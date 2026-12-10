@@ -20,6 +20,7 @@ protocol carries.
 from __future__ import annotations
 
 import functools
+import time
 import typing as typ
 
 from ._deadline import TIMEOUT_MESSAGE, remaining, wait_with_budget
@@ -72,11 +73,13 @@ class ReplyDelivery:
         *,
         wait: _WaitForEvent,
         cancel: _CancelOverlapped,
+        clock: cabc.Callable[[], float] = time.monotonic,
     ) -> None:
-        """Store the port and the transport's wait and cancel primitives."""
+        """Store the port and the transport's wait, cancel, and clock."""
         self._backend = backend
         self._wait = wait
         self._cancel = cancel
+        self._clock = clock
 
     def deliver(self, handle: object, payload: bytes, deadline: float) -> bool:
         """Write *payload*, then wait for the client to acknowledge it.
@@ -222,6 +225,7 @@ class ReplyDelivery:
                 deadline,
                 lambda wait_ms: self._wait(event, wait_ms),
                 wait_timeout=self._backend.WAIT_TIMEOUT,
+                clock=self._clock,
             )
         finally:
             if completed != self._backend.WAIT_OBJECT_0:

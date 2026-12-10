@@ -14,17 +14,16 @@ This module owns every deadline contract in :mod:`cmd_mox.ipc`:
   :class:`TimeoutError` once it is spent;
 * :func:`remaining_or_none` returns the same budget, or ``None`` once spent;
 * :func:`remaining_ms` converts the budget to whole milliseconds for Win32
-  waits, reserving one millisecond while any budget remains and yielding
-  ``0`` only once it is spent;
+  waits, rounding up so the wait is never shorter than the budget and
+  yielding ``0`` only once it is spent;
 * :func:`timeout_ms` converts a configured relative timeout to whole
   milliseconds, clamping to at least one;
-* :func:`capped_wait_has_budget_left` distinguishes a finite-wait cap from a
-  spent deadline after a ``WAIT_TIMEOUT``.
 
 Both millisecond conversions cap the result at the largest finite wait a Win32
 call accepts, so a finite but enormous timeout is still a bounded wait. A
-capped wait that returns ``WAIT_TIMEOUT`` has not necessarily spent the
-deadline, so callers re-wait while budget remains instead of cancelling I/O.
+wait that returns ``WAIT_TIMEOUT`` need not have spent the deadline - a
+finite cap, or a platform returning early - so :func:`wait_with_budget`
+rechecks the absolute deadline and re-waits while budget remains.
 
 A remainder of exactly ``0.0`` counts as expired. Callers that treat an absent
 deadline as "unbounded" must test ``is None`` rather than truthiness, because a
@@ -41,6 +40,7 @@ Examples
 from __future__ import annotations
 
 import collections.abc as cabc
+import math
 import time
 import typing as typ
 
@@ -150,11 +150,13 @@ def remaining_ms(
 ) -> int:
     """Return the whole milliseconds left before *deadline*.
 
-    Any positive remainder yields at least one millisecond, because a Win32
-    wait of ``0`` checks the event once instead of waiting, which would report
-    expiry while budget remains. Only a spent deadline yields ``0``. A
-    remainder too large for a Win32 timeout parameter is capped rather than
-    overflowing the conversion.
+    A positive remainder is rounded up to whole milliseconds, so the wait it
+    asks for is never shorter than the budget it must honour. Truncating would
+    let a 1.5 ms remainder wait 1 ms and report expiry with time left, and a
+    sub-millisecond remainder would become the ``0`` that checks the event
+    once instead of waiting. Only a spent deadline yields ``0``. A remainder
+    too large for a Win32 timeout parameter is capped rather than overflowing
+    the conversion.
 
     Returns
     -------
@@ -162,31 +164,10 @@ def remaining_ms(
         Non-negative whole milliseconds remaining.
     """
     left = remaining_or_none(deadline, clock=clock)
-    return 0 if left is None else max(1, _milliseconds(left))
-
-
-def capped_wait_has_budget_left(
-    wait_ms: int,
-    deadline: float,
-    *,
-    clock: _MonotonicClock | None = None,
-) -> bool:
-    """Return whether a ``WAIT_TIMEOUT`` ended a capped wait with budget left.
-
-    A wait of :data:`MAX_FINITE_WAIT_MS` can expire while the deadline is still
-    further away, so treating every ``WAIT_TIMEOUT`` as expiry would cancel
-    I/O early. An uncapped wait was given the whole remainder, so its
-    ``WAIT_TIMEOUT`` means the deadline has passed.
-
-    Returns
-    -------
-    bool
-        ``True`` when the wait was capped and the deadline still has budget.
-    """
-    return (
-        wait_ms == MAX_FINITE_WAIT_MS
-        and remaining_or_none(deadline, clock=clock) is not None
-    )
+    if left is None:
+        return 0
+    bounded = min(left, _MAX_WAIT_SECONDS)
+    return min(MAX_FINITE_WAIT_MS, max(1, math.ceil(bounded * 1000)))
 
 
 def timeout_ms(timeout: float) -> int:
@@ -217,12 +198,13 @@ def wait_with_budget(
     wait_timeout: int,
     clock: _MonotonicClock | None = None,
 ) -> int:
-    """Call *wait* within *deadline*, re-waiting when only the cap expired.
+    """Call *wait* within *deadline*, rechecking after every timeout.
 
-    A wait of :data:`MAX_FINITE_WAIT_MS` can time out while the deadline is
-    still further away, so a single ``WAIT_TIMEOUT`` cannot be read as expiry.
-    Re-waiting on the same pending operation is the only way to honour a
-    budget beyond the finite-wait cap without cancelling I/O early.
+    A single ``WAIT_TIMEOUT`` cannot be read as expiry: a wait capped at
+    :data:`MAX_FINITE_WAIT_MS` can end while the deadline is still further
+    away, and a platform may return early. Re-waiting on the same pending
+    operation while budget remains is the only way to honour the deadline
+    without cancelling I/O prematurely.
 
     Parameters
     ----------
@@ -243,18 +225,14 @@ def wait_with_budget(
         The first wait result that is not a timeout over a capped slice.
     """
     while True:
-        wait_ms = remaining_ms(deadline, clock=clock)
-        result = wait(wait_ms)
-        if result != wait_timeout or not capped_wait_has_budget_left(
-            wait_ms, deadline, clock=clock
-        ):
+        result = wait(remaining_ms(deadline, clock=clock))
+        if result != wait_timeout or remaining_or_none(deadline, clock=clock) is None:
             return result
 
 
 __all__ = [
     "MAX_FINITE_WAIT_MS",
     "TIMEOUT_MESSAGE",
-    "capped_wait_has_budget_left",
     "compute_deadline",
     "remaining",
     "remaining_ms",

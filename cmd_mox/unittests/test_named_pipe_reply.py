@@ -40,6 +40,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
 )
 from cmd_mox.unittests._named_pipe_test_helpers import (
     _assert_bounded,
+    _clocked_wait,
     _run_worker,
     _worker_events,
 )
@@ -220,6 +221,7 @@ def _assert_reply_phase_times_out(
         file_spec, win32event=FakeWin32Event([FakeWin32Event.WAIT_TIMEOUT])
     )
     state = build_state()
+    _clocked_wait(state, monkeypatch)
     handle = object()
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
@@ -471,10 +473,14 @@ def test_request_read_and_reply_share_one_deadline(
     monkeypatch.setattr(_named_pipe_reply, "remaining", remaining)
 
     def wait_once(
-        deadline: float, wait: cabc.Callable[[int], int], *, wait_timeout: int
+        deadline: float,
+        wait: cabc.Callable[[int], int],
+        *,
+        wait_timeout: int,
+        clock: object = None,
     ) -> int:
         """Ask for one wait carrying the remainder on the test clock."""
-        del wait_timeout
+        del wait_timeout, clock
         return wait(int((deadline - now[0]) * 1000))
 
     monkeypatch.setattr(_named_pipe_reply, "wait_with_budget", wait_once)

@@ -97,7 +97,7 @@ def test_remaining_or_none_reports_absence_without_raising(
     [
         pytest.param(0.0, 5000, id="whole-seconds"),
         pytest.param(4.9995, 1, id="sub-millisecond-reserves-one"),
-        pytest.param(4.9985, 1, id="fractional-millisecond-floor"),
+        pytest.param(4.9985, 2, id="fractional-millisecond-rounds-up"),
         pytest.param(4.0, 1000, id="whole-millisecond"),
         pytest.param(3.25, 1750, id="fractional-millisecond-truncated"),
         pytest.param(5.0, 0, id="exact-expiry"),
@@ -152,53 +152,50 @@ def test_remaining_ms_caps_a_budget_beyond_the_win32_range() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("wait_ms", "now", "expected"),
-    [
-        pytest.param(_MAX_WAIT_MS, 0.0, True, id="capped-with-budget"),
-        pytest.param(1000, 0.0, False, id="uncapped-wait"),
-        pytest.param(_MAX_WAIT_MS, 5.0, False, id="capped-and-spent"),
-        pytest.param(_MAX_WAIT_MS, 6.0, False, id="capped-and-past"),
-    ],
-)
-def test_capped_wait_has_budget_left(
-    wait_ms: int, now: float, *, expected: bool
-) -> None:
-    """Only a capped wait over a live deadline earns another wait."""
-    clock = _FakeClock(now)
-
-    assert (
-        _deadline.capped_wait_has_budget_left(wait_ms, 5.0, clock=clock) is expected
-    ), "the capped-wait classification changed"
-
-
-def test_wait_with_budget_rewaits_only_a_capped_timeout() -> None:
-    """A capped timeout re-waits; an uncapped timeout ends the wait at once."""
+def test_wait_with_budget_reevaluates_every_timeout() -> None:
+    """Every timeout rechecks the deadline and re-waits while budget remains."""
     clock = _FakeClock(0.0)
     calls: list[int] = []
 
-    def capped_wait(wait_ms: int) -> int:
-        """Record the wait and time out once before completing."""
+    def waiting_out(wait_ms: int) -> int:
+        """Record the wait, advance the clock, and time out."""
         calls.append(wait_ms)
-        return 258 if len(calls) == 1 else 0
-
-    assert (
-        _deadline.wait_with_budget(1e18, capped_wait, wait_timeout=258, clock=clock)
-        == 0
-    ), "the capped wait did not run to completion"
-    assert calls == [_MAX_WAIT_MS, _MAX_WAIT_MS], (
-        "the capped wait was not repeated at the finite-wait limit"
-    )
-
-    calls.clear()
-
-    def uncapped_wait(wait_ms: int) -> int:
-        """Record the wait and report a timeout."""
-        calls.append(wait_ms)
+        clock.now += wait_ms / 1000
         return 258
 
+    # A budget beyond the cap waits a capped slice, then the remainder.
+    beyond_cap = _MAX_WAIT_MS / 1000 + 1.0
     assert (
-        _deadline.wait_with_budget(5.0, uncapped_wait, wait_timeout=258, clock=clock)
+        _deadline.wait_with_budget(
+            beyond_cap, waiting_out, wait_timeout=258, clock=clock
+        )
         == 258
-    ), "an uncapped timeout was retried instead of ending the wait"
-    assert calls == [5000], "the whole remainder was not spent on one wait"
+    ), "the capped wait did not run to expiry"
+    assert calls == [_MAX_WAIT_MS, 1000], (
+        "the capped slice was not followed by the remaining second"
+    )
+
+    # A fractional remainder is rounded up, so one wait reaches the deadline.
+    calls.clear()
+    clock.now = 0.0
+    assert (
+        _deadline.wait_with_budget(0.0015, waiting_out, wait_timeout=258, clock=clock)
+        == 258
+    ), "the fractional wait did not reach the deadline"
+    assert calls == [2], "a 1.5 ms budget did not wait two whole milliseconds"
+
+    # A wait that times out before the deadline is retried, not accepted.
+    calls.clear()
+    clock.now = 0.0
+    results = iter([258, 0])
+
+    def early_timeout(wait_ms: int) -> int:
+        """Time out once while budget remains, then complete."""
+        calls.append(wait_ms)
+        return next(results)
+
+    assert (
+        _deadline.wait_with_budget(5.0, early_timeout, wait_timeout=258, clock=clock)
+        == 0
+    ), "a timeout with budget remaining ended the wait"
+    assert calls == [5000, 5000], "the retry did not re-wait on the same deadline"

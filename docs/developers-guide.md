@@ -1010,19 +1010,20 @@ remainder before every attempt and before the fallback sleep.
 
 Every deadline contract lives in `cmd_mox/ipc/_deadline.py`: `compute_deadline`,
 `remaining`, `remaining_or_none`, `remaining_ms`, `timeout_ms` and
-`capped_wait_has_budget_left`. `remaining` raises once the budget is spent, a
-remainder of exactly `0.0` counts as expired, and callers that treat an absent
-deadline as unbounded test `is None` rather than truthiness. `remaining_ms`
-reserves one millisecond while any budget remains and yields `0` only once it
-is spent, because a Win32 wait of `0` checks once instead of waiting.
+`wait_with_budget`. `remaining` raises once the budget is spent, a remainder of
+exactly `0.0` counts as expired, and callers that treat an absent deadline as
+unbounded test `is None` rather than truthiness. `remaining_ms` rounds a
+positive remainder up to whole milliseconds and yields `0` only once it is
+spent: truncating would let a 1.5 ms remainder wait 1 ms and report expiry with
+time left, and a Win32 wait of `0` would check once instead of waiting.
 `remaining_ms` and `timeout_ms` cap their result at the largest finite Win32
 wait (`0xFFFF_FFFE`; `0xFFFF_FFFF` is `INFINITE`), because the validators only
 require a timeout to be finite: a value such as `1e308` would otherwise
 multiply to infinity and raise `OverflowError` out of the wait instead of
-bounding it. A capped wait that reports `WAIT_TIMEOUT` has not necessarily
-spent the deadline, so the named-pipe read and reply waits re-check the
-absolute deadline through `capped_wait_has_budget_left` and re-wait on the same
-pending operation instead of cancelling it.
+bounding it. A wait that reports `WAIT_TIMEOUT` has not necessarily spent the
+deadline, so `wait_with_budget` re-checks the absolute deadline after every
+timeout and re-waits on the same pending operation while budget remains; the
+named-pipe read and reply waits both go through it.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader
