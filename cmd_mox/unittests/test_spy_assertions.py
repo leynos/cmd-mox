@@ -267,14 +267,11 @@ class TestSpyAssertions:
         spy = mox.spy("spy_cmd")
         spy._validate_spy_usage("assert_called_with")
         mock = mox.mock("mock_cmd")
-        self._assert_raises_assertion_error(
-            mock,
-            AssertionTestConfig(
-                method_name="_validate_spy_usage",
-                args=("assert_called_with",),
-                expected_message="assert_called_with() is only valid for spies",
-            ),
-        )
+        with pytest.raises(
+            TypeError,
+            match=r"^assert_called_with\(\) is only valid for spies$",
+        ):
+            mock._validate_spy_usage("assert_called_with")
 
     # ------------------------------------------------------------------
     def test_get_last_invocation_behaviour(self) -> None:

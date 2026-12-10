@@ -18,6 +18,10 @@ ignore = [
   # the name itself. The alternation is closed to the two names uv documents,
   # so a new `*_COLOR` variable is still reported rather than silently covered.
   "\\b(?:FORCE|NO)_COLOR\\b",
+  # Deliberate misspelling used to document the AttributeError contract for
+  # unknown CommandDouble methods. The pattern is the exact identifier, so
+  # other prose is still checked.
+  "assert_caled",
 ]
 
 [files]

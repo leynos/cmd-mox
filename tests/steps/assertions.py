@@ -5,7 +5,8 @@ from __future__ import annotations
 import shlex
 import typing as typ
 
-from pytest_bdd import parsers, then
+import pytest
+from pytest_bdd import parsers, then, when
 
 from tests.helpers.parameters import decode_placeholders
 from tests.steps.shim_management import _require_replay_shim_dir
@@ -140,3 +141,21 @@ def check_mock(mox: CmdMox, cmd: str, count: int) -> None:
     """Verify the mock recorded the invocation."""
     mock = _require_mock(mox, cmd)
     assert len(mock.invocations) == count, "Assertion failed"
+
+
+@when(
+    parsers.cfparse('I call assert_called on the mock "{cmd}" expecting a TypeError'),
+    target_fixture="spy_assertion_error",
+)
+def call_mock_assert_called_expecting_type_error(mox: CmdMox, cmd: str) -> TypeError:
+    """Call a spy assertion on a mock and capture the usage error."""
+    mock = _require_mock(mox, cmd)
+    with pytest.raises(TypeError) as exc:
+        mock.assert_called()
+    return exc.value
+
+
+@then(parsers.cfparse('the spy assertion error message should contain "{text}"'))
+def spy_assertion_error_contains(spy_assertion_error: TypeError, text: str) -> None:
+    """Assert the captured spy-assertion usage error contains *text*."""
+    assert text in str(spy_assertion_error), "Assertion failed"

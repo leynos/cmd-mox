@@ -49,6 +49,7 @@ extend-ignore-re = [
     "\\{color\\}",
     "`color`",
     "`var\\.iamge_id` instead of `var\\.image_id`",
+    "assert_caled",
     "currentColor",
 ]
 
