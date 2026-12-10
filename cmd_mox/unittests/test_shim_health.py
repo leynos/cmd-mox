@@ -428,46 +428,35 @@ def test_ensure_shim_accepts_a_matching_launcher_created_after_inspection(
     assert launcher.read_bytes() == expected
 
 
+@pytest.mark.parametrize("reused_inode", [False, True])
 def test_failed_exclusive_write_preserves_a_replacement(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    reused_inode: bool,
 ) -> None:
     """Cleanup does not delete a launcher another writer installed."""
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     launcher = tmp_path / "git.cmd"
     original_open = pathlib.Path.open
+    if reused_inode:
+        # A freed inode can be reused immediately, so matching identities do
+        # not prove the path still names the file this attempt created.
+        monkeypatch.setattr(shimgen, "_file_identity", lambda handle: (0, 0))
+        monkeypatch.setattr(shimgen, "_path_identity", lambda path: (0, 0))
 
-    class _ReplacingStream:
-        """Fail a partial write after a concurrent writer replaces the path."""
-
-        def __init__(self, handle: object) -> None:
-            """Wrap the open launcher stream."""
-            self._handle = typ.cast("typ.BinaryIO", handle)
-
-        def __enter__(self) -> _ReplacingStream:
-            """Return this stream wrapper."""
-            return self
-
-        def __exit__(self, *exc_info: object) -> None:
-            """Close the handle, then install a foreign replacement."""
-            self._handle.close()
-            launcher.unlink()
-            launcher.write_bytes(b"foreign")
-
-        def fileno(self) -> int:
-            """Return the wrapped handle's descriptor."""
-            return self._handle.fileno()
-
-        def write(self, data: bytes) -> int:
-            """Write a partial launcher, then fail like a full disk."""
-            self._handle.write(b"partial")
-            msg = "disk full"
-            raise OSError(msg)
-
-    def replacing_open(self: pathlib.Path, mode: str = "r") -> object:
+    def replacing_open(
+        self: pathlib.Path,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> object:
         """Return the real handle, or the failing wrapper for the launcher."""
-        handle = original_open(self, mode)
+        handle = original_open(self, mode, buffering, encoding, errors, newline)
         if self == launcher and "x" in mode:
-            return _ReplacingStream(handle)
+            return _ReplacingStream(handle, launcher)
         return handle
 
     monkeypatch.setattr(pathlib.Path, "open", replacing_open)
@@ -477,3 +466,32 @@ def test_failed_exclusive_write_preserves_a_replacement(
 
     monkeypatch.setattr(pathlib.Path, "open", original_open)
     assert launcher.read_bytes() == b"foreign"
+
+
+class _ReplacingStream:
+    """Fail a partial write after a concurrent writer replaces the path."""
+
+    def __init__(self, handle: object, launcher: pathlib.Path) -> None:
+        """Wrap the open launcher stream and the path to replace."""
+        self._handle = typ.cast("typ.BinaryIO", handle)
+        self._launcher = launcher
+
+    def __enter__(self) -> _ReplacingStream:
+        """Return this stream wrapper."""
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        """Close the handle, then install a foreign replacement."""
+        self._handle.close()
+        self._launcher.unlink()
+        self._launcher.write_bytes(b"foreign")
+
+    def fileno(self) -> int:
+        """Return the wrapped handle's descriptor."""
+        return self._handle.fileno()
+
+    def write(self, data: bytes) -> int:
+        """Write a partial launcher, then fail like a full disk."""
+        self._handle.write(b"partial")
+        msg = "disk full"
+        raise OSError(msg)

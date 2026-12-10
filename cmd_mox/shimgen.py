@@ -416,17 +416,27 @@ def _discard_partial_launcher(
     """Remove a partial launcher we still own, logging a refused removal.
 
     When *identity* is known, the path is removed only while it still names the
-    file this attempt created; a replacement installed by another writer is
-    left intact.
+    file this attempt created and still holds a prefix of the generated
+    launcher. The content check keeps a replacement intact even when the
+    filesystem reuses the freed inode number.
     """
     try:
-        if identity is not None and _path_identity(launcher) != identity:
+        if identity is not None and not _is_own_partial_launcher(launcher, identity):
             return
         launcher.unlink()
     except FileNotFoundError:
         pass
     except OSError:
         logger.warning("Failed to remove partial launcher %s", launcher)
+
+
+def _is_own_partial_launcher(launcher: Path, identity: tuple[int, int]) -> bool:
+    """Return whether *launcher* still holds this attempt's partial write."""
+    if _path_identity(launcher) != identity:
+        return False
+    expected = _expected_windows_launcher_bytes()
+    contents = launcher.read_bytes()
+    return len(contents) < len(expected) and expected.startswith(contents)
 
 
 def _create_posix_symlink(directory: Path, name: str) -> Path:
