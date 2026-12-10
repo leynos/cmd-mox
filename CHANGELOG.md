@@ -8,6 +8,7 @@ the
 [fixture durability migration note](docs/fixture-durability-migration-note.md),
 the
 [recording session lifecycle migration note](docs/recording-session-lifecycle-migration-note.md),
+the [command double migration note](docs/command-double-migration-note.md),
 and the [v0.4.0 migration guide](docs/v-0-4-0-migration-guide.md)._
 
 ### Changed
@@ -46,13 +47,14 @@ and the [v0.4.0 migration guide](docs/v-0-4-0-migration-guide.md)._
 - Record `.with_env()` keys for known-prefix commands, so passthrough
   recordings keep requested values that the earlier sensitive-name filter
   dropped ([#368](https://github.com/leynos/cmd-mox/issues/368); leynos)
-- `CommandDouble` is a plain class: the typing-only `__getattr__` proxy is
-  gone, so a misspelt attribute such as `assert_caled()` raises
-  `AttributeError` and the class's `__slots__` take effect. Spy assertions
-  called on a stub or mock now raise `TypeError` rather than `AssertionError`,
-  and `with_stdin()` accepts a `Callable[[str], object]` predicate whose result
-  is coerced with `bool` ([#396](https://github.com/leynos/cmd-mox/issues/396);
-  leynos)
+- **Breaking:** `CommandDouble` is a plain class: the typing-only `__getattr__`
+  proxy is gone, so a misspelt attribute such as `assert_caled()` raises
+  `AttributeError`, the class's `__slots__` take effect, and instances no
+  longer support weak references (`weakref.ref()` raises `TypeError`). Spy
+  assertions called on a stub or mock now raise `TypeError` rather than
+  `AssertionError`, and `with_stdin()` accepts a `Callable[[str], object]`
+  predicate whose result is coerced with `bool`
+  ([#396](https://github.com/leynos/cmd-mox/issues/396); leynos)
 
 ### Added
 

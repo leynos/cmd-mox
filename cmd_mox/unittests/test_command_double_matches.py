@@ -53,3 +53,36 @@ def test_matches_rejects_every_different_command_without_delegating(
             "matches() should short-circuit a command mismatch without delegating"
         )
         matches.assert_not_called()
+
+
+_PREDICATE_RESULTS = st.one_of(
+    st.none(),
+    st.booleans(),
+    st.integers(),
+    st.floats(),
+    st.text(),
+    st.binary(),
+    st.lists(st.integers()),
+    st.dictionaries(st.text(), st.integers()),
+)
+
+
+def _raise_stdin_predicate_error(stdin: str) -> object:
+    """Raise to exercise the predicate exception boundary."""
+    msg = f"cannot inspect stdin {stdin!r}"
+    raise RuntimeError(msg)
+
+
+@given(result=_PREDICATE_RESULTS)
+def test_matches_coerces_stdin_predicate_results_with_bool(result: object) -> None:
+    """A stdin predicate's arbitrary result is coerced with ``bool``."""
+    double = CmdMox().spy("tool").with_stdin(lambda _stdin: result)
+    invocation = Invocation("tool", [], "payload", {})
+    assert double.matches(invocation) is bool(result)
+
+
+def test_matches_treats_stdin_predicate_exceptions_as_non_matches() -> None:
+    """A raising stdin predicate is a non-match, not a propagated error."""
+    double = CmdMox().spy("tool").with_stdin(_raise_stdin_predicate_error)
+    invocation = Invocation("tool", [], "payload", {})
+    assert double.matches(invocation) is False

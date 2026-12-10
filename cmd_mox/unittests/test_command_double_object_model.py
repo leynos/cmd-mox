@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import typing as typ
+import weakref
 
 import pytest
 
@@ -97,6 +98,16 @@ def test_instances_have_no_dict(
 
 
 @pytest.mark.parametrize("factory", _DOUBLE_FACTORIES)
+def test_instances_do_not_support_weak_references(
+    factory: cabc.Callable[[CmdMox, str], CommandDouble],
+) -> None:
+    """The slots omit ``__weakref__``, so weak references are rejected."""
+    double = _create_double(factory)
+    with pytest.raises(TypeError, match="weak reference"):
+        weakref.ref(double)
+
+
+@pytest.mark.parametrize("factory", _DOUBLE_FACTORIES)
 def test_class_has_a_plain_mro(
     factory: cabc.Callable[[CmdMox, str], CommandDouble],
 ) -> None:
@@ -153,7 +164,7 @@ def test_with_stdin_accepts_object_returning_predicates(
     *,
     expected: bool,
 ) -> None:
-    """Predicate results are coerced with ``bool`` as documented."""
+    """Hand-picked truthy and falsy objects are coerced with ``bool``."""
     double = CmdMox().spy("object-model-cmd").with_stdin(predicate)
     invocation = Invocation(
         command="object-model-cmd",
