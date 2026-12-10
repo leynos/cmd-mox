@@ -182,10 +182,6 @@ class _NamedPipeState:
         self._stop_handle: object | None = None
         self._stop_handle_lock = threading.Lock()
 
-    # ------------------------------------------------------------------
-    # Overlapped I/O plumbing
-    # ------------------------------------------------------------------
-
     def _win32_stop_handle(self) -> object:
         """Return the Win32 event signalled when the server stops.
 
@@ -225,10 +221,6 @@ class _NamedPipeState:
             The ``WaitForMultipleObjects`` result code.
         """
         return self._backend.wait([event, self._win32_stop_handle()], timeout_ms)
-
-    # ------------------------------------------------------------------
-    # Accept loop
-    # ------------------------------------------------------------------
 
     def _try_connect_pipe(self, handle: object) -> tuple[bool, bool]:
         """Attempt to connect *handle* to the named pipe.
@@ -696,13 +688,10 @@ class _NamedPipeState:
             If *deadline* has already expired or the server stops before the
             read completes. A pending read is cancelled and drained before the
             signal escapes.
-        """
-        try:
-            # Checked before each chunk so a fast peer cannot spend the budget
-            # one chunk at a time and leave the next read unbounded.
-            remaining(deadline)
-        except TimeoutError:
-            raise PipeReadCancelled(timed_out=True) from None
+        """  # ruff: ignore[docstring-extraneous-exception] - _require_read_budget raises it.
+        # Checked before each chunk so a fast peer cannot spend the budget one
+        # chunk at a time and leave the next read unbounded.
+        self._require_read_budget(deadline)
         overlapped, event = self._backend.create_overlapped()
         try:
             buffer = self._backend.allocate_read_buffer(chunk_size)
@@ -710,9 +699,18 @@ class _NamedPipeState:
                 ERROR_IO_PENDING
             ):
                 self._await_read(handle, overlapped, event, deadline)
+            # A synchronous completion can land after a delayed pre-check.
+            self._require_read_budget(deadline)
             return self._finish_overlapped_read(handle, overlapped, buffer, chunk_size)
         finally:
             self._backend.close_handle(event)
+
+    def _require_read_budget(self, deadline: float) -> None:
+        """Raise :class:`PipeReadCancelled` once *deadline* is spent."""
+        try:
+            remaining(deadline, clock=self._clock)
+        except TimeoutError:
+            raise PipeReadCancelled(timed_out=True) from None
 
     def _start_overlapped_read(
         self, handle: object, buffer: cabc.Buffer, overlapped: object

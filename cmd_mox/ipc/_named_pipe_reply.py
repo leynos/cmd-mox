@@ -99,7 +99,7 @@ class ReplyDelivery:
         server stops first. The pending operation is cancelled and drained
         before that error propagates.
         """
-        remaining(deadline)
+        remaining(deadline, clock=self._clock)
         self._write(handle, payload, deadline)
         return self._confirm(handle, deadline)
 
@@ -125,7 +125,7 @@ class ReplyDelivery:
         A read that outlives *deadline*, or one interrupted by a server stop,
         is cancelled and drained before ``TimeoutError`` propagates.
         """
-        remaining(deadline)
+        remaining(deadline, clock=self._clock)
         # The probe buffer must outlive the operation and its cancellation
         # drain, so it is created here rather than inside the operation.
         buffer = self._backend.allocate_read_buffer(_PROBE_SIZE)
@@ -138,6 +138,8 @@ class ReplyDelivery:
         except self._backend.error as exc:
             winerror = getattr(exc, "winerror", None)
             if winerror in _PEER_CLOSED:
+                # A synchronous close is confirmation only inside the budget.
+                remaining(deadline, clock=self._clock)
                 return True
             if winerror == ERROR_MORE_DATA:
                 # The client wrote again instead of closing, so its request
@@ -176,6 +178,8 @@ class ReplyDelivery:
         try:
             if self._begin(functools.partial(start, overlapped)) == ERROR_IO_PENDING:
                 self._await(handle, overlapped, event, deadline)
+            # A synchronous completion can land after a delayed pre-check.
+            remaining(deadline, clock=self._clock)
             return self._backend.get_overlapped_result(handle, overlapped)
         finally:
             self._backend.close_handle(event)

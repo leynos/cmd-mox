@@ -10,6 +10,10 @@ from __future__ import annotations
 
 import threading
 import time
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 import pytest
 
@@ -409,3 +413,47 @@ def test_read_chunk_accepts_a_completion_only_inside_the_budget(
             state._read_chunk(handle, started + 5.0, 8)
         assert excinfo.value.timed_out is True, "the late read was not a timeout"
         assert file_fake.cancelled == [handle], "the late read was not cancelled"
+
+
+@pytest.mark.parametrize(
+    ("finish_offset", "completes"),
+    [
+        pytest.param(4.5, True, id="before-expiry"),
+        pytest.param(5.0, False, id="at-expiry"),
+        pytest.param(5.5, False, id="after-expiry"),
+    ],
+)
+def test_synchronous_read_accepts_a_completion_only_inside_the_budget(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+    finish_offset: float,
+    *,
+    completes: bool,
+) -> None:
+    """A read that completes synchronously past the deadline is cancelled."""
+    _file_fake, _pipe_fake = patch_win32(
+        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=0)]),
+    )
+    state = build_state()
+    started = time.monotonic()
+    clock = _FakeClock(started)
+    state._clock = clock
+
+    real_start = state._start_overlapped_read
+
+    def start_read(_handle: object, _buffer: cabc.Buffer, _overlapped: object) -> int:
+        """Complete the read synchronously at the parameterized moment."""
+        clock.now = started + finish_offset
+        return real_start(_handle, _buffer, _overlapped)
+
+    monkeypatch.setattr(state, "_start_overlapped_read", start_read)
+    handle = object()
+
+    if completes:
+        status, data = state._read_chunk(handle, started + 5.0, 8)
+        assert data == b"hi", "an in-budget synchronous read lost its bytes"
+        assert status == 0, "an in-budget synchronous read reported a status"
+    else:
+        with pytest.raises(PipeReadCancelled) as excinfo:
+            state._read_chunk(handle, started + 5.0, 8)
+        assert excinfo.value.timed_out is True, "the late sync read was not a timeout"
