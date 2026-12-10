@@ -132,10 +132,13 @@ _MAX_JOIN_SECONDS: typ.Final[float] = threading.TIMEOUT_MAX
 
 
 def _join_with_timeout_and_cancel(
-    thread: threading.Thread, budget: float, cancel: cabc.Callable[[], None]
+    thread: threading.Thread, deadline: float, cancel: cabc.Callable[[], None]
 ) -> None:
-    """Join the thread with timeout; cancel and raise if still alive.
+    """Join the thread within *deadline*; cancel and raise if still alive.
 
+    The remainder is recomputed before every wait, so a join that returns late
+    cannot start another join past the deadline. Each wait is also capped at
+    ``threading.TIMEOUT_MAX``, the largest timeout ``Thread.join`` accepts.
     The timeout is not reported until the cancelled worker has terminated, so
     the caller never resumes while a daemon thread still owns the pipe handle.
     A worker surviving the bounded grace is named in the raised message.
@@ -143,19 +146,20 @@ def _join_with_timeout_and_cancel(
     Raises
     ------
     TimeoutError
-        If *thread* is still running after *budget* seconds.
+        If *thread* is still running once *deadline* has passed.
     """
-    # ``Thread.join`` rejects a timeout above ``threading.TIMEOUT_MAX``, so a
-    # large budget is joined in platform-sized slices until it is spent.
-    left = budget
-    while True:
-        slice_seconds = min(left, _MAX_JOIN_SECONDS)
-        thread.join(slice_seconds)
+    joined = False
+    while (left := remaining_or_none(deadline)) is not None:
+        joined = True
+        thread.join(min(left, _MAX_JOIN_SECONDS))
         if not thread.is_alive():
             return
-        left -= slice_seconds
-        if left <= 0:
-            break
+    if not joined:
+        # A worker that exited before the deadline was already spent still
+        # deserves the zero-length reap that reports it as finished.
+        thread.join(0.0)
+    if not thread.is_alive():
+        return
     msg = "IPC client operation timed out"
     if not _cancel_and_await_worker(thread, cancel):
         msg += "; the I/O worker did not exit after cancellation"
@@ -236,8 +240,7 @@ def _run_blocking_io[T](
     )
     thread.start()
 
-    left = remaining_or_none(deadline)
-    _join_with_timeout_and_cancel(thread, 0.0 if left is None else left, cancel)
+    _join_with_timeout_and_cancel(thread, deadline, cancel)
     if outcome.get("error") is None:
         # The join returns as soon as the worker exits, so a worker that
         # finished after the deadline would otherwise hand back a result the

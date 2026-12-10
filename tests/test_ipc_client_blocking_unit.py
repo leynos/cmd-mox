@@ -17,11 +17,14 @@ import pytest
 
 from cmd_mox.ipc import _deadline, client
 from cmd_mox.unittests.test_ipc_deadline import _FakeClock
+from tests._ipc_client_fakes import (
+    _SAFETY_TIMEOUT,
+    _advance_clock_on_join,
+    _ControlledWorker,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-_SAFETY_TIMEOUT = 5.0
 
 
 class _ThreadRecorder:
@@ -48,66 +51,6 @@ class _ThreadRecorder:
     def bind(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Serve as the client module's ``threading.Thread`` for one test."""
         monkeypatch.setattr(client, "threading", types.SimpleNamespace(Thread=self))
-
-
-def _event_blocked_worker() -> tuple[threading.Thread, threading.Event]:
-    """Start a daemon worker that stays alive until its release event is set.
-
-    This is real-thread coverage of the cancellation lifecycle. The wait is
-    bounded so the worker terminates even when a mutant never cancels it:
-    the suite then fails on its assertions rather than hanging.
-
-    Returns
-    -------
-    tuple[threading.Thread, threading.Event]
-        The started daemon thread and the event that ends it.
-    """
-    release = threading.Event()
-    started = threading.Event()
-
-    def block() -> None:
-        """Stay alive until the test releases the worker."""
-        started.set()
-        release.wait(_SAFETY_TIMEOUT)
-
-    worker = threading.Thread(target=block, daemon=True)
-    worker.start()
-    assert started.wait(_SAFETY_TIMEOUT), "the worker never started"
-    return worker, release
-
-
-def _join_bounded(worker: threading.Thread) -> None:
-    """Release-safe join used by test clean-up."""
-    worker.join(_SAFETY_TIMEOUT)
-    assert not worker.is_alive(), "the worker outlived the test"
-
-
-class _ControlledWorker:
-    """Thread stand-in whose liveness the test releases explicitly.
-
-    The timeout branch must be observed without depending on how promptly a
-    real thread is scheduled. A release flag makes the worker's state
-    deterministic, and because ``join`` never blocks, a mutant that drops the
-    join timeout still fails the assertions instead of hanging the suite.
-    """
-
-    def __init__(self, *, exits_on_cancel: bool) -> None:
-        """Choose whether cancelling the worker ends it."""
-        self.exits_on_cancel = exits_on_cancel
-        self.released = False
-        self.joins: list[float | None] = []
-
-    def start(self) -> None:
-        """Run no target; the test drives the worker's state instead."""
-
-    def join(self, timeout: float | None = None) -> bool:
-        """Record the budget and report whether the worker had exited."""
-        self.joins.append(timeout)
-        return not self.is_alive()
-
-    def is_alive(self) -> bool:
-        """Report liveness until the worker is released, if it ever is."""
-        return not (self.exits_on_cancel and self.released)
 
 
 def test_run_blocking_io_uses_a_named_daemon_worker_and_returns_its_value(
@@ -362,12 +305,21 @@ def test_run_blocking_io_cancels_a_worker_that_outlives_the_deadline(
     """An unfinished worker is cancelled once its budget is spent.
 
     A stand-in clock and a stand-in worker select the branch, so thread startup
-    on a loaded host cannot turn the live deadline into an expired one.
+    on a loaded host cannot turn the live deadline into an expired one. Every
+    join advances the clock by the wait it asked for.
     """
-    monkeypatch.setattr(client, "remaining", lambda _deadline: 0.05)
-    monkeypatch.setattr(client, "remaining_or_none", lambda _deadline: 0.05)
+    clock = _FakeClock(time.monotonic())
+    monkeypatch.setattr(
+        client, "remaining", functools.partial(_deadline.remaining, clock=clock)
+    )
+    monkeypatch.setattr(
+        client,
+        "remaining_or_none",
+        functools.partial(_deadline.remaining_or_none, clock=clock),
+    )
     monkeypatch.setattr(client, "IO_CANCEL_GRACE", 0.01)
     worker = _ControlledWorker(exits_on_cancel=True)
+    _advance_clock_on_join(worker, clock, monkeypatch)
     cancels: list[str] = []
 
     def cancel() -> None:
@@ -380,8 +332,9 @@ def test_run_blocking_io_cancels_a_worker_that_outlives_the_deadline(
     )
 
     with pytest.raises(TimeoutError) as excinfo:
-        # The stand-in clock decides the budget, so this deadline is unused.
-        client._run_blocking_io(lambda: "too late", deadline=0.0, cancel=cancel)
+        client._run_blocking_io(
+            lambda: "too late", deadline=clock.now + 0.05, cancel=cancel
+        )
 
     assert worker.joins[0] == pytest.approx(0.05), (
         "the timed join did not run with the remaining budget"
@@ -401,9 +354,18 @@ def test_run_blocking_io_joins_with_the_budget_left_after_startup(
     reports the smaller remainder, so the join budget proves the recomputation
     happens.
     """
-    monkeypatch.setattr(client, "remaining_or_none", lambda _deadline: 0.01)
+    clock = _FakeClock(time.monotonic())
+    monkeypatch.setattr(
+        client, "remaining", functools.partial(_deadline.remaining, clock=clock)
+    )
+    monkeypatch.setattr(
+        client,
+        "remaining_or_none",
+        functools.partial(_deadline.remaining_or_none, clock=clock),
+    )
     monkeypatch.setattr(client, "IO_CANCEL_GRACE", 0.01)
     worker = _ControlledWorker(exits_on_cancel=True)
+    _advance_clock_on_join(worker, clock, monkeypatch)
     cancels: list[str] = []
 
     def cancel() -> None:
@@ -411,14 +373,17 @@ def test_run_blocking_io_joins_with_the_budget_left_after_startup(
         cancels.append("called")
         worker.released = True
 
-    monkeypatch.setattr(
-        client, "threading", types.SimpleNamespace(Thread=lambda **_kwargs: worker)
-    )
+    def thread(**_kwargs: object) -> _ControlledWorker:
+        """Spend most of the budget while the worker starts."""
+        clock.now += 0.04
+        return worker
+
+    monkeypatch.setattr(client, "threading", types.SimpleNamespace(Thread=thread))
 
     with pytest.raises(TimeoutError):
         client._run_blocking_io(
             lambda: "too late",
-            deadline=time.monotonic() + _SAFETY_TIMEOUT,
+            deadline=clock.now + 0.05,
             cancel=cancel,
         )
 
@@ -467,82 +432,6 @@ def test_run_blocking_io_cancels_a_worker_started_before_the_budget_ran_out(
     assert constructed == ["built"], "the budget was rechecked before the worker ran"
 
 
-def test_join_with_timeout_reports_the_exact_timeout_message(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A cancelled worker still leaves the caller with the base timeout text."""
-    monkeypatch.setattr(client, "IO_CANCEL_GRACE", 1.0)
-    worker = _ControlledWorker(exits_on_cancel=True)
-    cancels: list[str] = []
-
-    def cancel() -> None:
-        """Record the cancellation and end the worker."""
-        cancels.append("called")
-        worker.released = True
-
-    with pytest.raises(TimeoutError) as excinfo:
-        client._join_with_timeout_and_cancel(
-            typ.cast("threading.Thread", worker), 0.01, cancel
-        )
-
-    assert worker.joins == [0.01], "the caller did not join for its budget"
-    assert cancels == ["called"], "the timeout did not cancel the worker"
-    assert not worker.is_alive(), (
-        "the timeout was reported while the cancelled worker still ran"
-    )
-    assert str(excinfo.value) == "IPC client operation timed out", (
-        "the timeout message changed"
-    )
-
-
-def test_join_with_timeout_names_a_wedged_worker_exactly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A worker that ignores cancellation is named in the exact timeout text."""
-    monkeypatch.setattr(client, "IO_CANCEL_GRACE", 0.01)
-    worker = _ControlledWorker(exits_on_cancel=False)
-
-    with pytest.raises(TimeoutError) as excinfo:
-        client._join_with_timeout_and_cancel(
-            typ.cast("threading.Thread", worker), 0.01, lambda: None
-        )
-
-    assert worker.joins, "the caller never joined the worker"
-    assert worker.joins[0] == pytest.approx(0.01), (
-        "the caller did not join for its budget"
-    )
-    grace_joins = worker.joins[1:]
-    assert all(budget is not None and 0 < budget <= 0.05 for budget in grace_joins), (
-        "the cancellation grace joined without a bounded timeout"
-    )
-    assert str(excinfo.value) == (
-        "IPC client operation timed out; the I/O worker did not exit after cancellation"
-    ), "the wedged-worker suffix changed"
-
-
-def test_cancel_and_await_worker_waits_for_a_real_worker_to_exit() -> None:
-    """Cancellation is offered to a real worker and its exit is awaited."""
-    worker, release = _event_blocked_worker()
-    cancels: list[str] = []
-
-    def cancel() -> None:
-        """Record the cancellation and release the worker."""
-        cancels.append("called")
-        release.set()
-
-    try:
-        exited = client._cancel_and_await_worker(worker, cancel)
-        assert not worker.is_alive(), (
-            "the helper returned while the cancelled worker still ran"
-        )
-    finally:
-        release.set()
-    _join_bounded(worker)
-
-    assert cancels == ["called"], "the worker was never cancelled"
-    assert exited is True, "the helper did not observe the cancelled worker exit"
-
-
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
@@ -585,47 +474,3 @@ def test_extract_outcome_treats_a_none_error_as_absent() -> None:
     assert client._extract_outcome({"error": None, "value": "ok"}) == "ok", (
         "a None error must not be raised"
     )
-
-
-def test_join_with_timeout_returns_promptly_for_a_finished_worker() -> None:
-    """A worker that has already exited is accepted without cancellation."""
-    cancel_calls: list[str] = []
-
-    def cancel() -> None:
-        """Record an unexpected cancellation."""
-        cancel_calls.append("called")
-
-    worker = threading.Thread(target=lambda: None, daemon=True)
-    worker.start()
-    worker.join(_SAFETY_TIMEOUT)
-
-    client._join_with_timeout_and_cancel(worker, 0.05, cancel)
-
-    assert not cancel_calls, "a finished worker was cancelled"
-
-
-def test_join_wait_is_sliced_at_the_platform_join_limit() -> None:
-    """A budget beyond ``Thread.join``'s limit is joined in slices.
-
-    ``Thread.join`` raises ``OverflowError`` above ``threading.TIMEOUT_MAX``;
-    a deadline that far away must still be honoured as a joined wait rather
-    than an exception, with cancellation once the budget is spent.
-    """
-    worker = _ControlledWorker(exits_on_cancel=True)
-    cancels: list[str] = []
-    budget = 2 * threading.TIMEOUT_MAX
-
-    def cancel() -> None:
-        """Record the cancellation and end the worker."""
-        cancels.append("called")
-        worker.released = True
-
-    with pytest.raises(TimeoutError):
-        client._join_with_timeout_and_cancel(
-            typ.cast("threading.Thread", worker), budget, cancel
-        )
-
-    assert worker.joins[:2] == [threading.TIMEOUT_MAX, threading.TIMEOUT_MAX], (
-        "the join wait was not sliced at the platform limit"
-    )
-    assert cancels == ["called"], "the worker was not cancelled after the budget"
