@@ -88,6 +88,19 @@ class TestSpyArgumentRedaction:
         assert "credential-prefix" not in message, "Raw prefix leaked"
         assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
 
+    def test_assert_called_with_masks_url_with_redacted_query_whole(self) -> None:
+        """A URL ending in a redacted query value is not an inline key form."""
+        value = "https://example.invalid/opaque-token?%74oken=opaque"
+        spy = create_spy_with_invocation("curl", ["--output", value], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with("--token", value)
+
+        message = str(exc.value)
+        assert "opaque" not in message, "URL path or query value leaked"
+        assert "https://" not in message, "the whole argument should be masked"
+        assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
+
     def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
         """assert_not_called masks a credential in the last recorded arguments."""
         spy = create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})

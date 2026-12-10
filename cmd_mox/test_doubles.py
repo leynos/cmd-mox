@@ -5,8 +5,8 @@ from __future__ import annotations
 import enum
 import typing as typ
 
-from ._argument_redaction import sensitive_positions
-from .domain import REDACTED_VALUE, format_args, mask_env_mapping
+from ._argument_diagnostics import render_argument_tuple
+from .domain import format_args, mask_env_mapping
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
@@ -651,39 +651,6 @@ class CommandDouble:
             )
             raise AssertionError(msg)
 
-    def _render_arguments(
-        self,
-        args: tuple[str, ...],
-        *,
-        other_args: tuple[str, ...] | None = None,
-    ) -> str:
-        """Return a redacted tuple representation for an argument mismatch.
-
-        Returns
-        -------
-        str
-            The argument tuple's ``repr`` with sensitive values masked. The
-            opposite tuple's option names also mask this tuple at the same
-            positions, because the two tuples may name the option differently.
-            A value the local redactor changed and that ends with the mask
-            token keeps its form, so an inline ``KEY=<redacted>`` retains its
-            key; every other value at an opposite-sensitive position is
-            replaced entirely. The tuple wrapper preserves the trailing comma
-            of a singleton.
-        """
-        raw_args = list(args)
-        safe_args = format_args(self.name, raw_args)
-        if other_args is not None:
-            positions = sensitive_positions(other_args, command=self.name)
-            safe_args = [
-                value
-                if index not in positions
-                or (raw_args[index] != value and value.endswith(REDACTED_VALUE))
-                else REDACTED_VALUE
-                for index, value in enumerate(safe_args)
-            ]
-        return repr(tuple(safe_args))
-
     def _validate_arguments(
         self, invocation: Invocation, expected_args: tuple[str, ...]
     ) -> None:
@@ -695,9 +662,10 @@ class CommandDouble:
             expected_args,
             # Only the opposite tuple contributes cross-masking; positions
             # within each tuple are already handled by format_args.
-            render=lambda args: self._render_arguments(
+            render=lambda args: render_argument_tuple(
+                self.name,
                 args,
-                other_args=(expected_args if args is actual_args else actual_args),
+                other_args=expected_args if args is actual_args else actual_args,
             ),
         )
 
