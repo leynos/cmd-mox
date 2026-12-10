@@ -97,10 +97,16 @@ class Scrubber(typ.Protocol):
     concurrently.  Implementations must be thread-safe when one session is
     shared across threads, and must not assume that any session lock is held.
 
-    The returned recording is treated as a sanitized copy and appended only
-    after the call returns.  The ``sequence`` field read from the provisional
-    recording is ignored: the session assigns the append-order sequence after
-    scrubbing, so a scrubber cannot choose or reorder sequences.
+    The provisional recording is read-only input: treat *recording* as
+    immutable and return the sanitized value, for example by calling
+    :func:`dataclasses.replace`.  Mutating the argument in place is not
+    supported.  The session appends only the returned value, and it may
+    discard the argument without appending it, so an in-place edit can be lost.
+
+    The returned recording is appended only after the call returns.  The
+    ``sequence`` field read from the provisional recording is ignored: the
+    session assigns the append-order sequence after scrubbing, so a scrubber
+    cannot choose or reorder sequences.
 
     Raising an exception rejects the recording.  The exception propagates to
     the caller of ``record()``, the recording is discarded, and no sequence
@@ -115,13 +121,15 @@ class Scrubber(typ.Protocol):
         Parameters
         ----------
         recording : RecordedInvocation
-            The provisional recording.  Its ``sequence`` is a placeholder
-            that the session replaces after this method returns.
+            The provisional recording, which must be treated as read-only.
+            Its ``sequence`` is a placeholder that the session replaces after
+            this method returns.
 
         Returns
         -------
         RecordedInvocation
-            The sanitized recording to append.
+            The sanitized recording to append.  Return a new value rather than
+            mutating *recording* in place.
 
         Raises
         ------

@@ -56,6 +56,12 @@ class RecordingSession:
         Additional environment variable keys to include when present.
     command_filter : str | list[str] | None
         If set, only record invocations matching the given command name(s).
+        Matching ignores case, and entries are stored lower-cased in a fresh
+        list, so later mutation of a supplied list has no effect.  ``None``
+        and an empty list disable filtering; an empty-string entry matches
+        only the empty command name.  The command's own spelling is compared
+        as given: paths such as ``/usr/bin/git`` and extensions such as
+        ``git.exe`` are not stripped, so neither matches an entry of ``git``.
     """
 
     def __init__(
@@ -222,9 +228,10 @@ class RecordingSession:
         """Finalize the session and persist the fixture to disk.
 
         The session must have been started.  Concurrent calls are serialized:
-        exactly one fixture is built and written, and every caller receives
-        that same object.  If the write fails, the session remains finalized
-        but no fixture is cached, so a later call retries the save.
+        when the first save succeeds, exactly one fixture is built and written
+        and every caller receives that same object.  If the save fails, the
+        session remains finalized but no fixture is cached, so a later call
+        builds and writes another fixture.
 
         Returns
         -------
@@ -235,7 +242,7 @@ class RecordingSession:
         ------
         LifecycleError
             If the session has not been started.
-        cmd_mox.atomic_write.AtomicWriteError
+        cmd_mox._atomic_write.AtomicWriteError
             If the fixture cannot be written.  A previous complete fixture at
             the destination is left in place when replacement did not occur.
         """  # ruff: ignore[docstring-extraneous-exception] - FixtureFile.save propagates this caller-visible failure.

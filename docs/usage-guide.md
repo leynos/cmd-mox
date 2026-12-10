@@ -619,9 +619,10 @@ fixture = session.finalize()                 # Persist and return FixtureFile
 A session may be shared by threads that record passthrough results while
 another thread finalizes it:
 
-- `finalize()` is serialized. Concurrent calls build and write one fixture,
-  and every caller receives the same `FixtureFile`. A failed write leaves the
-  session finalized but uncached, so a later call retries the save.
+- `finalize()` is serialized. When the save succeeds, concurrent calls write
+  one fixture and every caller receives the same `FixtureFile`. A failed write
+  leaves the session finalized but uncached, so a later call builds and writes
+  again.
 - Scrubbers run outside the session lock. A scrubber may therefore call back
   into the session, for example to read `is_started` or `fixture_path`, without
   deadlocking, and independent scrubs may run concurrently. Implementations

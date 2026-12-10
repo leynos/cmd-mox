@@ -37,5 +37,7 @@ what to write, not how a stored fixture loads or replays.
   held, so a re-entrant scrubber no longer deadlocks. Scrubbers must be
   thread-safe when one session is shared, and a scrubber that raises discards
   the recording without consuming a sequence number.
-- A session may be finalized concurrently from several threads. All callers
-  receive the same `FixtureFile`, and one fixture is written.
+- A session may be finalized concurrently from several threads. When the save
+  succeeds, all callers receive the same `FixtureFile` and one fixture is
+  written; a failed save caches nothing, so a later call builds and writes
+  again.

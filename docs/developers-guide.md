@@ -166,6 +166,19 @@ rounded to integer milliseconds and clamped at zero, because
 clock can move backwards. Neither the passthrough IPC payload nor the shim's
 result carries a timing field, so the measurement stays inside the coordinator.
 
+`filter_env_subset()` applies its rules in a fixed order. CmdMox internal keys
+(`CMOX_*`, `CMD_MOX_*`) are always excluded. Explicit and allowlisted keys are
+then kept, so they override the system-key and sensitive-name exclusions when
+present in the environment. Remaining system keys and sensitive names are
+dropped, a known command prefix keeps its tool's variables, and everything else
+is dropped, including every unrequested variable for a command without a known
+prefix.
+
+`PassthroughConfig.extra_env` is a separate merge: it is layered onto the
+environment returned to the shim, but its keys are not added to the
+explicit-key snapshot and therefore do not become recording provenance. Only
+`.with_env()` keys and the session's `env_allowlist` do that.
+
 ## Recording session concurrency
 
 `RecordingSession` uses two locks. `_finalize_lock` serializes the whole
@@ -184,19 +197,6 @@ without deadlocking, and it makes scrubber thread-safety the implementation's
 responsibility; the `Scrubber` protocol documents that contract, including the
 ignored provisional sequence and the rule that a raising scrubber consumes no
 sequence number.
-
-`filter_env_subset()` applies its rules in a fixed order. CmdMox internal keys
-(`CMOX_*`, `CMD_MOX_*`) are always excluded. Explicit and allowlisted keys are
-then kept, so they override the system-key and sensitive-name exclusions when
-present in the environment. Remaining system keys and sensitive names are
-dropped, a known command prefix keeps its tool's variables, and everything else
-is dropped, including every unrequested variable for a command without a known
-prefix.
-
-`PassthroughConfig.extra_env` is a separate merge: it is layered onto the
-environment returned to the shim, but its keys are not added to the
-explicit-key snapshot and therefore do not become recording provenance. Only
-`.with_env()` keys and the session's `env_allowlist` do that.
 
 ## Diagnostic environment masking
 

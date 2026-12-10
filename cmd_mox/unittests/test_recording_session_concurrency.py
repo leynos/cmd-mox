@@ -157,6 +157,92 @@ class TestRecordingSessionConcurrency:
         assert errors == []
         assert len(session._recordings) == 1
 
+    def test_scrubber_may_record_another_invocation(self, tmp_path: Path) -> None:
+        """A scrubber that records recursively appends the nested call first."""
+        session_holder: list[RecordingSession] = []
+
+        class _NestingScrubber:
+            """Scrubber double that records one nested invocation."""
+
+            should_recurse = True
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Record an inner invocation once, then return the outer one."""
+                if self.should_recurse:
+                    self.should_recurse = False
+                    session_holder[0].record(
+                        _make_invocation(command="inner"), _make_response()
+                    )
+                return recording
+
+        session = RecordingSession(tmp_path / "out.json", scrubber=_NestingScrubber())
+        session_holder.append(session)
+        session.start()
+
+        errors: list[Exception] = []
+
+        def _record() -> None:
+            """Record the outer invocation, capturing any failure."""
+            try:
+                session.record(_make_invocation(command="outer"), _make_response())
+            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+                errors.append(exc)
+
+        thread = threading.Thread(target=_record, daemon=True)
+        thread.start()
+        _join_all([thread])
+
+        assert errors == []
+        assert [recording.command for recording in session._recordings] == [
+            "inner",
+            "outer",
+        ]
+        assert [recording.sequence for recording in session._recordings] == [0, 1]
+
+    def test_finalize_completes_while_a_scrub_is_blocked(self, tmp_path: Path) -> None:
+        """Finalize does not wait for a blocked scrub, which is then rejected."""
+        path = tmp_path / "out.json"
+        scrub_entered = threading.Event()
+        scrub_release = threading.Event()
+
+        class _BlockingScrubber:
+            """Scrubber double that blocks until the test releases it."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Signal entry, wait for the release, then return the recording."""
+                scrub_entered.set()
+                assert scrub_release.wait(timeout=10)
+                return recording
+
+        session = RecordingSession(path, scrubber=_BlockingScrubber())
+        session.start()
+        errors: list[Exception] = []
+
+        def _record() -> None:
+            """Record one invocation, capturing the expected lifecycle error."""
+            try:
+                session.record(_make_invocation(), _make_response())
+            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+                errors.append(exc)
+
+        thread = threading.Thread(target=_record, daemon=True)
+        thread.start()
+        assert scrub_entered.wait(timeout=5), "the scrubber never started"
+
+        # Finalize must return while the scrub is still blocked: file I/O and
+        # the snapshot never wait for a scrubber.
+        fixture = session.finalize()
+        assert thread.is_alive(), "the scrub should still be blocked"
+        assert fixture.recordings == []
+
+        scrub_release.set()
+        _join_all([thread])
+
+        assert len(errors) == 1
+        assert isinstance(errors[0], LifecycleError)
+        assert session._recordings == []
+        assert FixtureFile.load(path).recordings == []
+
     def test_finalize_during_a_scrub_rejects_the_recording(
         self, tmp_path: Path
     ) -> None:

@@ -179,12 +179,13 @@ wrote an empty fixture, which could replace a fixture that already existed.
 Recording after finalization still raises `LifecycleError`.
 
 Sessions are safe to share across threads. Concurrent `finalize()` calls write
-one fixture and return the same `FixtureFile`; a failed save leaves the session
-finalized but uncached so a later call retries. Scrubbers run outside the
-session lock, may call back into the session, and must be thread-safe when one
-session is shared. The session assigns each recording's `sequence` in append
-order after scrubbing, so a scrubber cannot reorder recordings, and a scrubber
-that raises discards the recording without consuming a sequence number. See
+one fixture and return the same `FixtureFile` when the save succeeds; a failed
+save leaves the session finalized but uncached, so a later call builds and
+writes again. Scrubbers run outside the session lock, may call back into the
+session, and must be thread-safe when one session is shared. The session
+assigns each recording's `sequence` in append order after scrubbing, so a
+scrubber cannot reorder recordings, and a scrubber that raises discards the
+recording without consuming a sequence number. See
 [record safely from several threads](usage-guide.md#record-safely-from-several-threads).
 The
 [recording session lifecycle migration note](recording-session-lifecycle-migration-note.md)
