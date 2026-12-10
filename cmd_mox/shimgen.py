@@ -380,9 +380,11 @@ def _write_windows_launcher(launcher: Path, *, exclusive: bool = False) -> None:
         If the launcher cannot be written; a partial file is removed first.
     """
     data = _expected_windows_launcher_bytes()
+    identity: tuple[int, int] | None = None
     try:
         if exclusive:
             with launcher.open("xb") as stream:
+                identity = _file_identity(stream)
                 stream.write(data)
         else:
             launcher.write_bytes(data)
@@ -392,13 +394,34 @@ def _write_windows_launcher(launcher: Path, *, exclusive: bool = False) -> None:
     except OSError:
         # The failed write can leave an empty or truncated launcher behind,
         # which a retry would then reject as a foreign entry.
-        _discard_partial_launcher(launcher)
+        _discard_partial_launcher(launcher, identity)
         raise
 
 
-def _discard_partial_launcher(launcher: Path) -> None:
-    """Remove a partially written launcher, logging a refused removal."""
+def _file_identity(handle: typ.BinaryIO) -> tuple[int, int]:
+    """Return the device and inode identifying the open *handle*."""
+    info = os.fstat(handle.fileno())
+    return (info.st_dev, info.st_ino)
+
+
+def _path_identity(path: Path) -> tuple[int, int]:
+    """Return the device and inode currently occupying *path*."""
+    info = path.stat()
+    return (info.st_dev, info.st_ino)
+
+
+def _discard_partial_launcher(
+    launcher: Path, identity: tuple[int, int] | None = None
+) -> None:
+    """Remove a partial launcher we still own, logging a refused removal.
+
+    When *identity* is known, the path is removed only while it still names the
+    file this attempt created; a replacement installed by another writer is
+    left intact.
+    """
     try:
+        if identity is not None and _path_identity(launcher) != identity:
+            return
         launcher.unlink()
     except FileNotFoundError:
         pass

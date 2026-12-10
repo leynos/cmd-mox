@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import pathlib
 import tempfile
+import typing as typ
 
 import pytest
 from hypothesis import example, given, settings
@@ -425,3 +426,54 @@ def test_ensure_shim_accepts_a_matching_launcher_created_after_inspection(
 
     assert inspections == 2
     assert launcher.read_bytes() == expected
+
+
+def test_failed_exclusive_write_preserves_a_replacement(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cleanup does not delete a launcher another writer installed."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    original_open = pathlib.Path.open
+
+    class _ReplacingStream:
+        """Fail a partial write after a concurrent writer replaces the path."""
+
+        def __init__(self, handle: object) -> None:
+            """Wrap the open launcher stream."""
+            self._handle = typ.cast("typ.BinaryIO", handle)
+
+        def __enter__(self) -> _ReplacingStream:
+            """Return this stream wrapper."""
+            return self
+
+        def __exit__(self, *exc_info: object) -> None:
+            """Close the handle, then install a foreign replacement."""
+            self._handle.close()
+            launcher.unlink()
+            launcher.write_bytes(b"foreign")
+
+        def fileno(self) -> int:
+            """Return the wrapped handle's descriptor."""
+            return self._handle.fileno()
+
+        def write(self, data: bytes) -> int:
+            """Write a partial launcher, then fail like a full disk."""
+            self._handle.write(b"partial")
+            msg = "disk full"
+            raise OSError(msg)
+
+    def replacing_open(self: pathlib.Path, mode: str = "r") -> object:
+        """Return the real handle, or the failing wrapper for the launcher."""
+        handle = original_open(self, mode)
+        if self == launcher and "x" in mode:
+            return _ReplacingStream(handle)
+        return handle
+
+    monkeypatch.setattr(pathlib.Path, "open", replacing_open)
+
+    with pytest.raises(OSError, match="disk full"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+    monkeypatch.setattr(pathlib.Path, "open", original_open)
+    assert launcher.read_bytes() == b"foreign"
