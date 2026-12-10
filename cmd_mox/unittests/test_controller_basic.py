@@ -8,6 +8,7 @@ import typing as typ
 import pytest
 
 from cmd_mox.controller import CmdMox
+from cmd_mox.ipc import Invocation
 from cmd_mox.test_doubles import MockCommand, SpyCommand, StubCommand
 from cmd_mox.unittests._env_helpers import shim_path
 
@@ -135,3 +136,20 @@ def test_is_recording_property() -> None:
     assert not stub.is_recording
     assert mock.is_recording
     assert spy.is_recording
+
+
+def test_record_invocation_applies_the_recording_rule() -> None:
+    """record_invocation appends only for mocks and spies."""
+    mox = CmdMox()
+    stub = mox.stub("stub")
+    mock = mox.mock("mock")
+    spy = mox.spy("spy")
+    invocation = Invocation(command="stub", args=[], stdin="", env={})
+
+    stub.record_invocation(invocation)
+    mock.record_invocation(invocation)
+    spy.record_invocation(invocation)
+
+    assert stub.invocations == []
+    assert mock.invocations == [invocation]
+    assert spy.invocations == [invocation]

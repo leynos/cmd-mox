@@ -462,8 +462,7 @@ class CmdMox:
         resp = self._invoke_handler_with_overrides(
             double, invocation, applied_overrides
         )
-        if double.is_recording:
-            double.invocations.append(invocation)
+        double.record_invocation(invocation)
         return resp
 
     def _reject_mock_invocation(
@@ -478,7 +477,7 @@ class CmdMox:
         Response
             The failure response sent to the caller.
         """
-        double.invocations.append(invocation)
+        double.record_invocation(invocation)
         self._rejections.record(double, invocation, reason)
         safe_args = double.expectation.redacted_arguments(invocation.args)
         return rejection_response(invocation, reason, safe_args=safe_args)
@@ -510,7 +509,7 @@ class CmdMox:
 
         if matched := replay_session.match(invocation):
             finalize_response_env(matched, overrides)
-            double.invocations.append(invocation)
+            double.record_invocation(invocation)
             return matched
 
         if replay_session.strict_matching:
@@ -638,8 +637,7 @@ class CmdMox:
     def _handle_passthrough_result(self, result: PassthroughResult) -> Response:
         """Finalize a passthrough invocation once the shim reports results."""
         double, invocation, resp = self._passthrough_coordinator.finalize_result(result)
-        if double.is_recording:
-            double.invocations.append(invocation)
+        double.record_invocation(invocation)
         self._record_completed_invocation(invocation, double)
         self._passthrough_coordinator.mark_recorded(invocation.invocation_id)
         return resp

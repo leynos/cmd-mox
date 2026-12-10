@@ -13,14 +13,13 @@ from cmd_mox.errors import UnexpectedCommandError, VerificationError
 from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import RecordedInvocation
 from cmd_mox.record.replay import ReplaySession
+from cmd_mox.test_doubles import CommandDouble
 from tests.helpers.fixtures import write_minimal_replay_fixture, write_replay_fixture
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from syrupy.assertion import SnapshotAssertion
-
-    from cmd_mox.test_doubles import CommandDouble
 
 
 def _recording(command: str, args: list[str], stdout: str) -> RecordedInvocation:
@@ -253,6 +252,23 @@ class TestControllerReplayIntegration:
         _assert_replay_recorded(mox, expectation)
         assert expectation.spy.call_count == 1
 
+    def test_replay_match_honours_recording_rule(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A replay match appends history only when the double records calls."""
+        mox = CmdMox()
+        fixture_path = write_minimal_replay_fixture(tmp_path)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(CommandDouble, "is_recording", property(lambda _self: False))
+            expectation = _handle_replay_match(mox, fixture_path)
+
+        assert expectation.response.stdout == "ok\n"
+        assert expectation.spy.invocations == []
+        assert list(mox.journal) == [expectation.invocation]
+        assert expectation.spy.replay_session is not None
+        assert expectation.spy.replay_session.consumed_count == 1
+
     def test_strict_replay_mismatch_raises_without_recording(
         self, tmp_path: Path
     ) -> None:
@@ -281,6 +297,28 @@ class TestControllerReplayIntegration:
             mox, spy, expected_stdout="fallback"
         )
         _assert_replay_recorded(mox, expectation)
+
+    def test_fuzzy_replay_mismatch_honours_recording_rule(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A fuzzy fallback appends history only when the double records calls."""
+        mox = CmdMox()
+        fixture_path = write_minimal_replay_fixture(tmp_path)
+        spy = (
+            mox.spy("git").returns(stdout="fallback").replay(fixture_path, strict=False)
+        )
+
+        with monkeypatch.context() as patch:
+            patch.setattr(CommandDouble, "is_recording", property(lambda _self: False))
+            expectation = _handle_fuzzy_replay_mismatch(
+                mox, spy, expected_stdout="fallback"
+            )
+
+        assert expectation.response.stdout == "fallback"
+        assert spy.invocations == []
+        assert list(mox.journal) == [expectation.invocation]
+        assert spy.replay_session is not None
+        assert spy.replay_session.consumed_count == 0
 
     def test_fuzzy_replay_mismatch_falls_back_to_dynamic_handler(
         self, tmp_path: Path

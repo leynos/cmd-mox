@@ -504,6 +504,22 @@ class CommandDouble:
         """
         return len(self.invocations)
 
+    def record_invocation(self, invocation: Invocation) -> None:
+        """Append *invocation* to this double's history when it records calls.
+
+        Mocks and spies record invocations; stubs do not. This method is the
+        single owner of that rule for controller dispatch paths. The
+        controller's verification journal and any recording session are
+        separate mechanisms and are not affected.
+
+        Parameters
+        ----------
+        invocation : Invocation
+            The completed invocation to record.
+        """
+        if self.is_recording:
+            self.invocations.append(invocation)
+
     # ------------------------------------------------------------------
     # Spy assertions
     # ------------------------------------------------------------------
