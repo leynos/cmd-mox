@@ -260,7 +260,9 @@ any other value, such as an integer, raises `ExpectationConfigurationError`
 naming the zero-based position and the value's type.
 
 `with_stdin` accepts either an exact string or a predicate
-`Callable[[str], bool]` for flexible input checks.
+`Callable[[str], object]` for flexible input checks. The predicate's result is
+coerced with `bool`, and an exception raised by the predicate counts as a
+non-match.
 
 ### Argument matchers (comparators)
 
@@ -525,8 +527,18 @@ spy.assert_called_with("--silent", stdin="payload")
 spy.assert_not_called()
 ```
 
-These methods raise `AssertionError` when expectations are not met and are
-restricted to spy doubles.
+These methods raise `AssertionError` when a spy's expectations are not met.
+Calling one on a stub or mock is a usage error rather than a failed assertion:
+it raises `TypeError` naming the method and stating that it is only valid for
+spies.
+
+`CommandDouble` is a plain class that declares every fluent method explicitly
+and uses `__slots__`. Unknown attributes raise `AttributeError`, so a misspelt
+method such as `assert_caled()` fails as an ordinary attribute error rather
+than returning a typing-only placeholder. Instances reject attributes the class
+does not declare, and they have no `__dict__`. The slots also omit
+`__weakref__`, so `weakref.ref(double)` raises `TypeError`; hold a strong
+reference instead.
 
 ## IPC payload migration
 
@@ -1305,7 +1317,8 @@ few common ones are:
 - `with_matching_args(*matchers)` – match arguments using literal strings
   (exact equality) or comparators.
 - `with_stdin(data_or_matcher)` – expect specific standard input (`str`) or
-  validate it with a predicate `Callable[[str], bool]`. Shims read non-terminal
+  validate it with a predicate `Callable[[str], object]`; the result is coerced
+  with `bool`, and an exception counts as a non-match. Shims read non-terminal
   standard input until EOF; terminal input is skipped. Close or redirect
   standard input when no input is intended. See the
   [shim path guidance](#wiring-a-tool-to-a-shim-by-absolute-path).
@@ -1375,7 +1388,8 @@ few common ones are:
 - `passthrough()` – for spies, run the real command while recording it.
 - `assert_called()`, `assert_not_called()`,
   `assert_called_with(*args, stdin=None, env=None)` – spy-only helpers for
-  post-verification assertions.
+  post-verification assertions; calling one on a stub or mock raises
+  `TypeError`.
 
 Refer to the [design document](./python-native-command-mocking-design.md) for
 the full table of methods and examples.

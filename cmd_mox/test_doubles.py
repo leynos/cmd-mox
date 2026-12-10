@@ -1,4 +1,4 @@
-"""Command double implementations and expectation proxies."""
+"""Command double implementations."""
 
 from __future__ import annotations
 
@@ -11,81 +11,13 @@ from .ipc import Invocation, Response
 
 if typ.TYPE_CHECKING:  # pragma: no cover - typing-only import
     import collections.abc as cabc
+    from pathlib import Path
 
     from .controller import CmdMox
     from .expectations import ArgMatcher
-
-if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
-    from pathlib import Path
-
     from .record.replay import ReplaySession
     from .record.scrubber import Scrubber
     from .record.session import RecordingSession
-
-    class _ExpectationProtocol(typ.Protocol):
-        """Typing-only view of the fluent expectation API on ``CommandDouble``."""
-
-        def with_args(self, *args: str) -> typ.Self:
-            """Require the command to be invoked with exactly *args*."""
-
-        def with_matching_args(self, *matchers: ArgMatcher) -> typ.Self:
-            """Match positional arguments with literal strings or predicates."""
-
-        def with_stdin(self, data: str | cabc.Callable[[str], bool]) -> typ.Self:
-            """Expect stdin to equal *data* or satisfy a predicate."""
-
-        def with_env(self, mapping: dict[str, str]) -> typ.Self:
-            """Expect the environment to contain the provided mapping."""
-
-        def times(self, count: int) -> typ.Self:
-            """Require the command to be invoked exactly *count* times."""
-
-        def times_called(self, count: int) -> typ.Self:
-            """Verify the spy was called *count* times."""
-
-        def in_order(self) -> typ.Self:
-            """Mark this expectation as ordered relative to others."""
-
-        def any_order(self) -> typ.Self:
-            """Allow this expectation to occur in any order."""
-
-    _ExpectationType = _ExpectationProtocol
-else:
-
-    class _ExpectationType:  # pragma: no cover - runtime placeholder
-        """Runtime stand-in for the expectation protocol, rejecting direct use."""
-
-        def __getattr__(self, name: str) -> cabc.Callable[..., typ.NoReturn]:
-            """Return a callable that rejects typing-only method access.
-
-            Returns
-            -------
-            collections.abc.Callable
-                Callable that raises ``NotImplementedError`` when invoked.
-            """
-
-            def _method(*args: object, **kwargs: object) -> typ.NoReturn:
-                """Raise ``NotImplementedError`` naming the typing-only method."""
-                raise NotImplementedError(f"{name} is typing-only")
-
-            return _method
-
-
-def _create_expectation_proxy() -> type:
-    """Return the active expectation proxy type.
-
-    Typing builds see a :class:`typing.Protocol`; runtime receives a lightweight
-    class that raises when accessed directly.
-
-    Returns
-    -------
-    type
-        The lightweight runtime expectation proxy type.
-    """
-    return _ExpectationType
-
-
-_ExpectationProxy = _create_expectation_proxy()
 
 
 class DoubleKind(enum.StrEnum):
@@ -100,7 +32,7 @@ class DoubleKind(enum.StrEnum):
 # builder API; splitting it would fragment a single cohesive DSL. Pylint's
 # R0904 is the same finding, so it carries the same rationale.
 # pylint: disable-next=too-many-public-methods
-class CommandDouble(_ExpectationProxy):  # type: ignore[misc, ty:unsupported-base]  # runtime proxy; satisfies typing-only protocol
+class CommandDouble:
     """Configuration for a stub, mock, or spy command."""
 
     __slots__ = (
@@ -237,13 +169,14 @@ class CommandDouble(_ExpectationProxy):  # type: ignore[misc, ty:unsupported-bas
         self.expectation.with_matching_args(*matchers)
         return self
 
-    def with_stdin(self, data: str | cabc.Callable[[str], bool]) -> typ.Self:
+    def with_stdin(self, data: str | cabc.Callable[[str], object]) -> typ.Self:
         """Expect the given stdin ``data`` or matcher.
 
         Parameters
         ----------
         data : str or collections.abc.Callable
-            Exact stdin text or predicate used for matching.
+            Exact stdin text or predicate used for matching. Predicate results
+            are coerced with ``bool``; an exception counts as a non-match.
 
         Returns
         -------
@@ -571,9 +504,11 @@ class CommandDouble(_ExpectationProxy):  # type: ignore[misc, ty:unsupported-bas
 
         Raises
         ------
+        TypeError
+            If this double is not a spy.
         AssertionError
-            If this is not a spy or no invocation was recorded.
-        """
+            If no invocation was recorded.
+        """  # ruff: ignore[docstring-extraneous-exception] - TypeError is raised by the validation helper invoked below
         self._validate_spy_usage("assert_called")
         if not self.invocations:
             msg = (
@@ -587,9 +522,11 @@ class CommandDouble(_ExpectationProxy):  # type: ignore[misc, ty:unsupported-bas
 
         Raises
         ------
+        TypeError
+            If this double is not a spy.
         AssertionError
-            If this is not a spy or any invocation was recorded.
-        """
+            If any invocation was recorded.
+        """  # ruff: ignore[docstring-extraneous-exception] - TypeError is raised by the validation helper invoked below
         self._validate_spy_usage("assert_not_called")
         if self.invocations:
             last = self.invocations[-1]
@@ -620,10 +557,12 @@ class CommandDouble(_ExpectationProxy):  # type: ignore[misc, ty:unsupported-bas
 
         Raises
         ------
+        TypeError
+            If this double is not a spy.
         AssertionError
-            If this double is not a spy, no invocation has been recorded, or
-            the most recent invocation's args, stdin (when supplied), or env
-            (when supplied) differ from the expectations.
+            If no invocation has been recorded, or the most recent
+            invocation's args, stdin (when supplied), or env (when supplied)
+            differ from the expectations.
 
         """  # ruff: ignore[docstring-extraneous-exception] - AssertionError is raised by the validation helpers invoked below
         self._validate_spy_usage("assert_called_with")
@@ -637,9 +576,9 @@ class CommandDouble(_ExpectationProxy):  # type: ignore[misc, ty:unsupported-bas
     # ------------------------------------------------------------------
     def _validate_spy_usage(self, method_name: str) -> None:
         """Reject assertion helpers called on a double that is not a spy."""
-        if self.kind is not DoubleKind.SPY:  # pragma: no cover - defensive guard
+        if self.kind is not DoubleKind.SPY:
             msg = f"{method_name}() is only valid for spies"
-            raise AssertionError(msg)
+            raise TypeError(msg)
 
     def _get_last_invocation(self) -> Invocation:
         """Return the most recent invocation, failing if none was recorded."""

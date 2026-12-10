@@ -166,6 +166,12 @@ Feature: CmdMox basic functionality
     And the spy "hi" should have been called with arguments "foo bar"
     And the spy "bye" should not have been called
 
+  Scenario: spy assertion on a mock is a usage error
+    Given a CmdMox controller
+    And the command "hi" is mocked to return "hello"
+    When I call assert_called on the mock "hi" expecting a TypeError
+    Then the spy assertion error message should contain "assert_called() is only valid for spies"
+
   Scenario: spy explicit call count is verified
     Given a CmdMox controller
     And the command "hi" is spied to return "hello" times 2

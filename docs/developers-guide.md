@@ -289,6 +289,34 @@ deliberate and belongs to the documented boundary in the
 [design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics);
 argument redaction covers expectation configuration errors only.
 
+## Command double internals
+
+`CommandDouble` is a plain class with an explicit `__slots__` tuple. Earlier
+releases inherited from a typing-only `_ExpectationProtocol` and a runtime
+`_ExpectationProxy` whose `__getattr__` returned a stub. That proxy was a third
+copy of the fluent DSL, drifted from `Expectation.with_stdin()`, and defeated
+`__slots__`. The concrete methods are now the single definition of the DSL.
+When adding or changing a fluent method, update only the method and its
+docstring; no mirror protocol exists.
+
+The slots are the complete instance layout. Instances have no `__dict__` and
+reject undeclared attributes with `AttributeError`. They also have no
+`__weakref__`, so `weakref.ref(double)` raises `TypeError`. Add any new state
+to the `__slots__` tuple rather than reintroducing a dict-bearing base class.
+
+`_validate_spy_usage()` raises `TypeError` when `assert_called()`,
+`assert_not_called()` or `assert_called_with()` is called on a stub or mock.
+`AssertionError` is reserved for an unmet expectation on a spy. The guard is
+reachable from user code and covered by tests, so it no longer carries a
+`# pragma: no cover` marker.
+
+One runtime DSL keeps the concrete methods visible to type checkers, makes
+unknown attributes fail the way Python attributes normally fail, and stops
+slots from being quietly bypassed. The user-facing contract is in
+[Spies and passthrough mode](usage-guide.md#spies-and-passthrough-mode), and the
+[command double migration note](command-double-migration-note.md) covers
+upgrading existing tests.
+
 ## Coverage ownership
 
 Pull-request CI generates coverage with the ratchet (`with-ratchet: 'true'`)

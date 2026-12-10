@@ -162,6 +162,15 @@ def test_spy_assertion_helpers() -> None:
 
 @scenario(
     str(FEATURES_DIR / "controller.feature"),
+    "spy assertion on a mock is a usage error",
+)
+def test_spy_assertion_on_mock_is_a_usage_error() -> None:
+    """A spy assertion on a mock reports a usage error."""
+    pass
+
+
+@scenario(
+    str(FEATURES_DIR / "controller.feature"),
     "spy explicit call count is verified",
 )
 def test_spy_explicit_call_count_is_verified() -> None:

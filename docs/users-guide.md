@@ -52,6 +52,28 @@ for the available comparators and matching rules, and the
 [argument matcher migration note](with-matching-args-migration-note.md) for
 upgrading expectations that pass plain strings or invalid matcher values.
 
+## Command double attributes and spy misuse
+
+A `CommandDouble` is a plain slotted class. Attributes the class does not
+declare raise `AttributeError`, so a misspelt method such as `assert_caled()`
+fails as an ordinary attribute error rather than returning a typing-only
+placeholder. Instances reject undeclared attributes and have no `__dict__`.
+They also have no `__weakref__`, so `weakref.ref(double)` raises `TypeError`;
+hold a strong reference instead.
+
+The spy assertion helpers `assert_called()`, `assert_not_called()` and
+`assert_called_with()` are only valid on spies. Calling one on a stub or mock
+raises `TypeError`, because that is a usage error rather than a failed
+assertion. On a spy, an unmet expectation still raises `AssertionError`.
+
+`with_stdin()` accepts a predicate returning any object. The result is coerced
+with `bool`, and an exception raised by the predicate counts as a non-match. See
+[Spies and passthrough mode](usage-guide.md#spies-and-passthrough-mode) and
+[Defining expectations](usage-guide.md#defining-expectations) for the full
+contracts. The
+[command double migration note](command-double-migration-note.md) explains how
+to update code that catches `AssertionError` or holds weak references.
+
 ## Reading a verification failure
 
 By default a mock answers a call with its configured response even when the

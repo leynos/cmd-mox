@@ -16,6 +16,9 @@
   from dispatch records.
 - [Expectation Count Migration Note](./expectation-count-migration-note.md):
   Replace invalid `times()` counts and update explicitly counted spies.
+- [Command Double Migration Note](./command-double-migration-note.md): Prepare
+  for plain slotted doubles, `TypeError` for spy-assertion misuse, and the loss
+  of weak-reference support.
 - [Fixture Schema Migration Note](./fixture-schema-migration-note.md): Prepare
   for three-component recording fixture versions.
 - [Fixture Durability Migration Note](./fixture-durability-migration-note.md):
