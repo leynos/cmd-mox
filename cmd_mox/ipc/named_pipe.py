@@ -31,7 +31,7 @@ from cmd_mox.ipc.windows import (
 )
 
 from . import _observability
-from ._deadline import compute_deadline, remaining, remaining_ms, timeout_ms
+from ._deadline import compute_deadline, remaining, timeout_ms, wait_with_budget
 from ._named_pipe_limits import (
     MAX_ACTIVE_CLIENTS,
     ClientSlot,
@@ -271,9 +271,8 @@ class _NamedPipeState:
             result = self._wait_for_overlapped(event, wait_ms)
             if result == self._backend.WAIT_OBJECT_0:
                 break
-            # Any other result means either the shutdown event was signalled
-            # or the wait failed. A slice that simply expired keeps waiting,
-            # unless a stop raced the expiry and the Python flag is already up.
+            # Any other result means the shutdown event was signalled or the
+            # wait failed; a stop racing the expiry sets the flag below.
             if result != self._backend.WAIT_TIMEOUT or self.stop_event.is_set():
                 self._cancel_overlapped(handle, overlapped)
                 self._backend.close_handle(handle)
@@ -448,8 +447,7 @@ class _NamedPipeState:
         self.ready_event.set()
         self._signal_stop_handle()
         # The Win32 event already unblocks the accept wait and any active read;
-        # the poke remains as a cheap belt-and-braces wakeup for a pipe instance
-        # created before the shutdown event existed.
+        # the poke remains a cheap wakeup for a pipe created before it existed.
         self._poke_pipe()
 
     def _signal_stop_handle(self) -> None:
@@ -509,9 +507,8 @@ class _NamedPipeState:
         try:
             self._serve_one_request(handle, started)
         finally:
-            # Disposal is nested so that a failing CloseHandle - plausible when
-            # the cancel-and-drain path has already closed the handle - cannot
-            # skip the permit release and leak capacity permanently.
+            # Disposal is nested so a failing CloseHandle - plausible after a
+            # cancel-and-drain - cannot skip the permit release.
             try:
                 self._dispose_handle(handle)
             finally:
@@ -750,7 +747,11 @@ class _NamedPipeState:
             and drained before the signal propagates, so the kernel is no
             longer writing into the buffer once this returns.
         """
-        result = self._wait_for_overlapped(event, remaining_ms(deadline))
+        result = wait_with_budget(
+            deadline,
+            lambda wait_ms: self._wait_for_overlapped(event, wait_ms),
+            wait_timeout=self._backend.WAIT_TIMEOUT,
+        )
         if result == self._backend.WAIT_OBJECT_0:
             return
         self._cancel_overlapped(handle, overlapped)

@@ -13,7 +13,7 @@ import time
 
 import pytest
 
-from cmd_mox.ipc import _observability, named_pipe
+from cmd_mox.ipc import _deadline, _observability, named_pipe
 from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
 from cmd_mox.ipc.windows import ERROR_IO_PENDING, PipeMessageTooLargeError
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
@@ -329,3 +329,33 @@ def test_read_chunk_propagates_an_unexpected_readfile_error(
         state._read_chunk(object(), time.monotonic() + 5.0, 2)
 
     assert excinfo.value.winerror == UNEXPECTED_WINERROR, "wrong error propagated"
+
+
+def test_a_capped_read_wait_rechecks_the_deadline_before_cancelling(
+    patch_win32: PatchWin32,
+) -> None:
+    """A finite cap expiring is not the deadline, so the read keeps waiting.
+
+    A budget beyond the Win32 finite-wait cap is waited in capped slices. The
+    first slice timing out must re-wait on the same pending read; treating it
+    as expiry would cancel I/O while most of the budget remains.
+    """
+    event_fake = FakeWin32Event([
+        FakeWin32Event.WAIT_TIMEOUT,
+        FakeWin32Event.WAIT_OBJECT_0,
+    ])
+    file_fake, _pipe_fake = patch_win32(
+        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=ERROR_IO_PENDING)]),
+        win32event=event_fake,
+    )
+    state = build_state()
+
+    status, data = state._read_chunk(object(), time.monotonic() + 1e9, 8)
+
+    assert data == b"hi", "the capped wait did not keep waiting for the read"
+    assert status != ERROR_IO_PENDING, "the completed read still reported a status"
+    assert [wait[2] for wait in event_fake.waits] == [
+        _deadline.MAX_FINITE_WAIT_MS,
+        _deadline.MAX_FINITE_WAIT_MS,
+    ], "the capped slices did not use the largest finite wait"
+    assert not file_fake.cancelled, "the read was cancelled with budget remaining"

@@ -22,7 +22,7 @@ from __future__ import annotations
 import functools
 import typing as typ
 
-from ._deadline import TIMEOUT_MESSAGE, remaining, remaining_ms
+from ._deadline import TIMEOUT_MESSAGE, remaining, wait_with_budget
 from .windows import (
     ERROR_BROKEN_PIPE,
     ERROR_IO_PENDING,
@@ -218,7 +218,11 @@ class ReplyDelivery:
         """
         completed: int | None = None
         try:
-            completed = self._wait(event, remaining_ms(deadline))
+            completed = wait_with_budget(
+                deadline,
+                lambda wait_ms: self._wait(event, wait_ms),
+                wait_timeout=self._backend.WAIT_TIMEOUT,
+            )
         finally:
             if completed != self._backend.WAIT_OBJECT_0:
                 self._cancel(handle, overlapped)

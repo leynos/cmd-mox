@@ -1009,13 +1009,20 @@ write, and read, so the three cannot each renew the full budget.
 remainder before every attempt and before the fallback sleep.
 
 Every deadline contract lives in `cmd_mox/ipc/_deadline.py`: `compute_deadline`,
-`remaining`, `remaining_or_none`, `remaining_ms` and `timeout_ms`. `remaining`
-raises once the budget is spent, a remainder of exactly `0.0` counts as
-expired, and callers that treat an absent deadline as unbounded test `is None`
-rather than truthiness. `remaining_ms` and `timeout_ms` cap their result at the
-largest wait a Win32 call accepts, because the validators only require a
-timeout to be finite: a value such as `1e308` would otherwise multiply to
-infinity and raise `OverflowError` out of the wait instead of bounding it.
+`remaining`, `remaining_or_none`, `remaining_ms`, `timeout_ms` and
+`capped_wait_has_budget_left`. `remaining` raises once the budget is spent, a
+remainder of exactly `0.0` counts as expired, and callers that treat an absent
+deadline as unbounded test `is None` rather than truthiness. `remaining_ms`
+reserves one millisecond while any budget remains and yields `0` only once it
+is spent, because a Win32 wait of `0` checks once instead of waiting.
+`remaining_ms` and `timeout_ms` cap their result at the largest finite Win32
+wait (`0xFFFF_FFFE`; `0xFFFF_FFFF` is `INFINITE`), because the validators only
+require a timeout to be finite: a value such as `1e308` would otherwise
+multiply to infinity and raise `OverflowError` out of the wait instead of
+bounding it. A capped wait that reports `WAIT_TIMEOUT` has not necessarily
+spent the deadline, so the named-pipe read and reply waits re-check the
+absolute deadline through `capped_wait_has_budget_left` and re-wait on the same
+pending operation instead of cancelling it.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader

@@ -11,6 +11,8 @@ from __future__ import annotations
 import functools
 import logging
 import time
+import types
+import typing as typ
 
 import pytest
 
@@ -42,6 +44,9 @@ from cmd_mox.unittests._named_pipe_test_helpers import (
     _worker_events,
 )
 from cmd_mox.unittests.test_ipc_deadline import _FakeClock
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 #: Error category each client-disconnect code is reported under.
 _DISCONNECT_CATEGORIES = {
@@ -464,11 +469,15 @@ def test_request_read_and_reply_share_one_deadline(
 
     # Delivery reads the same clock, so the wait it asks for is the remainder.
     monkeypatch.setattr(_named_pipe_reply, "remaining", remaining)
-    monkeypatch.setattr(
-        _named_pipe_reply,
-        "remaining_ms",
-        lambda deadline: int((deadline - now[0]) * 1000),
-    )
+
+    def wait_once(
+        deadline: float, wait: cabc.Callable[[int], int], *, wait_timeout: int
+    ) -> int:
+        """Ask for one wait carrying the remainder on the test clock."""
+        del wait_timeout
+        return wait(int((deadline - now[0]) * 1000))
+
+    monkeypatch.setattr(_named_pipe_reply, "wait_with_budget", wait_once)
     deadlines: list[float] = []
 
     def read(_handle: object, deadline: float) -> bytes:
@@ -487,3 +496,37 @@ def test_request_read_and_reply_share_one_deadline(
     )
     [(_handles, _wait_all, wait_ms)] = event_fake.waits
     assert wait_ms == 500, "the reply started a fresh budget instead of the remainder"
+
+
+def test_a_capped_reply_wait_rechecks_the_deadline_before_cancelling() -> None:
+    """A finite-wait cap expiring re-waits while the deadline still has budget.
+
+    A budget beyond the Win32 finite-wait cap is waited in capped slices, so a
+    slice timeout is not the deadline. Cancelling the pending write there would
+    abandon a reply with most of the connection budget left.
+    """
+    backend = types.SimpleNamespace(
+        WAIT_OBJECT_0=FakeWin32Event.WAIT_OBJECT_0,
+        WAIT_TIMEOUT=FakeWin32Event.WAIT_TIMEOUT,
+    )
+    results = iter([FakeWin32Event.WAIT_TIMEOUT, FakeWin32Event.WAIT_OBJECT_0])
+    waits: list[int] = []
+
+    def wait(_event: object, timeout_ms: int) -> int:
+        """Record the asked-for wait and return the next scripted result."""
+        waits.append(timeout_ms)
+        return next(results)
+
+    cancels: list[tuple[object, object]] = []
+    delivery = _named_pipe_reply.ReplyDelivery(
+        typ.cast("named_pipe.NamedPipeBackend", backend),
+        wait=wait,
+        cancel=lambda handle, overlapped: cancels.append((handle, overlapped)),
+    )
+
+    delivery._await(object(), object(), object(), time.monotonic() + 1e9)
+
+    assert waits == [_deadline.MAX_FINITE_WAIT_MS] * 2, (
+        "the capped slices did not use the largest finite wait"
+    )
+    assert not cancels, "the pending write was cancelled with budget remaining"

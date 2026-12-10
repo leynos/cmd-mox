@@ -277,3 +277,36 @@ def test_stalled_handler_commits_its_effect_before_the_client_budget_expires(
     assert handled == ["attempt-0", "attempt-1"], (
         "each retry must reach the handler as a distinct invocation"
     )
+
+
+def test_named_pipe_server_round_trips_a_large_reply(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reply larger than one pipe buffer arrives whole over a real pipe.
+
+    The transport queues the reply as one overlapped write and waits for the
+    peer to close, so a payload spanning several buffer-sized reads must still
+    round trip unchanged.
+    """
+    socket_path = tmp_path / "ipc.sock"
+    payload = "y" * (256 * 1024)
+    handled: list[str] = []
+
+    def handler(invocation: Invocation) -> Response:
+        """Record the invocation and answer with the large payload."""
+        handled.append(invocation.command)
+        return Response(stdout=payload)
+
+    with NamedPipeServer(
+        socket_path,
+        timeout=2.0,
+        handlers=IPCHandlers(handler=handler),
+    ):
+        monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(socket_path))
+        response = invoke_server(
+            Invocation(command="large", args=[], stdin="", env={}),
+            timeout=2.0,
+        )
+
+    assert handled == ["large"], "the handler did not serve the request"
+    assert response.stdout == payload, "the large reply was truncated or altered"
