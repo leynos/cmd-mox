@@ -183,10 +183,12 @@ explicit-key snapshot and therefore do not become recording provenance. Only
 
 `RecordingSession` uses two locks. `_finalize_lock` serializes the whole
 finalize sequence — cached-fixture check, state snapshot, save, and cache
-assignment — so concurrent finalizers perform one write and share one
-`FixtureFile`. `_lock` guards only short in-memory transitions: the lifecycle
-flags, the fields of a recording being built, and the append. File I/O never
-holds `_lock`, so `record()` and `start()` are not blocked by a slow filesystem.
+assignment — so, when the first save succeeds, concurrent finalizers perform
+one write and share one `FixtureFile`. A failed save propagates its exception,
+leaves no cached fixture, and allows a later `finalize()` call to retry the
+save. `_lock` guards only short in-memory transitions: the lifecycle flags, the
+fields of a recording being built, and the append. File I/O never holds
+`_lock`, so `record()` and `start()` are not blocked by a slow filesystem.
 
 The lock order is `_finalize_lock` then `_lock`; no path acquires them in the
 opposite order. `record()` builds a provisional recording under `_lock`,
