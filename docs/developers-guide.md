@@ -38,13 +38,30 @@ generator normally while propagating those interruptions from the test body.
 The `cmd_mox` fixture also marks `body_failed` when a `BaseException` escapes
 `manager.enter()` or is thrown back through the fixture's `yield`, then
 immediately re-raises the same exception. This records setup and fixture
-failures without consuming interrupts or worker exits.
+failures without consuming interrupts or worker exits. The fixture retains that
+exception and passes it to `_CmdMoxManager.exit()` as `body_exception`.
 
-During teardown, `_CmdMoxManager.exit()` combines `body_failed` with the
-call-stage state recorded by the hook. It suppresses a verification error only
-when a body or call-stage failure already exists and controller cleanup
-succeeds, preserving the original failure. Cleanup errors remain visible as
-teardown failures.
+`pytest_runtest_makereport` stores a failed call-stage exception in
+`STASH_CALL_EXCEPTION`, next to the `STASH_CALL_FAILED` boolean, but only for
+items that request the `cmd_mox` fixture. `pytest_runtest_call` stores the same
+exception for call-stage `KeyboardInterrupt` and `SystemExit`, which pytest can
+propagate before the reporting hook runs.
+
+During teardown, `_CmdMoxManager.exit()` consumes both stash entries and
+combines them with `body_failed`. The exception thrown through the fixture wins
+over the stashed one because it is the object that will propagate. The manager
+suppresses a verification error only when a body or call-stage failure already
+exists and controller cleanup succeeds, preserving the original failure. In
+that branch it attaches the shared
+`cmd_mox.errors.add_verification_failure_note()` note,
+`cmd-mox verification also failed: ...`, to the retained exception. Cleanup
+errors remain visible as teardown failures and leave the exception unannotated.
+
+The note text, and the controller's `WARNING` log for the same condition,
+include the verification error's message. That message can echo command
+arguments, so the disclosure caveat in
+[`python-native-command-mocking-design.md`](python-native-command-mocking-design.md)
+applies.
 
 ## Fail-fast mock rejection
 
