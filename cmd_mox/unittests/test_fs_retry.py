@@ -284,27 +284,34 @@ def test_robust_rmtree_refuses_intact_directory_symlink(tmp_path: Path) -> None:
     assert sentinel.read_text(encoding="utf-8") == "keep", "target must be untouched"
 
 
-def test_windows_permission_error_clears_read_only_then_retries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("operation", ["unlink", "rmdir"])
+def test_windows_permission_error_repairs_and_removes_entry(
+    operation: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A Windows PermissionError chmods the failing entry, then retries it."""
+    """A reported Windows failure is chmodded, retried, and actually removed."""
     target = tmp_path / "read-only-tree"
     target.mkdir()
-    failing = target / "locked.txt"
-    failing.write_text("locked", encoding="utf-8")
+    failing = target / "locked-entry"
+    if operation == "rmdir":
+        failing.mkdir()
+    else:
+        failing.write_text("locked", encoding="utf-8")
     failing_path = os.fspath(failing)
     monkeypatch.setattr(fs_retry.path_utils, "IS_WINDOWS", True)
 
     events: list[tuple[object, ...]] = []
-    unlink_attempts = 0
+    attempts = 0
+    real_remove: cabc.Callable[[str], None] = getattr(os, operation)
+    real_rmdir = os.rmdir
 
-    def fake_unlink(path: str) -> None:
-        """Fail the first removal, then succeed as if chmod helped."""
-        nonlocal unlink_attempts
-        unlink_attempts += 1
-        events.append(("unlink", path))
-        if unlink_attempts == 1:
+    def fake_remove(path: str) -> None:
+        """Fail the first removal, then remove the entry as the repair allows."""
+        nonlocal attempts
+        attempts += 1
+        events.append((operation, path))
+        if attempts == 1:
             raise PermissionError(path)
+        real_remove(path)
 
     def record_chmod(path: Path, mode: int, *, follow_symlinks: bool = True) -> None:
         """Record the chmod without touching the real filesystem."""
@@ -313,16 +320,17 @@ def test_windows_permission_error_clears_read_only_then_retries(
     def fake_rmtree(
         path: Path, *, onexc: cabc.Callable[..., None] | None = None
     ) -> None:
-        """Report one failing unlink, as shutil.rmtree would."""
+        """Report one failing removal, as shutil.rmtree would."""
         assert onexc is not None, "robust_rmtree must pass an onexc handler"
         try:
-            fake_unlink(failing_path)
+            fake_remove(failing_path)
         except PermissionError as exc:
-            onexc(fake_unlink, failing_path, exc)
+            onexc(fake_remove, failing_path, exc)
         else:  # pragma: no cover - guards the fake itself
-            pytest.fail("fake unlink was expected to fail first")
+            pytest.fail("the fake removal was expected to fail first")
+        real_rmdir(os.fspath(target))
 
-    monkeypatch.setattr(fs_retry.os, "unlink", fake_unlink)
+    monkeypatch.setattr(fs_retry.os, operation, fake_remove)
     monkeypatch.setattr(Path, "chmod", record_chmod)
     monkeypatch.setattr(fs_retry.shutil, "rmtree", fake_rmtree)
 
@@ -331,10 +339,12 @@ def test_windows_permission_error_clears_read_only_then_retries(
     )
 
     assert events == [
-        ("unlink", failing_path),
+        (operation, failing_path),
         ("chmod", failing_path, stat.S_IWRITE),
-        ("unlink", failing_path),
+        (operation, failing_path),
     ], "the retried removal should follow the chmod"
+    assert not failing.exists(), "the repaired entry should be removed"
+    assert not target.exists(), "the emptied root should be removed"
 
 
 @pytest.mark.parametrize(
