@@ -248,25 +248,45 @@ class CommandDouble:
         return self
 
     def in_order(self) -> typ.Self:
-        """Mark this expectation as ordered.
+        """Mark this double's expectation ordered.
+
+        The expectation's flag is the only ordering state. Verification uses
+        double creation order as the sequence, so toggling the flag never
+        repositions a double.
+
+        This method applies the bounded-journal guard before changing the
+        flag. Calling ``self.expectation.in_order()`` directly sets the flag
+        and defers the same guard to verification, where it raises
+        ``ExpectationConfigurationError`` if stub history was discarded. The
+        guard is retained deliberately: it keeps the flag change atomic with
+        recording and preserves the immediate discarded-history error required
+        by the bounded-journal contract.
 
         Returns
         -------
         typ.Self
             This double, for fluent configuration.
-        """
+
+        Raises
+        ------
+        ExpectationConfigurationError
+            If a bounded journal already discarded calls to this command.
+        """  # ruff: ignore[docstring-extraneous-exception] - _register_order raises this caller-visible failure
         self.controller._register_order(self.expectation)
         return self
 
     def any_order(self) -> typ.Self:
-        """Mark this expectation as unordered.
+        """Mark this double's expectation unordered.
+
+        This delegates to ``self.expectation.any_order()`` and removes the
+        double from the ordered sequence without moving any other expectation.
 
         Returns
         -------
         typ.Self
             This double, for fluent configuration.
         """
-        self.controller._unregister_order(self.expectation)
+        self.expectation.any_order()
         return self
 
     def passthrough(self) -> typ.Self:
@@ -495,6 +515,22 @@ class CommandDouble:
             Number of invocations recorded by this double.
         """
         return len(self.invocations)
+
+    def record_invocation(self, invocation: Invocation) -> None:
+        """Append *invocation* to this double's history when it records calls.
+
+        Mocks and spies record invocations; stubs do not. This method is the
+        single owner of that rule for controller dispatch paths. The
+        controller's verification journal and any recording session are
+        separate mechanisms and are not affected.
+
+        Parameters
+        ----------
+        invocation : Invocation
+            The completed invocation to record.
+        """
+        if self.is_recording:
+            self.invocations.append(invocation)
 
     # ------------------------------------------------------------------
     # Spy assertions

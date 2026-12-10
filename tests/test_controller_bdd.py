@@ -265,6 +265,15 @@ def test_ordered_mocks_match_arguments() -> None:
 
 
 @scenario(
+    str(FEATURES_DIR / "controller.feature"),
+    "ordering configured through the expectation object",
+)
+def test_ordering_configured_through_the_expectation_object() -> None:
+    """Ordering set directly on an expectation is enforced at verification."""
+    pass
+
+
+@scenario(
     str(FEATURES_DIR / "controller.feature"), "environment variables can be injected"
 )
 def test_environment_injection() -> None:

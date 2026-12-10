@@ -19,6 +19,8 @@
 - [Command Double Migration Note](./command-double-migration-note.md): Prepare
   for plain slotted doubles, `TypeError` for spy-assertion misuse, and the loss
   of weak-reference support.
+- [Expectation Ordering Migration Note](./expectation-ordering-migration-note.md):
+  Prepare for direct expectation ordering toggles taking effect.
 - [Fixture Schema Migration Note](./fixture-schema-migration-note.md): Prepare
   for three-component recording fixture versions.
 - [Fixture Durability Migration Note](./fixture-durability-migration-note.md):

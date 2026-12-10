@@ -7,6 +7,32 @@ For installation from PyPI, its source distribution and wheel, and the
 provenance bundle included with GitHub Releases, see
 [Getting started](usage-guide.md#getting-started).
 
+## Expectation ordering
+
+Expectations are unordered by default. `in_order()` adds an expectation to the
+ordered sequence, and `any_order()` removes it. Both methods are available on
+the double and on `double.expectation`, and both forms set the same flag.
+Verification uses double creation order, so toggling the flag never repositions
+a double, and an ordered `times(n)` expectation occupies `n` consecutive slots.
+`double.in_order()` raises `ExpectationConfigurationError` when a bounded
+journal already discarded that command's stub calls; direct
+`double.expectation.in_order()` defers that check to verification. See
+[controller configuration and journals](usage-guide.md#controller-configuration-and-journals)
+for the bounded-journal details, and the
+[fluent API reference](usage-guide.md#fluent-api-reference) and
+[Spies and passthrough mode](usage-guide.md#spies-and-passthrough-mode) for the
+full rules.
+
+Replay matches follow the same recording rule as other dispatch paths: mocks
+and spies record the call, and stubs do not. A strict replay mismatch raises
+before recording, so it leaves no history.
+
+Earlier releases ignored `double.expectation.in_order()` and
+`double.expectation.any_order()`. They now take effect, so a test that relied
+on the ignored flags may fail verification. The
+[expectation ordering migration note](expectation-ordering-migration-note.md)
+explains how to update those tests.
+
 ## Expectation counts
 
 `times(count)` and its alias `times_called(count)` require a command to run

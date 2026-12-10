@@ -220,6 +220,12 @@ def mock_with_args_any_order(mox: CmdMox, cmd: str, args: str, text: str) -> Non
     mox.mock(cmd).with_args(*shlex.split(decoded)).returns(stdout=text).any_order()
 
 
+@given(parsers.cfparse('the expectation for "{cmd}" is marked in order'))
+def mark_expectation_in_order(mox: CmdMox, cmd: str) -> None:
+    """Mark an existing double's expectation ordered through the expectation API."""
+    mox.mocks[cmd].expectation.in_order()
+
+
 @given(
     parsers.cfparse(
         'the command "{cmd}" is mocked with args "{args}" returning "{text}"'

@@ -1008,6 +1008,25 @@ on the double. The
 [design document](python-native-command-mocking-design.md#24-the-fluent-api-for-defining-expectations)
 records the full verification contract.
 
+`Expectation.ordered` is the only ordering state. `CmdMox` no longer keeps an
+`_ordered` list; `_run_verifiers()` supplies every registered expectation in
+double creation order from `_doubles.values()`. `OrderVerifier` receives that
+sequence plus the bounded journal's discarded stub commands. It filters on
+`Expectation.ordered` before expanding counts, raises
+`ExpectationConfigurationError` when an ordered expectation's stub history was
+discarded, and preserves the supplied order for the remaining checks.
+
+`CommandDouble.record_invocation(invocation)` owns the per-double
+`is_recording` rule. The regular, rejected, matched-replay, and passthrough
+dispatch paths in `cmd_mox/controller.py` all call it; stubs never append to
+`double.invocations`. `CommandDouble.in_order()` keeps the private
+`controller._register_order()` guard so the flag change is atomic with
+recording and a bounded journal raises immediately after discarded stub
+history. Direct `Expectation.in_order()` sets the same flag but defers that
+check to verification. The
+[design document](python-native-command-mocking-design.md#24-the-fluent-api-for-defining-expectations)
+records the full contract.
+
 Verification runs before the IPC server stops, so a passthrough spy call can
 still be in flight, or can have expired, when counts are checked. The
 coordinator registers the invocation at `prepare_request()` time and keeps it

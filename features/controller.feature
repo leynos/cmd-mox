@@ -320,6 +320,18 @@ Feature: CmdMox basic functionality
     When I verify the controller
     Then the journal order should be second,first
 
+  Scenario: ordering configured through the expectation object
+    Given a CmdMox controller
+    And the command "first" is mocked with args "a" returning "one"
+    And the command "second" is mocked with args "b" returning "two"
+    And the expectation for "first" is marked in order
+    And the expectation for "second" is marked in order
+    When I replay the controller
+    And I run the command "second" with arguments "b"
+    And I run the command "first" with arguments "a"
+    When I verify the controller expecting an UnexpectedCommandError
+    Then the verification error message should contain "Ordered expectation violated"
+
   Scenario: environment variables can be injected
     Given a CmdMox controller
     And the host environment does not define "HELLO"

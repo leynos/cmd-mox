@@ -8,6 +8,7 @@ import typing as typ
 import pytest
 
 from cmd_mox.controller import CmdMox
+from cmd_mox.ipc import Invocation, PassthroughResult
 from cmd_mox.test_doubles import MockCommand, SpyCommand, StubCommand
 from cmd_mox.unittests._env_helpers import shim_path
 
@@ -135,3 +136,55 @@ def test_is_recording_property() -> None:
     assert not stub.is_recording
     assert mock.is_recording
     assert spy.is_recording
+
+
+def test_record_invocation_applies_the_recording_rule() -> None:
+    """record_invocation appends only for mocks and spies."""
+    mox = CmdMox()
+    stub = mox.stub("stub")
+    mock = mox.mock("mock")
+    spy = mox.spy("spy")
+    invocation = Invocation(command="stub", args=[], stdin="", env={})
+
+    stub.record_invocation(invocation)
+    mock.record_invocation(invocation)
+    spy.record_invocation(invocation)
+
+    assert stub.invocations == []
+    assert mock.invocations == [invocation]
+    assert spy.invocations == [invocation]
+
+
+def test_stub_dispatch_keeps_invocation_history_empty() -> None:
+    """A regular stub dispatch records only in the controller journal."""
+    with CmdMox() as mox:
+        stub = mox.stub("regular").returns(stdout="ok")
+        invocation = Invocation(command="regular", args=[], stdin="", env={})
+
+        response = mox._handle_invocation(invocation)
+
+        assert response.stdout == "ok"
+        assert stub.invocations == []
+        assert [recorded.command for recorded in mox.journal] == ["regular"]
+
+
+def test_stub_passthrough_result_keeps_invocation_history_empty() -> None:
+    """A stub on the passthrough-result path records only in the journal."""
+    with CmdMox() as mox:
+        stub = mox.stub("passthrough").returns()
+        invocation = Invocation(command="passthrough", args=[], stdin="", env={})
+        prepared = mox._prepare_passthrough(stub, invocation)
+        directive = prepared.passthrough
+        assert directive is not None
+
+        result = PassthroughResult(
+            invocation_id=directive.invocation_id,
+            stdout="out",
+            stderr="",
+            exit_code=0,
+        )
+        response = mox._handle_passthrough_result(result)
+
+        assert response.stdout == "out"
+        assert stub.invocations == []
+        assert [recorded.command for recorded in mox.journal] == ["passthrough"]

@@ -17,7 +17,11 @@ from ._diagnostic_format import (
     _masked_call_arguments,
     _numbered,
 )
-from .errors import UnexpectedCommandError, UnfulfilledExpectationError
+from .errors import (
+    ExpectationConfigurationError,
+    UnexpectedCommandError,
+    UnfulfilledExpectationError,
+)
 from .test_doubles import DoubleKind
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
@@ -190,28 +194,72 @@ class UnexpectedCommandVerifier:
 
 
 class OrderVerifier:
-    """Validate ordering of expectations marked with ``in_order``."""
+    """Validate the sequence of expectations marked with ``in_order``.
 
-    def __init__(self, ordered: list[Expectation]) -> None:
-        """Store the expectations that must appear in the given order."""
-        self._ordered = ordered
+    The expectations are supplied in the order they were registered, which for
+    a controller is double creation order. Only expectations whose
+    :attr:`~cmd_mox.expectations.Expectation.ordered` flag is set take part in
+    verification; unordered expectations are ignored even when they match
+    journal calls.
+    """
+
+    def __init__(
+        self,
+        expectations: cabc.Iterable[Expectation],
+        discarded_stub_calls: cabc.Iterable[str] = (),
+    ) -> None:
+        """Store the expectations and any commands with discarded history."""
+        self._expectations = tuple(expectations)
+        self._discarded_stub_calls = frozenset(discarded_stub_calls)
         self._current_expected_descriptions: list[str] = []
         self._current_actual_descriptions: list[str] = []
         self._current_masked_actuals: list[list[str]] = []
 
     def verify(self, journal: cabc.Iterable[Invocation]) -> None:
-        """Ensure ordered expectations appear in order within *journal*."""
-        ordered_seq = self._build_ordered_sequence()
+        """Ensure ordered expectations appear in order within *journal*.
+
+        Raises
+        ------
+        ExpectationConfigurationError
+            If an ordered expectation's command had stub calls discarded by a
+            bounded journal, so the history needed for ordering is incomplete.
+        """
+        ordered = [exp for exp in self._expectations if exp.ordered]
+        stale = next(
+            (exp for exp in ordered if exp.name in self._discarded_stub_calls),
+            None,
+        )
+        if stale is not None:
+            msg = (
+                f"Cannot mark {stale.name!r} in_order() after its calls were "
+                "discarded; configure ordering before the first call or "
+                "construct the controller with max_journal_entries=None"
+            )
+            raise ExpectationConfigurationError(msg)
+
+        ordered_seq = self._build_ordered_sequence(ordered)
         if not ordered_seq:
             return
 
         relevant_invocations = self._get_relevant_invocations(journal, ordered_seq)
         self._validate_expectations_order(ordered_seq, relevant_invocations)
 
-    def _build_ordered_sequence(self) -> list[Expectation]:
-        """Expand ordered expectations into one entry per expected call."""
+    @staticmethod
+    def _build_ordered_sequence(
+        expectations: cabc.Iterable[Expectation],
+    ) -> list[Expectation]:
+        """Expand *expectations* into one entry per expected call.
+
+        The supplied order is preserved so the caller's registered order
+        determines the sequence.
+
+        Returns
+        -------
+        list[Expectation]
+            One expectation entry per expected call, in supplied order.
+        """
         ordered_seq: list[Expectation] = []
-        for exp in self._ordered:
+        for exp in expectations:
             ordered_seq.extend([exp] * exp.count)
         return ordered_seq
 
