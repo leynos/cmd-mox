@@ -248,7 +248,12 @@ class CommandDouble:
         return self
 
     def in_order(self) -> typ.Self:
-        """Mark this expectation as ordered.
+        """Mark this double's expectation ordered.
+
+        This is equivalent to calling ``self.expectation.in_order()``; the
+        expectation's flag is the only ordering state. Verification uses
+        double creation order as the sequence, so toggling the flag never
+        repositions a double.
 
         Returns
         -------
@@ -259,14 +264,17 @@ class CommandDouble:
         return self
 
     def any_order(self) -> typ.Self:
-        """Mark this expectation as unordered.
+        """Mark this double's expectation unordered.
+
+        This delegates to ``self.expectation.any_order()`` and removes the
+        double from the ordered sequence without moving any other expectation.
 
         Returns
         -------
         typ.Self
             This double, for fluent configuration.
         """
-        self.controller._unregister_order(self.expectation)
+        self.expectation.any_order()
         return self
 
     def passthrough(self) -> typ.Self:

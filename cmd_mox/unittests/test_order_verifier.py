@@ -390,3 +390,19 @@ def test_order_verifier_treats_zero_count_as_no_ordered_slots() -> None:
     once = Expectation("git").with_args("fetch").times_called(1).in_order()
     with pytest.raises(UnfulfilledExpectationError):
         OrderVerifier([once]).verify([_invocation("git", "status")])
+
+
+def test_order_verifier_ignores_unordered_expectations_in_mixed_list() -> None:
+    """Expectations without the ordered flag do not participate in ordering."""
+    fetch = Expectation("git").with_args("fetch").in_order()
+    status = Expectation("git").with_args("status")
+    journal = [
+        _invocation("git", "status"),
+        _invocation("git", "fetch"),
+    ]
+
+    OrderVerifier([fetch, status]).verify(journal)
+
+    # Failure control: the ordered expectation must still fail when absent.
+    with pytest.raises(UnfulfilledExpectationError):
+        OrderVerifier([fetch, status]).verify([_invocation("git", "status")])

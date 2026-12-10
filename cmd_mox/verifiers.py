@@ -190,11 +190,18 @@ class UnexpectedCommandVerifier:
 
 
 class OrderVerifier:
-    """Validate ordering of expectations marked with ``in_order``."""
+    """Validate the sequence of expectations marked with ``in_order``.
 
-    def __init__(self, ordered: list[Expectation]) -> None:
-        """Store the expectations that must appear in the given order."""
-        self._ordered = ordered
+    The expectations are supplied in the order they were registered, which for
+    a controller is double creation order. Only expectations whose
+    :attr:`~cmd_mox.expectations.Expectation.ordered` flag is set take part in
+    verification; unordered expectations are ignored even when they match
+    journal calls.
+    """
+
+    def __init__(self, expectations: cabc.Iterable[Expectation]) -> None:
+        """Store the expectations that may participate in ordered verification."""
+        self._expectations = tuple(expectations)
         self._current_expected_descriptions: list[str] = []
         self._current_actual_descriptions: list[str] = []
         self._current_masked_actuals: list[list[str]] = []
@@ -209,9 +216,20 @@ class OrderVerifier:
         self._validate_expectations_order(ordered_seq, relevant_invocations)
 
     def _build_ordered_sequence(self) -> list[Expectation]:
-        """Expand ordered expectations into one entry per expected call."""
+        """Expand the flagged expectations into one entry per expected call.
+
+        Filtering happens before count expansion so an unordered expectation
+        contributes no sequence slots. The supplied order is preserved.
+
+        Returns
+        -------
+        list[Expectation]
+            One expectation entry per expected call, in supplied order.
+        """
         ordered_seq: list[Expectation] = []
-        for exp in self._ordered:
+        for exp in self._expectations:
+            if not exp.ordered:
+                continue
             ordered_seq.extend([exp] * exp.count)
         return ordered_seq
 

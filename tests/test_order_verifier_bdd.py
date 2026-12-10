@@ -90,11 +90,12 @@ def add_invocation(command: str, args: str, journal: list[Invocation]) -> None:
 @when("I validate ordered expectations")
 def validate_order(
     ordered_expectations: list[Expectation],
+    unordered_expectations: list[Expectation],
     journal: list[Invocation],
     verification_context: dict[str, Exception | None],
 ) -> None:
     """Run the order verifier and capture any raised error."""
-    verifier = OrderVerifier(ordered_expectations)
+    verifier = OrderVerifier([*ordered_expectations, *unordered_expectations])
     try:
         verifier.verify(journal)
     except Exception as exc:  # ruff: ignore[blind-except] - the scenario asserts on whichever error verify() raises, so the type cannot be narrowed here

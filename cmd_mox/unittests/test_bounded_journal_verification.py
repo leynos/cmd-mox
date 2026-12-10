@@ -258,7 +258,6 @@ def test_rejected_late_in_order_leaves_expectation_unordered() -> None:
         double.in_order()
 
     assert double.expectation.ordered is False
-    assert double.expectation not in mox._ordered
 
 
 def test_in_order_with_in_flight_stub_call_retains_the_call() -> None:

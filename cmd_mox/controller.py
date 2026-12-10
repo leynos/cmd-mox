@@ -139,7 +139,6 @@ class CmdMox:
         self._history_lock = threading.Lock()
         self._rejections = RejectionLedger()
         self._commands: set[str] = set()
-        self._ordered: list[Expectation] = []
         # Stub commands whose completed calls a bounded journal did not retain.
         self._discarded_stub_calls: set[str] = set()
 
@@ -572,12 +571,19 @@ class CmdMox:
             return True
         if double is None or double.kind is not DoubleKind.STUB:
             return True
-        return any(exp is double.expectation for exp in self._ordered)
+        return double.expectation.ordered
 
     def _register_order(self, expectation: Expectation) -> None:
-        """Mark *expectation* ordered, rejecting unrecoverable late ordering."""
-        # Check and register under one lock so a concurrent call cannot be
-        # discarded between the two steps.
+        """Mark *expectation* ordered, rejecting unrecoverable late ordering.
+
+        The history lock makes the flag change atomic with recording, so an
+        in-flight stub call is retained when ordering is applied concurrently.
+
+        Raises
+        ------
+        ExpectationConfigurationError
+            If a bounded journal already discarded calls to this command.
+        """
         with self._history_lock:
             if expectation.name in self._discarded_stub_calls:
                 msg = (
@@ -587,14 +593,6 @@ class CmdMox:
                 )
                 raise ExpectationConfigurationError(msg)
             expectation.in_order()
-            if expectation not in self._ordered:
-                self._ordered.append(expectation)
-
-    def _unregister_order(self, expectation: Expectation) -> None:
-        """Mark *expectation* unordered under the history lock."""
-        with self._history_lock:
-            expectation.any_order()
-            self._ordered = [exp for exp in self._ordered if exp is not expectation]
 
     def _record_completed_invocation(
         self, invocation: Invocation, double: CommandDouble | None
@@ -754,7 +752,6 @@ class CmdMox:
         with self._history_lock:
             verification_log = list(self._verification_log)
             dispatch_doubles = list(self._verification_doubles)
-            ordered = list(self._ordered)
 
         # Read the rejection ledger only after the snapshot: a rejection is
         # recorded before its call enters the verification log, so anything in
@@ -766,11 +763,13 @@ class CmdMox:
         inv_map = verifiers.build_count_map(
             expectations, self._doubles, dispatched, unrecorded
         )
+        # Creation order is authoritative; OrderVerifier filters on the flag.
+        registered_expectations = [d.expectation for d in self._doubles.values()]
 
         UnexpectedCommandVerifier().verify(
             verification_log, self._doubles, dispatch_doubles
         )
-        OrderVerifier(ordered).verify(verification_log)
+        OrderVerifier(registered_expectations).verify(verification_log)
         CountVerifier().verify(expectations, inv_map)
         self._verify_replay_sessions_consumed()
 

@@ -248,6 +248,11 @@ class Expectation:
     def in_order(self) -> Expectation:
         """Mark this expectation as ordered relative to others.
 
+        The ``ordered`` flag is the single source of truth for ordering.
+        Verification includes the expectation in the sequence at its
+        registration position, so setting the flag again after any number of
+        :meth:`any_order` calls restores the same position.
+
         Returns
         -------
         Expectation
@@ -258,6 +263,9 @@ class Expectation:
 
     def any_order(self) -> Expectation:
         """Allow this expectation to occur in any order.
+
+        Clearing the flag removes the expectation from the ordered sequence.
+        It does not reposition any expectation that remains ordered.
 
         Returns
         -------
