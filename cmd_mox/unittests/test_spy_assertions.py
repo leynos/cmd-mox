@@ -19,6 +19,7 @@ from cmd_mox.errors import (
 )
 from cmd_mox.ipc import Invocation
 from cmd_mox.unittests._env_helpers import shim_path
+from cmd_mox.unittests._spy_helpers import create_spy_with_invocation
 from tests.helpers.fixtures import write_minimal_replay_fixture
 
 pytestmark = pytest.mark.requires_unix_sockets
@@ -43,25 +44,6 @@ class AssertionTestConfig:
     args: tuple[object, ...] = ()
     kwargs: dict[str, object] = dc.field(default_factory=dict)
     expected_message: str | None = None
-
-
-def _create_spy_with_invocation(
-    cmd: str,
-    args: list[str],
-    stdin: str,
-    env: dict[str, str],
-) -> CommandDouble:
-    """Create a spy pre-populated with a single invocation.
-
-    Returns
-    -------
-    CommandDouble
-        The spy containing the supplied invocation.
-    """
-    mox = CmdMox()
-    spy = mox.spy(cmd)
-    spy.invocations.append(Invocation(cmd, args, stdin, env))
-    return spy
 
 
 class TestSpyAssertions:
@@ -160,7 +142,7 @@ class TestSpyAssertions:
     def test_spy_assert_not_called_masks_sensitive_env_values(self) -> None:
         """assert_not_called masks secret values in the recorded environment."""
         recorded_value = "leaked-secret"
-        spy = _create_spy_with_invocation(
+        spy = create_spy_with_invocation(
             "hi", [], "", {"DB_PWD": recorded_value, "LOG_LEVEL": "debug"}
         )
 
@@ -181,7 +163,7 @@ class TestSpyAssertions:
         """assert_called_with masks secrets in both compared mappings."""
         recorded_value = "actual-secret"
         provided_value = "expected-secret"
-        spy = _create_spy_with_invocation(
+        spy = create_spy_with_invocation(
             "hi", [], "", {"DB_PWD": recorded_value, "LOG_LEVEL": "debug"}
         )
 
@@ -218,7 +200,7 @@ class TestSpyAssertions:
     # ------------------------------------------------------------------
     def test_spy_assert_not_called_raises_when_called(self) -> None:
         """assert_not_called raises if the spy was invoked."""
-        spy = _create_spy_with_invocation("hi", [], "", {})
+        spy = create_spy_with_invocation("hi", [], "", {})
         self._assert_raises_assertion_error(
             spy,
             AssertionTestConfig(
@@ -495,7 +477,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_arguments_raises_on_mismatch",
-            "setup": lambda self, run: _create_spy_with_invocation(
+            "setup": lambda self, run: create_spy_with_invocation(
                 "hi", ["foo"], "", {}
             ),
             "method": "_validate_arguments",
@@ -505,7 +487,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_stdin_raises_on_mismatch",
-            "setup": lambda self, run: _create_spy_with_invocation(
+            "setup": lambda self, run: create_spy_with_invocation(
                 "hi", [], "actual", {}
             ),
             "method": "_validate_stdin",
@@ -517,7 +499,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_environment_raises_on_mismatch",
-            "setup": lambda self, run: _create_spy_with_invocation(
+            "setup": lambda self, run: create_spy_with_invocation(
                 "hi", [], "", {"A": "1"}
             ),
             "method": "_validate_environment",
@@ -529,7 +511,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_optional_attr_raises_on_mismatch",
-            "setup": lambda self, run: _create_spy_with_invocation("hi", [], "", {}),
+            "setup": lambda self, run: create_spy_with_invocation("hi", [], "", {}),
             "method": "_validate_optional_attr",
             "args": lambda spy: ("label", "actual", "expected"),
             "kwargs": lambda spy: {},
@@ -539,7 +521,7 @@ class TestSpyAssertions:
         },
         {
             "name": "assert_equal_raises_on_mismatch",
-            "setup": lambda self, run: _create_spy_with_invocation("hi", [], "", {}),
+            "setup": lambda self, run: create_spy_with_invocation("hi", [], "", {}),
             "method": "_assert_equal",
             "args": lambda spy: ("label", "actual", "expected"),
             "kwargs": lambda spy: {},
@@ -600,86 +582,8 @@ class TestSpyAssertions:
     # ------------------------------------------------------------------
     def test_assert_equal_passes_on_match(self) -> None:
         """_assert_equal returns quietly when values match."""
-        spy = _create_spy_with_invocation("hi", [], "", {})
+        spy = create_spy_with_invocation("hi", [], "", {})
         assert spy._assert_equal("label", "expected", "expected") is None
-
-
-class TestSpyArgumentRedaction:
-    """Spy assertion messages mask credential-bearing arguments."""
-
-    def test_assert_called_with_redacts_sensitive_arguments(self) -> None:
-        """Different raw secrets render identically but still fail the assertion."""
-        spy = _create_spy_with_invocation("curl", ["--token", "actual-secret"], "", {})
-
-        with pytest.raises(AssertionError) as exc:
-            spy.assert_called_with("--token", "expected-secret")
-
-        message = str(exc.value)
-        assert "actual-secret" not in message, "Recorded argument leaked"
-        assert "expected-secret" not in message, "Expected argument leaked"
-        assert message == (
-            "'curl' called with args ('--token', "
-            f"'{REDACTED_VALUE}'), expected ('--token', '{REDACTED_VALUE}')"
-        ), "both argument tuples must keep their shape and mask the values"
-        assert spy.invocations[0].args == ["--token", "actual-secret"], (
-            "assert_called_with mutated the recorded invocation"
-        )
-
-    @pytest.mark.parametrize(
-        ("actual_option", "expected_option"),
-        [("--token", "--output"), ("--output", "--token")],
-        ids=["actual-option-sensitive", "expected-option-sensitive"],
-    )
-    def test_assert_called_with_masks_shared_value_under_different_options(
-        self, actual_option: str, expected_option: str
-    ) -> None:
-        """Each tuple's option names mask the other tuple at that position."""
-        spy = _create_spy_with_invocation(
-            "curl", [actual_option, "shared-secret"], "", {}
-        )
-
-        with pytest.raises(AssertionError) as exc:
-            spy.assert_called_with(expected_option, "shared-secret")
-
-        message = str(exc.value)
-        assert "shared-secret" not in message, "Shared credential leaked"
-        assert message == (
-            f"'curl' called with args ('{actual_option}', "
-            f"'{REDACTED_VALUE}'), expected ('{expected_option}', "
-            f"'{REDACTED_VALUE}')"
-        ), "the shared value must be masked under either option name"
-
-    def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
-        """assert_not_called masks a credential in the last recorded arguments."""
-        spy = _create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})
-
-        with pytest.raises(AssertionError) as exc:
-            spy.assert_not_called()
-
-        message = str(exc.value)
-        assert "last-secret" not in message, "Recorded argument leaked"
-        assert f"last args=['--token', '{REDACTED_VALUE}']" in message, (
-            "the last arguments must keep their list shape and mask the value"
-        )
-        assert spy.invocations[0].args == ["--token", "last-secret"], (
-            "assert_not_called mutated the recorded invocation"
-        )
-
-    def test_assert_called_with_redacts_singleton_argument_tuple(self) -> None:
-        """A one-element argument tuple keeps its trailing comma when redacted."""
-        spy = _create_spy_with_invocation(
-            "deploy", ["PGPASSWORD=actual-secret"], "", {}
-        )
-
-        with pytest.raises(AssertionError) as exc:
-            spy.assert_called_with("PGPASSWORD=expected-secret")
-
-        message = str(exc.value)
-        assert "actual-secret" not in message, "Recorded argument leaked"
-        assert "expected-secret" not in message, "Expected argument leaked"
-        assert f"args ('PGPASSWORD={REDACTED_VALUE}',)" in message, (
-            "a singleton tuple must retain its comma"
-        )
 
 
 class TestSpyCountVerification:

@@ -12,6 +12,9 @@ import typing as typ
 
 import pytest
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 from cmd_mox import Any
 from cmd_mox.controller import CmdMox
 from cmd_mox.domain import REDACTED_VALUE, Invocation, mask_env_mapping
@@ -81,6 +84,22 @@ def _expected_credential_arguments() -> list[str]:
     )
 
 
+def _raised_message(
+    error_type: type[BaseException],
+    action: cabc.Callable[[], object],
+) -> str:
+    """Return the message raised by *action* for *error_type*.
+
+    Returns
+    -------
+    str
+        The exception's string form.
+    """
+    with pytest.raises(error_type) as error:
+        action()
+    return str(error.value)
+
+
 def _conflict_message() -> str:
     """Return the message for a mixed sensitive and benign conflict.
 
@@ -101,10 +120,10 @@ def _conflict_message() -> str:
         env={"DB_PWD": _PROVIDED_VALUE, "LOG_LEVEL": "debug"},
     )
 
-    with pytest.raises(UnexpectedCommandError) as error:
-        apply_expectation_env(double, invocation)
-
-    return str(error.value)
+    return _raised_message(
+        UnexpectedCommandError,
+        lambda: apply_expectation_env(double, invocation),
+    )
 
 
 def _verifier_message() -> str:
@@ -128,10 +147,10 @@ def _verifier_message() -> str:
         env={"DOCKER_AUTH_CONFIG": _RECORDED_VALUE},
     )
 
-    with pytest.raises(UnexpectedCommandError) as error:
-        UnexpectedCommandVerifier().verify([invocation], {"deploy": double})
-
-    return str(error.value)
+    return _raised_message(
+        UnexpectedCommandError,
+        lambda: UnexpectedCommandVerifier().verify([invocation], {"deploy": double}),
+    )
 
 
 def _spy_message() -> str:
@@ -152,10 +171,12 @@ def _spy_message() -> str:
         )
     )
 
-    with pytest.raises(AssertionError) as error:
-        double.assert_called_with(env={"DB_PWD": _EXPECTED_VALUE, "LOG_LEVEL": "debug"})
-
-    return str(error.value)
+    return _raised_message(
+        AssertionError,
+        lambda: double.assert_called_with(
+            env={"DB_PWD": _EXPECTED_VALUE, "LOG_LEVEL": "debug"}
+        ),
+    )
 
 
 def _argument_verifier_message() -> str:
@@ -174,10 +195,10 @@ def _argument_verifier_message() -> str:
         env={},
     )
 
-    with pytest.raises(UnexpectedCommandError) as error:
-        UnexpectedCommandVerifier().verify([invocation], {"curl": double})
-
-    return str(error.value)
+    return _raised_message(
+        UnexpectedCommandError,
+        lambda: UnexpectedCommandVerifier().verify([invocation], {"curl": double}),
+    )
 
 
 def _matcher_rejection_message() -> str:
@@ -193,10 +214,10 @@ def _matcher_rejection_message() -> str:
         command="curl", args=["--token", _ACTUAL_OPTION_VALUE], stdin="", env={}
     )
 
-    with pytest.raises(UnexpectedCommandError) as error:
-        UnexpectedCommandVerifier().verify([invocation], {"curl": double})
-
-    return str(error.value)
+    return _raised_message(
+        UnexpectedCommandError,
+        lambda: UnexpectedCommandVerifier().verify([invocation], {"curl": double}),
+    )
 
 
 def _spy_assert_called_with_message() -> str:
@@ -217,10 +238,10 @@ def _spy_assert_called_with_message() -> str:
         )
     )
 
-    with pytest.raises(AssertionError) as error:
-        double.assert_called_with(*_expected_credential_arguments())
-
-    return str(error.value)
+    return _raised_message(
+        AssertionError,
+        lambda: double.assert_called_with(*_expected_credential_arguments()),
+    )
 
 
 def _spy_assert_not_called_message() -> str:
@@ -241,10 +262,7 @@ def _spy_assert_not_called_message() -> str:
         )
     )
 
-    with pytest.raises(AssertionError) as error:
-        double.assert_not_called()
-
-    return str(error.value)
+    return _raised_message(AssertionError, double.assert_not_called)
 
 
 def _invocation_repr_message() -> str:

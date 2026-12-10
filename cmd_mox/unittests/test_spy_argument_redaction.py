@@ -1,0 +1,84 @@
+"""Spy assertion diagnostics mask credential-bearing arguments."""
+
+from __future__ import annotations
+
+import pytest
+
+from cmd_mox.domain import REDACTED_VALUE
+from cmd_mox.unittests._spy_helpers import create_spy_with_invocation
+
+
+class TestSpyArgumentRedaction:
+    """Spy assertion messages mask credential-bearing arguments."""
+
+    def test_assert_called_with_redacts_sensitive_arguments(self) -> None:
+        """Different raw secrets render identically but still fail the assertion."""
+        spy = create_spy_with_invocation("curl", ["--token", "actual-secret"], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with("--token", "expected-secret")
+
+        message = str(exc.value)
+        assert "actual-secret" not in message, "Recorded argument leaked"
+        assert "expected-secret" not in message, "Expected argument leaked"
+        assert message == (
+            "'curl' called with args ('--token', "
+            f"'{REDACTED_VALUE}'), expected ('--token', '{REDACTED_VALUE}')"
+        ), "both argument tuples must keep their shape and mask the values"
+        assert spy.invocations[0].args == ["--token", "actual-secret"], (
+            "assert_called_with mutated the recorded invocation"
+        )
+
+    @pytest.mark.parametrize(
+        ("actual_option", "expected_option"),
+        [("--token", "--output"), ("--output", "--token")],
+        ids=["actual-option-sensitive", "expected-option-sensitive"],
+    )
+    def test_assert_called_with_masks_shared_value_under_different_options(
+        self, actual_option: str, expected_option: str
+    ) -> None:
+        """Each tuple's option names mask the other tuple at that position."""
+        spy = create_spy_with_invocation(
+            "curl", [actual_option, "shared-secret"], "", {}
+        )
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with(expected_option, "shared-secret")
+
+        message = str(exc.value)
+        assert "shared-secret" not in message, "Shared credential leaked"
+        assert message == (
+            f"'curl' called with args ('{actual_option}', "
+            f"'{REDACTED_VALUE}'), expected ('{expected_option}', "
+            f"'{REDACTED_VALUE}')"
+        ), "the shared value must be masked under either option name"
+
+    def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
+        """assert_not_called masks a credential in the last recorded arguments."""
+        spy = create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_not_called()
+
+        message = str(exc.value)
+        assert "last-secret" not in message, "Recorded argument leaked"
+        assert f"last args=['--token', '{REDACTED_VALUE}']" in message, (
+            "the last arguments must keep their list shape and mask the value"
+        )
+        assert spy.invocations[0].args == ["--token", "last-secret"], (
+            "assert_not_called mutated the recorded invocation"
+        )
+
+    def test_assert_called_with_redacts_singleton_argument_tuple(self) -> None:
+        """A one-element argument tuple keeps its trailing comma when redacted."""
+        spy = create_spy_with_invocation("deploy", ["PGPASSWORD=actual-secret"], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with("PGPASSWORD=expected-secret")
+
+        message = str(exc.value)
+        assert "actual-secret" not in message, "Recorded argument leaked"
+        assert "expected-secret" not in message, "Expected argument leaked"
+        assert f"args ('PGPASSWORD={REDACTED_VALUE}',)" in message, (
+            "a singleton tuple must retain its comma"
+        )
