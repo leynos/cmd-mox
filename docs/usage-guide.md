@@ -432,9 +432,10 @@ def test_spy(cmd_mox):
     assert spy.call_count == 1
 ```
 
-Every dispatch path, including a replay match, applies the same per-double
-recording rule: mocks and spies append the invocation to `invocations`, while
-stubs do not.
+Every dispatch path that reaches recording, including a replay match, applies
+the same per-double recording rule: mocks and spies append the invocation to
+`invocations`, while stubs do not. A strict replay mismatch raises before
+recording, so it leaves no history.
 
 A spy stays observational unless you configure a count explicitly with
 `times(count)` or its spy-flavoured alias `times_called(count)`. Either call

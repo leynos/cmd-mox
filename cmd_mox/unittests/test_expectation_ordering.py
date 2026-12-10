@@ -77,6 +77,21 @@ def test_direct_expectation_any_order_excludes_a_double(
     mox.verify()
 
 
+def test_double_any_order_excludes_a_double(
+    run: cabc.Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    """The double-level any_order() removes a previously ordered mock."""
+
+    def configure(mox: CmdMox) -> None:
+        """Order both mocks, then clear the second one through the double."""
+        mox.mock("first").returns(stdout="1").in_order()
+        mox.mock("second").returns(stdout="2").in_order().any_order()
+
+    mox = _dispatch_sequence(run, configure, ["second", "first"])
+
+    mox.verify()
+
+
 def test_ordered_verification_uses_double_creation_order(
     run: cabc.Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
