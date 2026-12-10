@@ -108,8 +108,10 @@ local unblock rather than a way to keep a stale fixture.
 
 `create_shim_symlinks()` is now `create_shims()`. The old name remains
 available but emits `DeprecationWarning`; update imports and calls to the new
-name. `create_shims()` keeps its bulk replacement behaviour: it rewrites the
-entries in the session-private shim directory when replay starts.
+name. `create_shims()` keeps its bulk replacement behaviour in the
+session-private shim directory prepared at replay start: it replaces POSIX
+symlinks and Windows regular launchers, but raises `FileExistsError` for an
+existing POSIX regular file.
 
 Late registration now uses `shimgen.ensure_shim()`, which changes behaviour for
 callers of `CmdMox.register_command()` during replay:

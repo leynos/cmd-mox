@@ -811,9 +811,12 @@ case-insensitive volumes are not detected, and the user guide states that limit.
 
 Regression coverage combines example tests for each classification with
 Hypothesis properties for exact-byte launcher health, `ensure_shim` idempotence
-over generated names, and the registration rollback invariant. A dedicated test
-patches every mutating `pathlib.Path` method and asserts `inspect_shim` still
-classifies entries, proving the query performs no writes.
+over generated names, and the registration rollback invariant. A dedicated
+read-only test patches `Path.write_bytes`, `write_text`, `unlink`, `symlink_to`,
+`chmod`, `rename`, `replace`, and `os.chmod`, then asserts `inspect_shim`
+still classifies entries without invoking any of them. It proves the query
+performs no writes through those intercepted operations; it does not intercept
+every possible filesystem mutation.
 
 ## Platform classification internals
 
