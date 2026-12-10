@@ -425,9 +425,9 @@ def test_environment_manager_warns_when_shim_replaced(
 
 
 #: Budget a shim anchors once at start-up for both stdin capture and IPC.
-_SHARED_BUDGET_SECONDS = 6.0
+_SHARED_BUDGET_SECONDS = 10.0
 #: Time the shim's stdin stays open, spending part of that budget.
-_STDIN_HOLD_SECONDS = 3.0
+_STDIN_HOLD_SECONDS = 5.0
 #: Per-connection budget used where a handler deliberately outlives it.
 _STALLED_BUDGET_SECONDS = 0.5
 #: Handler delay that guarantees the reply arrives after the budget expires.
@@ -515,11 +515,12 @@ def _wait_until(predicate: cabc.Callable[[], bool], *, timeout: float) -> bool:
     ("handler_delay", "succeeds"),
     [
         pytest.param(0.0, True, id="reply-inside-the-remaining-budget"),
-        # 4 s fits a budget renewed after the 3 s capture, but not the ~3 s the
+        # 8 s fits a budget renewed after the 5 s capture, but not the ~5 s the
         # one start-up budget leaves behind, so this row fails only when the
-        # capture and the exchange share the deadline. The 3 s hold keeps the
-        # margin wider than any plausible interpreter start-up delay.
-        pytest.param(4.0, False, id="reply-after-stdin-spent-the-budget"),
+        # capture and the exchange share the deadline. The three-second gap
+        # between the remaining budget and the delay absorbs interpreter
+        # start-up delays on a loaded host.
+        pytest.param(8.0, False, id="reply-after-stdin-spent-the-budget"),
     ],
 )
 def test_shim_stdin_and_ipc_draw_on_the_same_budget(
@@ -550,7 +551,7 @@ def test_shim_stdin_and_ipc_draw_on_the_same_budget(
             timeouts=TimeoutConfig(timeout=_SHARED_BUDGET_SECONDS),
         ):
             assert env.shim_dir is not None, "Assertion failed"
-            create_shim_symlinks(env.shim_dir, ["shared-budget"])
+            create_shims(env.shim_dir, ["shared-budget"])
             result = _run_shim_with_delayed_stdin(
                 env, "shared-budget", hold_seconds=_STDIN_HOLD_SECONDS
             )
@@ -596,7 +597,7 @@ def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() ->
             _reject_passthrough,
             timeouts=TimeoutConfig(timeout=_STALLED_BUDGET_SECONDS),
         ):
-            create_shim_symlinks(env.shim_dir, ["committed"])
+            create_shims(env.shim_dir, ["committed"])
             results = [
                 _execute_shim(env, "committed", check=False),
                 _execute_shim(env, "committed", check=False),
