@@ -105,15 +105,23 @@ The design rationale, including why fail-fast remains opt-in, is recorded in
 ## Recording fixture schema versions
 
 `FixtureFile.load()` reads the JSON and delegates to `from_dict()`, which
-normalizes the version and applies registered migrations. Canonical versions
-use three dot-separated ASCII numeric components without leading zeroes; legacy
-two-component values are parsed as integers with `PATCH` set to zero. If the
+normalizes the version and applies registered migrations. `_CURRENT_VERSION` is
+the single source of the current schema version, and `_SCHEMA_VERSION` derives
+from it. Canonical versions use three dot-separated ASCII numeric components
+without leading zeroes; legacy two-component values must use ASCII digits
+(leading zeroes are allowed) and are parsed with `PATCH` set to zero. If the
 version is missing, normalization supplies `0.0.0`.
 
 Minor and patch differences within the same major version are tolerated.
 Migrations are registered in `_MIGRATIONS` by source major version and chain
-older major versions forward; an unsupported higher major version is rejected
-with `ValueError`. See the
+older major versions forward. A target records the version its migration
+produces, so it stays fixed once registered; only a newly added hop derives its
+target from `_CURRENT_VERSION`. The chain, not each migration callable, stamps
+the registered target version after every hop. An unsupported higher major
+version is rejected with `ValueError`, and a target that does not advance the
+major version is a registry misconfiguration. A future major 2 adds only the
+`1 -> 2` hop; the fixed `0 -> 1` target keeps a major 0 fixture crossing
+`0 -> 1 -> 2` automatically. See the
 [schema versioning guide](usage-guide.md#schema-versioning-and-migration) and
 the
 [detailed versioning design](python-native-command-mocking-design.md#911-versioning-and-forward-compatibility).
@@ -708,6 +716,24 @@ from the Skylos and mutation scans. It exports:
 Because the module is not a `test_*.py` file, it does not receive the test
 per-file ignores: keep functions within `max-args = 4`, avoid bare `assert`,
 and give every helper a docstring.
+
+## Fixture test helpers
+
+`cmd_mox/unittests/_fixture_helpers.py` is shared test scaffolding, not library
+code. It has no `test_` prefix, so pytest does not collect it, and it exports:
+
+- `sample_invocation()` — builds a sample `git status` recording with the given
+  sequence number.
+- `sample_metadata()` — returns fixture metadata created with the default
+  factory.
+- `sample_fixture()` — builds a fixture from sample metadata and the supplied
+  or default recordings.
+- `fixture_with_rule()` — returns a sample fixture mapping that includes one
+  scrubbing rule.
+
+Its consumers are `cmd_mox/unittests/test_fixture_file.py` and
+`cmd_mox/unittests/test_fixture_versioning.py`. The latter is the dedicated
+home for schema version parsing and migration tests.
 
 ## Atomic file persistence
 
