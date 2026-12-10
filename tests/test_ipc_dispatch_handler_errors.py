@@ -33,22 +33,35 @@ if typ.TYPE_CHECKING:
 
 _ERROR_KINDS = [_server_core.KIND_INVOCATION, _server_core.KIND_PASSTHROUGH_RESULT]
 
+# Distinctive payload values that must never reach the dispatch record. Using
+# non-empty stream and argument values keeps the leak scan meaningful, since an
+# empty string can never appear in a non-empty field.
+_SECRETS = (
+    "s3cr3t-command",
+    "s3cr3t-arg",
+    "s3cr3t-stdin",
+    "s3cr3t-env",
+    "s3cr3t-stdout",
+    "s3cr3t-stderr",
+    "boom",
+)
+
 
 def _request_payload(kind: str) -> dict[str, object]:
     """Return a valid request payload for *kind*."""
     if kind == _server_core.KIND_INVOCATION:
         return {
             "kind": kind,
-            "command": "git",
-            "args": [],
-            "stdin": "",
-            "env": {},
+            "command": "s3cr3t-command",
+            "args": ["s3cr3t-arg"],
+            "stdin": "s3cr3t-stdin",
+            "env": {"TOKEN": "s3cr3t-env"},
         }
     return {
         "kind": kind,
         "invocation_id": "passthrough-123",
-        "stdout": "",
-        "stderr": "",
+        "stdout": "s3cr3t-stdout",
+        "stderr": "s3cr3t-stderr",
         "exit_code": 0,
     }
 
@@ -108,9 +121,9 @@ def test_request_pipeline_logs_handler_failure(
     else:
         assert "invocation_id" not in event, "Invocation ID must be omitted"
     assert_bounded_duration(event)
-    # The passthrough invocation_id is an approved bounded field, so only the
-    # command text and the exception message are treated as secrets here.
-    assert_bounded_fields(event, ["git", "boom"])
+    # The passthrough invocation_id is an approved bounded field and is
+    # deliberately absent from the scanned secrets.
+    assert_bounded_fields(event, _SECRETS)
     assert_single_counter_increment(emitted, counters_before)
 
 
