@@ -794,6 +794,10 @@ uses when a command is registered during replay:
 - `ensure_shim` reuses a healthy entry, rewrites a repairable one, and raises
   `FileExistsError` for a foreign entry. The template `chmod` runs only on the
   repair path, so a healthy shim costs no writes.
+- Windows late registration publishes atomically: the launcher bytes go to a
+  private temporary file that is hard-linked into place. A concurrent entry
+  makes the link fail, so no partial launcher is visible at the final path and
+  no pathname cleanup can remove another writer's file.
 - `create_shims` is the bulk creator used when replay starts. It deliberately
   replaces existing entries in the session-private shim directory instead of
   applying the collision policy; on POSIX a non-symlink entry still raises.

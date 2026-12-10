@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import pathlib
 import tempfile
-import typing as typ
 
 import pytest
 from hypothesis import example, given, settings
@@ -428,70 +427,67 @@ def test_ensure_shim_accepts_a_matching_launcher_created_after_inspection(
     assert launcher.read_bytes() == expected
 
 
-@pytest.mark.parametrize("reused_inode", [False, True])
-def test_failed_exclusive_write_preserves_a_replacement(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    reused_inode: bool,
+def test_ensure_shim_preserves_a_launcher_created_before_publish(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cleanup does not delete a launcher another writer installed."""
+    """A launcher created just before the atomic link is preserved."""
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     launcher = tmp_path / "git.cmd"
-    original_open = pathlib.Path.open
-    if reused_inode:
-        # A freed inode can be reused immediately, so matching identities do
-        # not prove the path still names the file this attempt created.
-        monkeypatch.setattr(shimgen, "_file_identity", lambda handle: (0, 0))
-        monkeypatch.setattr(shimgen, "_path_identity", lambda path: (0, 0))
+    original_link = os.link
 
-    def replacing_open(
-        self: pathlib.Path,
-        mode: str = "r",
-        buffering: int = -1,
-        encoding: str | None = None,
-        errors: str | None = None,
-        newline: str | None = None,
-    ) -> object:
-        """Return the real handle, or the failing wrapper for the launcher."""
-        handle = original_open(self, mode, buffering, encoding, errors, newline)
-        if self == launcher and "x" in mode:
-            return _ReplacingStream(handle, launcher)
-        return handle
+    def racing_link(
+        src: str | os.PathLike[str] | bytes,
+        dst: str | os.PathLike[str] | bytes,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Create a foreign launcher, then let the real link report it."""
+        launcher.write_bytes(b"foreign")
+        original_link(
+            src,
+            dst,
+            src_dir_fd=src_dir_fd,
+            dst_dir_fd=dst_dir_fd,
+            follow_symlinks=follow_symlinks,
+        )
 
-    monkeypatch.setattr(pathlib.Path, "open", replacing_open)
+    monkeypatch.setattr(os, "link", racing_link)
+
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+    assert launcher.read_bytes() == b"foreign"
+
+
+def test_failed_launcher_publish_leaves_no_partial_or_temp(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed publish leaves neither the launcher nor its temporary file."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    original_link = os.link
+
+    def failing_link(
+        src: str | os.PathLike[str] | bytes,
+        dst: str | os.PathLike[str] | bytes,
+        *,
+        src_dir_fd: int | None = None,
+        dst_dir_fd: int | None = None,
+        follow_symlinks: bool = True,
+    ) -> None:
+        """Fail the final publish like a full disk."""
+        msg = "disk full"
+        raise OSError(msg)
+
+    monkeypatch.setattr(os, "link", failing_link)
 
     with pytest.raises(OSError, match="disk full"):
         shimgen.ensure_shim(tmp_path, "git")
 
-    monkeypatch.setattr(pathlib.Path, "open", original_open)
-    assert launcher.read_bytes() == b"foreign"
+    assert not launcher.exists()
+    assert not list(tmp_path.glob(".*.tmp"))
 
-
-class _ReplacingStream:
-    """Fail a partial write after a concurrent writer replaces the path."""
-
-    def __init__(self, handle: object, launcher: pathlib.Path) -> None:
-        """Wrap the open launcher stream and the path to replace."""
-        self._handle = typ.cast("typ.BinaryIO", handle)
-        self._launcher = launcher
-
-    def __enter__(self) -> _ReplacingStream:
-        """Return this stream wrapper."""
-        return self
-
-    def __exit__(self, *exc_info: object) -> None:
-        """Close the handle, then install a foreign replacement."""
-        self._handle.close()
-        self._launcher.unlink()
-        self._launcher.write_bytes(b"foreign")
-
-    def fileno(self) -> int:
-        """Return the wrapped handle's descriptor."""
-        return self._handle.fileno()
-
-    def write(self, data: bytes) -> int:
-        """Write a partial launcher, then fail like a full disk."""
-        self._handle.write(b"partial")
-        msg = "disk full"
-        raise OSError(msg)
+    monkeypatch.setattr(os, "link", original_link)
+    assert shimgen.ensure_shim(tmp_path, "git") == launcher

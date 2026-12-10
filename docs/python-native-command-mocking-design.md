@@ -595,9 +595,12 @@ repaired, and any other entry is reported. On Windows a launcher whose bytes
 match the generator is reused unchanged, and every other entry is foreign.
 `shimgen.inspect_shim()` exposes the same classification as a read-only query
 with the expected launcher bytes and template injected, so health decisions do
-not read the interpreter or module globals. `create_shims()` remains the bulk
-path: it replaces entries in the session-private shim directory when replay
-starts, which is why it does not apply the collision policy.
+not read the interpreter or module globals. Windows late registration writes
+the launcher to a private temporary file and hard-links it into place, so a
+concurrent entry fails the link instead of being replaced and no partial
+launcher is published. `create_shims()` remains the bulk path: it replaces
+entries in the session-private shim directory when replay starts, which is why
+it does not apply the collision policy.
 ```mermaid
 sequenceDiagram
     actor User

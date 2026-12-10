@@ -28,6 +28,7 @@ import enum
 import logging
 import os
 import sys
+import tempfile
 import typing as typ
 import warnings
 from pathlib import Path
@@ -344,8 +345,8 @@ def _create_windows_shim(
         Command name represented by the launcher.
     replace_existing : bool
         Remove an existing entry before writing. Late registration passes
-        ``False`` so an entry created after inspection is never deleted; the
-        exclusive write reports it instead.
+        ``False`` so a concurrent entry is never deleted or truncated;
+        linking the new launcher into place reports it instead.
 
     Returns
     -------
@@ -354,89 +355,64 @@ def _create_windows_shim(
 
     """
     launcher = path_utils.shim_launcher_path(directory, name)
+    if not replace_existing:
+        return _publish_windows_launcher(directory, name, launcher)
     _validate_launcher_path(launcher)
-    if replace_existing:
-        retry_unlink(
-            launcher,
-            config=DEFAULT_UNLINK_RETRY,
-            logger=logger,
-            exc_factory=_launcher_unlink_error,
-        )
-    _write_windows_launcher(launcher, exclusive=not replace_existing)
+    retry_unlink(
+        launcher,
+        config=DEFAULT_UNLINK_RETRY,
+        logger=logger,
+        exc_factory=_launcher_unlink_error,
+    )
+    _write_windows_launcher(launcher)
     return launcher
 
 
-def _write_windows_launcher(launcher: Path, *, exclusive: bool = False) -> None:
-    """Write *launcher*, removing a partial file when the write fails.
+def _publish_windows_launcher(directory: Path, name: str, launcher: Path) -> Path:
+    """Publish a launcher atomically without replacing a concurrent entry.
 
-    With *exclusive*, an existing path is never truncated: the write fails
-    with :class:`FileExistsError`, leaving the concurrent entry untouched.
+    The bytes are written to a private temporary file and hard-linked into
+    place. Linking fails with :class:`FileExistsError` when another writer
+    created the path in the meantime, so a partial launcher is never visible at
+    the final path and no cleanup touches an entry this attempt does not own.
 
-    Raises
-    ------
-    FileExistsError
-        If *exclusive* is true and *launcher* already exists.
-    OSError
-        If the launcher cannot be written; a partial file is removed first.
+    Returns
+    -------
+    pathlib.Path
+        Published launcher path.
     """
-    data = _expected_windows_launcher_bytes()
-    identity: tuple[int, int] | None = None
+    descriptor, temp_name = tempfile.mkstemp(
+        dir=directory, prefix=f".{name}.", suffix=".tmp"
+    )
+    temp = Path(temp_name)
     try:
-        if exclusive:
-            with launcher.open("xb") as stream:
-                identity = _file_identity(stream)
-                stream.write(data)
-        else:
-            launcher.write_bytes(data)
-    except FileExistsError:
-        # An exclusive write found a concurrent entry; it is not ours to remove.
-        raise
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(_expected_windows_launcher_bytes())
+        os.link(temp, launcher)
+    finally:
+        _discard_launcher_file(temp, "temporary launcher")
+    return launcher
+
+
+def _write_windows_launcher(launcher: Path) -> None:
+    """Write *launcher*, removing a partial file when the write fails."""
+    try:
+        launcher.write_bytes(_expected_windows_launcher_bytes())
     except OSError:
         # The failed write can leave an empty or truncated launcher behind,
         # which a retry would then reject as a foreign entry.
-        _discard_partial_launcher(launcher, identity)
+        _discard_launcher_file(launcher, "partial launcher")
         raise
 
 
-def _file_identity(handle: typ.BinaryIO) -> tuple[int, int]:
-    """Return the device and inode identifying the open *handle*."""
-    info = os.fstat(handle.fileno())
-    return (info.st_dev, info.st_ino)
-
-
-def _path_identity(path: Path) -> tuple[int, int]:
-    """Return the device and inode currently occupying *path*."""
-    info = path.stat()
-    return (info.st_dev, info.st_ino)
-
-
-def _discard_partial_launcher(
-    launcher: Path, identity: tuple[int, int] | None = None
-) -> None:
-    """Remove a partial launcher we still own, logging a refused removal.
-
-    When *identity* is known, the path is removed only while it still names the
-    file this attempt created and still holds a prefix of the generated
-    launcher. The content check keeps a replacement intact even when the
-    filesystem reuses the freed inode number.
-    """
+def _discard_launcher_file(path: Path, description: str) -> None:
+    """Remove *path*, logging a refused removal with *description*."""
     try:
-        if identity is not None and not _is_own_partial_launcher(launcher, identity):
-            return
-        launcher.unlink()
+        path.unlink()
     except FileNotFoundError:
         pass
     except OSError:
-        logger.warning("Failed to remove partial launcher %s", launcher)
-
-
-def _is_own_partial_launcher(launcher: Path, identity: tuple[int, int]) -> bool:
-    """Return whether *launcher* still holds this attempt's partial write."""
-    if _path_identity(launcher) != identity:
-        return False
-    expected = _expected_windows_launcher_bytes()
-    contents = launcher.read_bytes()
-    return len(contents) < len(expected) and expected.startswith(contents)
+        logger.warning("Failed to remove %s %s", description, path)
 
 
 def _create_posix_symlink(directory: Path, name: str) -> Path:
