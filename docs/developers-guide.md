@@ -1022,8 +1022,10 @@ require a timeout to be finite: a value such as `1e308` would otherwise
 multiply to infinity and raise `OverflowError` out of the wait instead of
 bounding it. A wait that reports `WAIT_TIMEOUT` has not necessarily spent the
 deadline, so `wait_with_budget` re-checks the absolute deadline after every
-timeout and re-waits on the same pending operation while budget remains; the
-named-pipe read and reply waits both go through it.
+timeout and re-waits on the same pending operation while budget remains. It
+also accepts a completion only while budget remains, so an operation that
+finishes just past the deadline is reported as expired and cancelled rather
+than handed on. The named-pipe read and reply waits both go through it.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader

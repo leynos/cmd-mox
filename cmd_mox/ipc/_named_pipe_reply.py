@@ -224,7 +224,7 @@ class ReplyDelivery:
             completed = wait_with_budget(
                 deadline,
                 lambda wait_ms: self._wait(event, wait_ms),
-                wait_timeout=self._backend.WAIT_TIMEOUT,
+                (self._backend.WAIT_OBJECT_0, self._backend.WAIT_TIMEOUT),
                 clock=self._clock,
             )
         finally:

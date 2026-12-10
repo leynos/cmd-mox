@@ -194,17 +194,19 @@ def timeout_ms(timeout: float) -> int:
 def wait_with_budget(
     deadline: float,
     wait: cabc.Callable[[int], int],
+    signals: tuple[int, int],
     *,
-    wait_timeout: int,
     clock: _MonotonicClock | None = None,
 ) -> int:
-    """Call *wait* within *deadline*, rechecking after every timeout.
+    """Call *wait* within *deadline*, accepting only an in-budget completion.
 
     A single ``WAIT_TIMEOUT`` cannot be read as expiry: a wait capped at
     :data:`MAX_FINITE_WAIT_MS` can end while the deadline is still further
     away, and a platform may return early. Re-waiting on the same pending
     operation while budget remains is the only way to honour the deadline
-    without cancelling I/O prematurely.
+    without cancelling I/O prematurely. A completion is likewise accepted only
+    while budget remains, because a wait can return just after the deadline
+    with the operation finished.
 
     Parameters
     ----------
@@ -213,8 +215,9 @@ def wait_with_budget(
     wait:
         Performs one wait for the milliseconds it is given and returns the
         platform's wait result.
-    wait_timeout:
-        The result value that means "the wait expired".
+    signals:
+        The ``(completed, timeout)`` result values for the platform wait. Any
+        other value, such as a shutdown signal, is returned unchanged.
     clock:
         Clock used to read the current time, defaulting to
         :func:`time.monotonic`.
@@ -222,11 +225,19 @@ def wait_with_budget(
     Returns
     -------
     int
-        The first wait result that is not a timeout over a capped slice.
+        The completed value while budget remains, otherwise the timeout value
+        or the first result that is neither a completion nor a timeout.
     """
+    completed, timeout = signals
     while True:
         result = wait(remaining_ms(deadline, clock=clock))
-        if result != wait_timeout or remaining_or_none(deadline, clock=clock) is None:
+        if result == completed:
+            if remaining_or_none(deadline, clock=clock) is None:
+                return timeout
+            return result
+        if result != timeout:
+            return result
+        if remaining_or_none(deadline, clock=clock) is None:
             return result
 
 

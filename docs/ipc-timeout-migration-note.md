@@ -63,5 +63,7 @@ later connection attempt is admitted once one of the 64 finishes.
 
 The limits do not change `CMOX_IPC_TIMEOUT`. On POSIX the accepted connection
 still has one non-renewing read deadline, so a client that sends slowly cannot
-extend its budget by trickling bytes. Windows keeps its per-step cooperative
-timeouts, so the POSIX IPC deadline does not apply there.
+extend its budget by trickling bytes. Windows now applies the same model: the
+worker anchors one deadline from `outer.timeout` and spends it across the
+request read and the reply delivery, so neither end can renew the budget
+mid-exchange.

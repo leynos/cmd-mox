@@ -104,9 +104,11 @@ def _clocked_wait(
     original = state._wait_for_overlapped
 
     def wait_for_overlapped(event: object, wait_ms: int) -> int:
-        """Advance the clock, then report the scripted wait result."""
-        clock.now += wait_ms / 1000
-        return original(event, wait_ms)
+        """Report the scripted result, advancing the clock on a timeout."""
+        result = original(event, wait_ms)
+        if result == state._backend.WAIT_TIMEOUT:
+            clock.now += wait_ms / 1000
+        return result
 
     monkeypatch.setattr(state, "_wait_for_overlapped", wait_for_overlapped)
     return clock

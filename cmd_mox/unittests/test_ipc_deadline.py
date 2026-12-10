@@ -167,7 +167,10 @@ def test_wait_with_budget_reevaluates_every_timeout() -> None:
     beyond_cap = _MAX_WAIT_MS / 1000 + 1.0
     assert (
         _deadline.wait_with_budget(
-            beyond_cap, waiting_out, wait_timeout=258, clock=clock
+            beyond_cap,
+            waiting_out,
+            signals=(0, 258),
+            clock=clock,
         )
         == 258
     ), "the capped wait did not run to expiry"
@@ -179,7 +182,7 @@ def test_wait_with_budget_reevaluates_every_timeout() -> None:
     calls.clear()
     clock.now = 0.0
     assert (
-        _deadline.wait_with_budget(0.0015, waiting_out, wait_timeout=258, clock=clock)
+        _deadline.wait_with_budget(0.0015, waiting_out, signals=(0, 258), clock=clock)
         == 258
     ), "the fractional wait did not reach the deadline"
     assert calls == [2], "a 1.5 ms budget did not wait two whole milliseconds"
@@ -195,7 +198,33 @@ def test_wait_with_budget_reevaluates_every_timeout() -> None:
         return next(results)
 
     assert (
-        _deadline.wait_with_budget(5.0, early_timeout, wait_timeout=258, clock=clock)
+        _deadline.wait_with_budget(5.0, early_timeout, signals=(0, 258), clock=clock)
         == 0
     ), "a timeout with budget remaining ended the wait"
     assert calls == [5000, 5000], "the retry did not re-wait on the same deadline"
+
+
+@pytest.mark.parametrize(
+    ("finish_at", "accepted"),
+    [
+        pytest.param(4.5, True, id="before-expiry"),
+        pytest.param(5.0, False, id="at-expiry"),
+        pytest.param(5.5, False, id="after-expiry"),
+    ],
+)
+def test_wait_with_budget_accepts_a_completion_only_before_expiry(
+    finish_at: float, *, accepted: bool
+) -> None:
+    """A completion that lands at or past the deadline is reported as expired."""
+    clock = _FakeClock(0.0)
+
+    def completing(_wait_ms: int) -> int:
+        """Finish the operation at the parameterized moment."""
+        clock.now = finish_at
+        return 0
+
+    result = _deadline.wait_with_budget(5.0, completing, signals=(0, 258), clock=clock)
+
+    assert result == (0 if accepted else 258), (
+        "a completion outside the budget was accepted or a timely one rejected"
+    )

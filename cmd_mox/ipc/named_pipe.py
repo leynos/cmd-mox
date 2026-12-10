@@ -271,8 +271,7 @@ class _NamedPipeState:
             result = self._wait_for_overlapped(event, wait_ms)
             if result == self._backend.WAIT_OBJECT_0:
                 break
-            # Any other result means the shutdown event was signalled or the
-            # wait failed; a stop racing the expiry sets the flag below.
+            # Any other result is a stop or a failed wait; stop_event confirms.
             if result != self._backend.WAIT_TIMEOUT or self.stop_event.is_set():
                 self._cancel_overlapped(handle, overlapped)
                 self._backend.close_handle(handle)
@@ -750,7 +749,7 @@ class _NamedPipeState:
         result = wait_with_budget(
             deadline,
             lambda wait_ms: self._wait_for_overlapped(event, wait_ms),
-            wait_timeout=self._backend.WAIT_TIMEOUT,
+            (self._backend.WAIT_OBJECT_0, self._backend.WAIT_TIMEOUT),
             clock=self._clock,
         )
         if result == self._backend.WAIT_OBJECT_0:

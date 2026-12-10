@@ -475,12 +475,10 @@ def test_request_read_and_reply_share_one_deadline(
     def wait_once(
         deadline: float,
         wait: cabc.Callable[[int], int],
-        *,
-        wait_timeout: int,
-        clock: object = None,
+        _signals: tuple[int, int],
+        **_kwargs: object,
     ) -> int:
         """Ask for one wait carrying the remainder on the test clock."""
-        del wait_timeout, clock
         return wait(int((deadline - now[0]) * 1000))
 
     monkeypatch.setattr(_named_pipe_reply, "wait_with_budget", wait_once)
@@ -536,3 +534,44 @@ def test_a_capped_reply_wait_rechecks_the_deadline_before_cancelling() -> None:
         "the capped slices did not use the largest finite wait"
     )
     assert not cancels, "the pending write was cancelled with budget remaining"
+
+
+@pytest.mark.parametrize(
+    ("finish_offset", "delivered"),
+    [
+        pytest.param(4.5, True, id="before-expiry"),
+        pytest.param(5.0, False, id="at-expiry"),
+        pytest.param(5.5, False, id="after-expiry"),
+    ],
+)
+def test_reply_wait_accepts_a_completion_only_inside_the_budget(
+    finish_offset: float, *, delivered: bool
+) -> None:
+    """A completion at or past the deadline is cancelled and reported expired."""
+    backend = types.SimpleNamespace(
+        WAIT_OBJECT_0=FakeWin32Event.WAIT_OBJECT_0,
+        WAIT_TIMEOUT=FakeWin32Event.WAIT_TIMEOUT,
+    )
+    started = time.monotonic()
+    clock = _FakeClock(started)
+
+    def wait(_event: object, _wait_ms: int) -> int:
+        """Finish the operation at the parameterized moment."""
+        clock.now = started + finish_offset
+        return FakeWin32Event.WAIT_OBJECT_0
+
+    cancels: list[object] = []
+    delivery = _named_pipe_reply.ReplyDelivery(
+        typ.cast("named_pipe.NamedPipeBackend", backend),
+        wait=wait,
+        cancel=lambda handle, _overlapped: cancels.append(handle),
+        clock=clock,
+    )
+
+    if delivered:
+        delivery._await(object(), object(), object(), started + 5.0)
+        assert not cancels, "an in-budget completion was cancelled"
+    else:
+        with pytest.raises(TimeoutError):
+            delivery._await(object(), object(), object(), started + 5.0)
+        assert cancels, "the late completion was not cancelled and drained"

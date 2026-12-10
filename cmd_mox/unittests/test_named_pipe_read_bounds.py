@@ -35,6 +35,7 @@ from cmd_mox.unittests._named_pipe_test_helpers import (
     _run_worker,
     _worker_events,
 )
+from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 
 # ---------------------------------------------------------------------------
 # Message-size bound
@@ -364,3 +365,47 @@ def test_a_capped_read_wait_rechecks_the_deadline_before_cancelling(
         _deadline.MAX_FINITE_WAIT_MS,
     ], "the capped slices did not use the largest finite wait"
     assert not file_fake.cancelled, "the read was cancelled with budget remaining"
+
+
+@pytest.mark.parametrize(
+    ("finish_offset", "completes"),
+    [
+        pytest.param(4.5, True, id="before-expiry"),
+        pytest.param(5.0, False, id="at-expiry"),
+        pytest.param(5.5, False, id="after-expiry"),
+    ],
+)
+def test_read_chunk_accepts_a_completion_only_inside_the_budget(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+    finish_offset: float,
+    *,
+    completes: bool,
+) -> None:
+    """A read that finishes at or past the deadline is cancelled, not accepted."""
+    file_fake, _pipe_fake = patch_win32(
+        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=ERROR_IO_PENDING)]),
+    )
+    state = build_state()
+    started = time.monotonic()
+    clock = _FakeClock(started)
+    state._clock = clock
+
+    def wait_for_overlapped(_event: object, _wait_ms: int) -> int:
+        """Finish the read at the parameterized moment."""
+        clock.now = started + finish_offset
+        return FakeWin32Event.WAIT_OBJECT_0
+
+    monkeypatch.setattr(state, "_wait_for_overlapped", wait_for_overlapped)
+    handle = object()
+
+    if completes:
+        status, data = state._read_chunk(handle, started + 5.0, 8)
+        assert data == b"hi", "an in-budget read did not return its bytes"
+        assert status == 0, "an in-budget read reported a pending status"
+        assert not file_fake.cancelled, "an in-budget read was cancelled"
+    else:
+        with pytest.raises(PipeReadCancelled) as excinfo:
+            state._read_chunk(handle, started + 5.0, 8)
+        assert excinfo.value.timed_out is True, "the late read was not a timeout"
+        assert file_fake.cancelled == [handle], "the late read was not cancelled"
