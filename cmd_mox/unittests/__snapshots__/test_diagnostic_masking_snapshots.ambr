@@ -1,9 +1,46 @@
 # serializer version: 1
+# name: test_argument_verifier_message_snapshot
+  '''
+  Unexpected command invocation.
+  
+  Expected:
+    curl('--token', '<redacted>', '-u', '<redacted>', '<redacted>')
+  
+  Actual:
+    curl('--token', '<redacted>', '-u', '<redacted>', '<redacted>')
+  
+  Reason:
+    arguments ['--token', '<redacted>', '-u', '<redacted>', '<redacted>'] != ['--token', '<redacted>', '-u', '<redacted>', '<redacted>']
+  '''
+# ---
 # name: test_conflict_message_snapshot
-  "Invocation for 'deploy' provided conflicting environment values: DB_PWD='***', LOG_LEVEL='debug'"
+  "Invocation for 'deploy' provided conflicting environment values: DB_PWD='<redacted>', LOG_LEVEL='debug'"
+# ---
+# name: test_invocation_repr_message_snapshot
+  "Invocation({'command': 'curl', 'args': ['--token', '<redacted>', '-u', '<redacted>', 'https://<redacted>@example.test/path'], 'stdin': '', 'stdout': '', 'stderr': '', 'exit_code': 0, 'env': {'DB_PWD': '<redacted>', 'LOG_LEVEL': 'debug'}})"
+# ---
+# name: test_matcher_rejection_message_snapshot
+  '''
+  Unexpected command invocation.
+  
+  Expected:
+    curl(Any(), '<redacted>')
+  
+  Actual:
+    curl('--token', '<redacted>')
+  
+  Reason:
+    arg[1]='<redacted>' != '<redacted>'
+  '''
+# ---
+# name: test_spy_assert_called_with_message_snapshot
+  "'curl' called with args ('--token', '<redacted>', '-u', '<redacted>', '<redacted>'), expected ('--token', '<redacted>', '-u', '<redacted>', '<redacted>')"
+# ---
+# name: test_spy_assert_not_called_message_snapshot
+  "Expected 'curl' to be uncalled but it was called 1 time(s); last args=['--token', '<redacted>', '-u', '<redacted>', 'https://<redacted>@example.test/path'], stdin='', env={'DB_PWD': '<redacted>', 'LOG_LEVEL': 'debug'}"
 # ---
 # name: test_spy_message_snapshot
-  "'deploy' called with env {'DB_PWD': '***', 'LOG_LEVEL': 'debug'}, expected {'DB_PWD': '***', 'LOG_LEVEL': 'debug'}"
+  "'deploy' called with env {'DB_PWD': '<redacted>', 'LOG_LEVEL': 'debug'}, expected {'DB_PWD': '<redacted>', 'LOG_LEVEL': 'debug'}"
 # ---
 # name: test_verifier_message_snapshot
   '''
@@ -11,13 +48,13 @@
   
   Expected:
     deploy('--flag')
-    env={'DOCKER_AUTH_CONFIG': '***'}
+    env={'DOCKER_AUTH_CONFIG': '<redacted>'}
   
   Actual:
     deploy('--flag')
-    env={'DOCKER_AUTH_CONFIG': '***'}
+    env={'DOCKER_AUTH_CONFIG': '<redacted>'}
   
   Reason:
-    env['DOCKER_AUTH_CONFIG']='***' != '***'
+    env['DOCKER_AUTH_CONFIG']='<redacted>' != '<redacted>'
   '''
 # ---

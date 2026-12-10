@@ -134,18 +134,33 @@ verification error. A call rejected at invocation time never echoes stdin
 content; a deferred mismatch that verification reports may still show it, as
 any verification failure does.
 
-## Sensitive environment values in diagnostics
+## Sensitive values in diagnostics
 
-Conflict errors from `UnexpectedCommandError`, verifier failures, and spy
-assertion messages mask sensitive environment values with `***` while leaving
-the key name visible. The classification is the same one recording redaction
-uses, so segment-style names such as `DB_PWD`, `GITHUB_KEY`, and
-`DOCKER_AUTH_CONFIG` are masked along with the `*_SECRET`, `*_TOKEN`,
-`*_PASSWORD`, and `*_API_KEY` families. Matching and recorded data stay raw,
-and an ordinary key's value is unchanged. The [usage guide](usage-guide.md)
-covers the exact vocabulary, and the
+Diagnostics mask both sensitive environment values and credential-bearing
+command arguments with `<redacted>`. Environment keys stay visible, so
+segment-style names such as `DB_PWD`, `GITHUB_KEY`, and `DOCKER_AUTH_CONFIG`
+are recognizable even when their values are hidden. The environment
+classification is the same one recording redaction uses; the `*_SECRET`,
+`*_TOKEN`, `*_PASSWORD`, and `*_API_KEY` families are covered too.
+
+Argument masking recognizes credential-bearing options and headers (such as
+`--token`, `--password`, `-u`, and `Authorization:`), URL userinfo,
+credential-named query parameters, and embedded `KEY=value` assignments. It
+keeps positions and option names visible so a mismatch still shows which
+argument differed.
+
+The guarantee covers conflict errors from `UnexpectedCommandError`, verifier
+failures, spy assertion messages, strict replay misses and unconsumed-recording
+reports, and the `repr` of an `Invocation`. Diagnostic masking does not change
+matching, arity checks, predicate call counts, recorded data, or fixtures; only
+the rendered message changes. Recording filters and scrubbers still apply
+separately to fixture data. Both checks are heuristics, so a false negative is
+possible for an unusual encoding; review fixtures and diagnostics before
+sharing them. The [usage guide](usage-guide.md) covers the exact vocabulary,
+and the
 [design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics)
-records which diagnostic paths the guarantee covers.
+records which diagnostic paths the guarantee covers and which remain outside
+it.
 
 ## Recording environment filtering
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from cmd_mox.controller import CmdMox, CommandDouble
-from cmd_mox.domain import mask_env_mapping
+from cmd_mox.domain import REDACTED_VALUE, mask_env_mapping
 from cmd_mox.errors import (
     UnexpectedCommandError,
     UnfulfilledExpectationError,
@@ -19,6 +19,7 @@ from cmd_mox.errors import (
 )
 from cmd_mox.ipc import Invocation
 from cmd_mox.unittests._env_helpers import shim_path
+from cmd_mox.unittests._spy_helpers import create_spy_with_invocation
 from tests.helpers.fixtures import write_minimal_replay_fixture
 
 pytestmark = pytest.mark.requires_unix_sockets
@@ -84,27 +85,6 @@ class TestSpyAssertions:
         return mox, spy
 
     # ------------------------------------------------------------------
-    def _create_spy_with_invocation(
-        self,
-        cmd: str,
-        args: list[str],
-        stdin: str,
-        env: dict[str, str],
-    ) -> CommandDouble:
-        """Create a spy pre-populated with a single invocation.
-
-        Returns
-        -------
-        CommandDouble
-            The spy containing the supplied invocation.
-        """
-        mox = CmdMox()
-        spy = mox.spy(cmd)
-        invocation = Invocation(cmd, args, stdin, env)
-        spy.invocations.append(invocation)
-        return spy
-
-    # ------------------------------------------------------------------
     def _assert_raises_assertion_error(
         self,
         spy: CommandDouble,
@@ -162,7 +142,7 @@ class TestSpyAssertions:
     def test_spy_assert_not_called_masks_sensitive_env_values(self) -> None:
         """assert_not_called masks secret values in the recorded environment."""
         recorded_value = "leaked-secret"
-        spy = self._create_spy_with_invocation(
+        spy = create_spy_with_invocation(
             "hi", [], "", {"DB_PWD": recorded_value, "LOG_LEVEL": "debug"}
         )
 
@@ -171,7 +151,7 @@ class TestSpyAssertions:
 
         message = str(exc.value)
         assert recorded_value not in message, "Value leaked into assert_not_called"
-        assert "DB_PWD': '***'" in message, "Sensitive key was not masked"
+        assert f"DB_PWD': '{REDACTED_VALUE}'" in message, "Sensitive key was not masked"
         assert "LOG_LEVEL': 'debug'" in message, "Benign value disappeared"
         assert spy.invocations[0].env == {
             "DB_PWD": recorded_value,
@@ -183,7 +163,7 @@ class TestSpyAssertions:
         """assert_called_with masks secrets in both compared mappings."""
         recorded_value = "actual-secret"
         provided_value = "expected-secret"
-        spy = self._create_spy_with_invocation(
+        spy = create_spy_with_invocation(
             "hi", [], "", {"DB_PWD": recorded_value, "LOG_LEVEL": "debug"}
         )
 
@@ -193,7 +173,9 @@ class TestSpyAssertions:
         message = str(exc.value)
         assert recorded_value not in message, "Recorded value leaked into the message"
         assert provided_value not in message, "Expected value leaked into the message"
-        assert message.count("DB_PWD': '***'") == 2, "Both mappings should mask DB_PWD"
+        assert message.count(f"DB_PWD': '{REDACTED_VALUE}'") == 2, (
+            "Both mappings should mask DB_PWD"
+        )
         assert "LOG_LEVEL': 'debug'" in message, "Actual benign value disappeared"
         assert "LOG_LEVEL': 'info'" in message, "Expected benign value disappeared"
         assert spy.invocations[0].env == {
@@ -218,7 +200,7 @@ class TestSpyAssertions:
     # ------------------------------------------------------------------
     def test_spy_assert_not_called_raises_when_called(self) -> None:
         """assert_not_called raises if the spy was invoked."""
-        spy = self._create_spy_with_invocation("hi", [], "", {})
+        spy = create_spy_with_invocation("hi", [], "", {})
         self._assert_raises_assertion_error(
             spy,
             AssertionTestConfig(
@@ -495,7 +477,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_arguments_raises_on_mismatch",
-            "setup": lambda self, run: self._create_spy_with_invocation(
+            "setup": lambda self, run: create_spy_with_invocation(
                 "hi", ["foo"], "", {}
             ),
             "method": "_validate_arguments",
@@ -505,7 +487,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_stdin_raises_on_mismatch",
-            "setup": lambda self, run: self._create_spy_with_invocation(
+            "setup": lambda self, run: create_spy_with_invocation(
                 "hi", [], "actual", {}
             ),
             "method": "_validate_stdin",
@@ -517,7 +499,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_environment_raises_on_mismatch",
-            "setup": lambda self, run: self._create_spy_with_invocation(
+            "setup": lambda self, run: create_spy_with_invocation(
                 "hi", [], "", {"A": "1"}
             ),
             "method": "_validate_environment",
@@ -529,9 +511,7 @@ class TestSpyAssertions:
         },
         {
             "name": "validate_optional_attr_raises_on_mismatch",
-            "setup": lambda self, run: self._create_spy_with_invocation(
-                "hi", [], "", {}
-            ),
+            "setup": lambda self, run: create_spy_with_invocation("hi", [], "", {}),
             "method": "_validate_optional_attr",
             "args": lambda spy: ("label", "actual", "expected"),
             "kwargs": lambda spy: {},
@@ -541,9 +521,7 @@ class TestSpyAssertions:
         },
         {
             "name": "assert_equal_raises_on_mismatch",
-            "setup": lambda self, run: self._create_spy_with_invocation(
-                "hi", [], "", {}
-            ),
+            "setup": lambda self, run: create_spy_with_invocation("hi", [], "", {}),
             "method": "_assert_equal",
             "args": lambda spy: ("label", "actual", "expected"),
             "kwargs": lambda spy: {},
@@ -604,7 +582,7 @@ class TestSpyAssertions:
     # ------------------------------------------------------------------
     def test_assert_equal_passes_on_match(self) -> None:
         """_assert_equal returns quietly when values match."""
-        spy = self._create_spy_with_invocation("hi", [], "", {})
+        spy = create_spy_with_invocation("hi", [], "", {})
         assert spy._assert_equal("label", "expected", "expected") is None
 
 

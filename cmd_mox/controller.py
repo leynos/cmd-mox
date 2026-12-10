@@ -11,7 +11,7 @@ import typing as typ
 from collections import deque
 from pathlib import Path
 
-from . import _lifecycle_checks, _path_utils, verifiers
+from . import _diagnostic_format, _lifecycle_checks, _path_utils, verifiers
 from ._mock_rejection import RejectionLedger, rejection_response
 from .command_runner import CommandRunner
 from .environment import EnvironmentManager
@@ -513,7 +513,7 @@ class CmdMox:
             return matched
 
         if replay_session.strict_matching:
-            invocation_text = " ".join([invocation.command, *invocation.args]).strip()
+            invocation_text = _diagnostic_format.format_invocation_text(invocation)
             msg = f"No fixture recording matches: {invocation_text}"
             raise UnexpectedCommandError(msg)
 

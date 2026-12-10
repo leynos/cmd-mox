@@ -2192,9 +2192,12 @@ unordered calls are handled.
 
 The verifiers now emit diff-style diagnostics that show the expected call, the
 actual invocation, and any mismatching context such as stdin or environment
-variables. Environment values are passed through `mask_env_value` in
-:mod:`cmd_mox.domain`, the shared formatter for diff-style diagnostics, so
-failure messages remain safe to copy into bug reports. The helper builds on
+variables. Environment values are passed through `mask_env_value` and command
+arguments through `format_args` in :mod:`cmd_mox.domain`, the shared formatters
+for diff-style diagnostics. These helpers reduce credential exposure in failure
+messages, but they do not make every diagnostic safe to share: stdin can appear
+verbatim in a deferred verification message, so inspect diagnostics before
+copying them into a bug report. The helpers build on
 `is_sensitive_recording_env_key`, the classifier that recording redaction and
 expectation mismatch reasons already use, which masks segment-style keys such as
 `DB_PWD`, `GITHUB_KEY`, `*_PASSPHRASE`, and `*_CREDENTIALS` as well as the
@@ -3565,19 +3568,36 @@ overrides it, so review fixtures before committing or sharing them.
 
 #### 9.9.3 Command argument diagnostics
 
-Expectation configuration errors pass displayed argument sets through a shared
-pure redactor. It masks values for credential-bearing options and headers,
-along with URL userinfo, sensitive query parameters, and credential
-assignments, while preserving argument positions. Redaction affects diagnostic
-output only; registered expectations and invocation arguments retain their
-original values.
+Every structured-argument diagnostic renders through
+`cmd_mox.domain.format_args`, which applies the shared pure redactor with the
+invoked command as context. It masks values for credential-bearing options and
+headers, along with URL userinfo, sensitive query parameters, and credential
+assignments, while preserving argument positions and option names. The lazy
+import inside `format_args` breaks the cycle with
+`cmd_mox._argument_redaction`, which imports the domain classifier and token.
+The helper accepts any sequence and returns a new list, so callers never mask
+raw data in place.
+
+The covered paths are expectation configuration conflicts, the verifier's
+Expected, Actual, and Reason sections, spy `assert_called_with` and
+`assert_not_called` messages, fail-fast rejection messages, strict replay
+misses, unconsumed-recording reports, and `Invocation.__repr__`. Redaction
+affects diagnostic output only; registered expectations and invocation
+arguments retain their original values, and matching, arity checks,
+first-failure indices, predicate call counts, recording, and fixture
+persistence continue to use them.
+
+A spy argument comparison applies one additional rule: every position that the
+opposite tuple marks sensitive is replaced entirely by `REDACTED_VALUE`. No raw
+prefix is kept, even from a partially redacted or key-shaped value, because a
+retained prefix can itself be credential material.
 
 #### 9.9.4 Environment values in error diagnostics
 
-The diagnostics below mask sensitive environment entries, using `***` as the
-mask token. They are the paths this design protects; the exposures in the
-closing list are not covered. Three of them share the `mask_env_value` helper in
-`cmd_mox.domain`:
+The diagnostics below mask sensitive environment entries and structured command
+arguments with the single `REDACTED_VALUE` token (`<redacted>`) owned by
+`cmd_mox.domain`. They are the paths this design protects; the exposures in the
+closing list are not covered.
 
 - `UnexpectedCommandError` raised by `apply_expectation_env` when an invocation
   environment conflicts with an expectation. The key name stays visible, only
@@ -3586,17 +3606,18 @@ closing list are not covered. Three of them share the `mask_env_value` helper in
 - Verifier diagnostics, whose Expected and Actual sections render through the
   masked formatter. Their Reason section carries the mismatch description from
   `Expectation.explain_mismatch`, which masks independently as described below.
-- Spy assertion failures from `assert_not_called` and
-  `assert_called_with(env=...)`, which mask both the recorded and the expected
-  mappings.
+- Spy assertion failures from `assert_not_called`, `assert_called_with`, and
+  `assert_called_with(env=...)`, which mask recorded and expected arguments and
+  environment mappings.
+- Fail-fast rejection messages, strict replay misses, and unconsumed-recording
+  reports, which render arguments through `format_args`.
+- `Invocation.__repr__`, which routes arguments through `format_args` and the
+  environment through `mask_env_mapping`.
 
-Other paths mask values themselves under the same classification policy rather
-than calling that helper. `Expectation._explain_env_mismatch` tests
-`is_sensitive_recording_env_key` inline and substitutes `***` for the
-mismatching values, and `Invocation.__repr__` substitutes its own `<redacted>`
-token for the same sensitive keys. The policy is shared, but the formatter and
-the mask token are not: expect `<redacted>` where an `Invocation` is
-interpolated directly and `***` in the messages listed above.
+`Expectation._explain_env_mismatch` calls `mask_env_value` for both the
+recorded and expected value. A missing recorded value stays `None`, which keeps
+it distinguishable from a hidden value. The same helper masks the conflict and
+spy-assertion mappings, and `mask_env_value` leaves a benign value unchanged.
 
 Masking happens where each diagnostic string is built, so the IPC server's
 `str(exc)` forwarding to the shim's standard error needs no sanitizer of its
@@ -3606,9 +3627,9 @@ is why the boundary sits at the message rather than at the transport.
 Compatibility is deliberate: the exception types, the
 `Invocation for ... provided conflicting environment values:` wording, and the
 comma-separated list are unchanged. Non-sensitive messages stay byte-identical,
-so only diagnostics naming a sensitive key change. Conflict detection compares
-raw values, and invocation and expectation data are never mutated or masked in
-place; masking is a formatting concern applied to a copy.
+so only diagnostics naming a sensitive key or argument change. Conflict
+detection compares raw values, and invocation and expectation data are never
+mutated or masked in place; masking is a formatting concern applied to a copy.
 
 Because the vocabulary is shared, extending it is not confined to diagnostics.
 The classifier also backs recording subset filtering
@@ -3627,10 +3648,15 @@ Known exposures remain out of scope here and need their own design decisions:
 
 - The default dataclass representations of `Response.env`, `Expectation.env`,
   and `PassthroughRequest.extra_env`, which print raw values if a caller
-  interpolates the object directly.
-- Raw arguments and streams in diagnostics, replay messages, and matcher
-  callback exception text. Argument redaction covers expectation configuration
-  errors only.
+  interpolates the object directly. `Invocation.__repr__` is covered because it
+  is the object users routinely interpolate.
+- Matcher `repr` output at positions the classifier does not mark sensitive,
+  and predicate or handler callback text that embeds a value or pattern.
+- Stdin, stdout, and stderr contents. Stdin is omitted from fail-fast
+  diagnostics but can appear in a deferred verification message.
+- Asymmetric paired argument lists, where only one side names the option that
+  identifies the following credential; masking is positional and cannot infer a
+  position absent from the shorter list.
 - Pytest plugin log and report sections, which inherit whatever the exception
   text contains.
 

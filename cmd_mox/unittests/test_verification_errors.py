@@ -81,7 +81,7 @@ def test_expectation_mismatch_masks_segment_sensitive_env_values() -> None:
         UnexpectedCommandVerifier().verify([invocation], {"deploy": double})
 
     message = str(excinfo.value)
-    _assert_message_contains(excinfo, "env={'DB_PWD': '***'}", "Reason")
+    _assert_message_contains(excinfo, "env={'DB_PWD': '<redacted>'}", "Reason")
     assert expected_value not in message, "Expected value leaked into the message"
     assert recorded_value not in message, "Recorded value leaked into the message"
 

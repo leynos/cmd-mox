@@ -2,8 +2,9 @@
 
 These helpers mask supported secret-like option values, credential headers,
 URL userinfo and credential-bearing query parameters, and embedded
-``KEY=value`` assignments in configuration diagnostics. Argument positions
-are preserved so conflict messages retain context.
+``KEY=value`` assignments in command diagnostics. Query parameter names are
+percent-decoded before classification, so an encoded name cannot bypass the
+check. Argument positions are preserved so messages retain context.
 
 Examples
 --------
@@ -16,20 +17,18 @@ from __future__ import annotations
 import re
 import typing as typ
 from pathlib import PureWindowsPath
+from urllib.parse import unquote
 
 from .domain import (
-    SENSITIVE_ENV_KEY_PATTERN as _SECRET_ENV_KEY_RE,
+    REDACTED_VALUE,
+    is_sensitive_recording_env_key,
 )
 from .domain import (
-    is_sensitive_recording_env_key,
+    SENSITIVE_ENV_KEY_PATTERN as _SECRET_ENV_KEY_RE,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-
-REDACTED_ARGUMENT = "<redacted>"
-"""Placeholder written in place of a sensitive argument value."""
 
 _AUTHENTICATION_ARGUMENT_OPTIONS: typ.Final[frozenset[str]] = frozenset({
     "--user",
@@ -59,9 +58,6 @@ _CREDENTIAL_HEADER_NAME_RE: typ.Final[re.Pattern[str]] = re.compile(
 _URL_USERINFO_RE: typ.Final[re.Pattern[str]] = re.compile(
     r"(?i)(?P<prefix>\b[a-z][a-z0-9+.-]*://)[^/?#\s]+@"
 )
-_URL_QUERY_PARAMETER_RE: typ.Final[re.Pattern[str]] = re.compile(
-    r"(?P<separator>[?&;])(?P<key>[^=&#;\s]+)=(?P<value>[^&#;\s]*)"
-)
 
 
 def _is_sensitive_credential_header(arg: str) -> bool:
@@ -83,18 +79,80 @@ def _is_sensitive_credential_header(arg: str) -> bool:
     )
 
 
-def _redact_url_query_parameter(match: re.Match[str]) -> str:
-    """Mask a URL query value when its key names a credential.
+def _is_sensitive_query_key(raw_key: str) -> bool:
+    """Return whether a raw URL query key names a credential.
 
     Returns
     -------
-    str
-        The original query pair or one with its credential value masked.
+    bool
+        ``True`` when the percent-decoded key is classified as sensitive.
     """
-    key = match.group("key")
-    if not is_sensitive_recording_env_key(key):
-        return match.group(0)
-    return f"{match.group('separator')}{key}=<redacted>"
+    return is_sensitive_recording_env_key(unquote(raw_key))
+
+
+def _iter_query_segment_spans(
+    arg: str, start: int, end: int
+) -> cabc.Iterator[tuple[int, int]]:
+    """Yield sensitive value spans in one ``&``-separated query segment.
+
+    Semicolons are ambiguous in a query string. When the segment's own key is
+    sensitive, the whole value (including semicolons) is one span. Otherwise,
+    semicolon-separated ``key=value`` subsegments are checked individually so
+    a sensitive later key still masks its own value.
+
+    Yields
+    ------
+    tuple[int, int]
+        Half-open spans of value text to replace.
+    """
+    equals = arg.find("=", start, end)
+    if equals < 0:
+        return
+    if _is_sensitive_query_key(arg[start:equals]):
+        yield equals + 1, end
+        return
+
+    # Start at the segment start, not after the primary ``=``: a leading
+    # ``flag;credentials=value`` has no value for the combined primary key,
+    # and ``credentials`` must still be examined as its own parameter.
+    part_start = start
+    while part_start <= end:
+        semicolon = arg.find(";", part_start, end)
+        part_end = end if semicolon < 0 else semicolon
+        sub_equals = arg.find("=", part_start, part_end)
+        if sub_equals >= 0 and _is_sensitive_query_key(arg[part_start:sub_equals]):
+            yield sub_equals + 1, part_end
+        if semicolon < 0:
+            break
+        part_start = semicolon + 1
+
+
+def _iter_sensitive_query_spans(arg: str) -> cabc.Iterator[tuple[int, int]]:
+    """Yield the value spans of sensitive URL query parameters.
+
+    The scan is linear in the argument length: it walks the query once and
+    never restarts at each separator.
+
+    Yields
+    ------
+    tuple[int, int]
+        Half-open spans of query value text to replace.
+    """
+    query_start = arg.find("?")
+    if query_start < 0:
+        return
+    query_end = arg.find("#", query_start + 1)
+    if query_end < 0:
+        query_end = len(arg)
+
+    segment_start = query_start + 1
+    while segment_start <= query_end:
+        ampersand = arg.find("&", segment_start, query_end)
+        segment_end = query_end if ampersand < 0 else ampersand
+        yield from _iter_query_segment_spans(arg, segment_start, segment_end)
+        if ampersand < 0:
+            break
+        segment_start = ampersand + 1
 
 
 def _redact_url_credentials(arg: str) -> str:
@@ -105,8 +163,20 @@ def _redact_url_credentials(arg: str) -> str:
     str
         The argument with URL credentials masked.
     """
-    safe_arg = _URL_USERINFO_RE.sub(r"\g<prefix><redacted>@", arg)
-    return _URL_QUERY_PARAMETER_RE.sub(_redact_url_query_parameter, safe_arg)
+    # The replacement text embeds the shared token without treating it as a
+    # regex group reference.
+    userinfo_replacement = r"\g<prefix>" + REDACTED_VALUE + "@"
+    safe_arg = _URL_USERINFO_RE.sub(userinfo_replacement, arg)
+    spans = list(_iter_sensitive_query_spans(safe_arg))
+    if not spans:
+        return safe_arg
+    parts: list[str] = []
+    last = 0
+    for start, end in spans:
+        parts.extend((safe_arg[last:start], REDACTED_VALUE))
+        last = end
+    parts.append(safe_arg[last:])
+    return "".join(parts)
 
 
 def _has_url_credentials(arg: str) -> bool:
@@ -114,7 +184,9 @@ def _has_url_credentials(arg: str) -> bool:
 
     Detection reads the syntax rather than comparing the sanitizer's output:
     an already-redacted URL is left unchanged, yet its position still holds a
-    credential the diagnostics must not reveal.
+    credential the diagnostics must not reveal. Query names are
+    percent-decoded before classification, so an encoded name cannot bypass
+    the check.
 
     Returns
     -------
@@ -123,10 +195,7 @@ def _has_url_credentials(arg: str) -> bool:
     """
     if _URL_USERINFO_RE.search(arg):
         return True
-    return any(
-        is_sensitive_recording_env_key(match.group("key"))
-        for match in _URL_QUERY_PARAMETER_RE.finditer(arg)
-    )
+    return any(True for _span in _iter_sensitive_query_spans(arg))
 
 
 def _partition_option_argument(arg: str) -> tuple[str, str, str]:
@@ -225,8 +294,8 @@ def _format_redacted_argument_value(option: str, separator: str) -> str:
         The redacted argument representation.
     """
     if separator:
-        return f"{option}{separator}{REDACTED_ARGUMENT}"
-    return REDACTED_ARGUMENT
+        return f"{option}{separator}{REDACTED_VALUE}"
+    return REDACTED_VALUE
 
 
 def _is_joined_short_authentication_option(
@@ -382,9 +451,9 @@ def _redact_current_argument(
     if is_sensitive_option and separator:
         return _format_redacted_argument_value(option, separator), True
     if _is_joined_sensitive_header_argument(arg):
-        return f"{_JOINED_SHORT_HEADER_OPTION}<redacted>", True
+        return f"{_JOINED_SHORT_HEADER_OPTION}{REDACTED_VALUE}", True
     if _is_joined_short_authentication_option(arg, command):
-        return f"{arg[:2]}<redacted>", True
+        return f"{arg[:2]}{REDACTED_VALUE}", True
     if not _contains_sensitive_argument_value(arg):
         return arg, False
     return _format_redacted_argument_value(option, separator), True
@@ -422,7 +491,7 @@ def _iter_redacted_arguments(
         if is_known_non_secret_option:
             is_sensitive_option = False
         if redact_next_value:
-            yield REDACTED_ARGUMENT, True
+            yield REDACTED_VALUE, True
         else:
             redacted, is_sensitive_argument = _redact_current_argument(
                 safe_arg,
@@ -547,7 +616,7 @@ def mask_argument_positions(
     ['a', '<redacted>', 'c']
     """
     return [
-        REDACTED_ARGUMENT if index in positions else value
+        REDACTED_VALUE if index in positions else value
         for index, value in enumerate(values)
     ]
 

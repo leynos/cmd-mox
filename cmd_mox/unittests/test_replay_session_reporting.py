@@ -12,6 +12,7 @@ import typing as typ
 
 import pytest
 
+from cmd_mox.domain import REDACTED_VALUE
 from cmd_mox.errors import VerificationError
 from cmd_mox.record.replay import ReplaySession
 from cmd_mox.unittests._replay_helpers import (
@@ -140,6 +141,30 @@ class TestVerifyAllConsumedMessage:
             session.verify_all_consumed()
 
         assert str(excinfo.value) == snapshot
+
+    def test_verify_message_redacts_sensitive_arguments(self, tmp_path: Path) -> None:
+        """An unconsumed recording does not expose a credential in its args."""
+        path = write_fixture_file(
+            tmp_path,
+            [
+                make_recorded_invocation(
+                    RecordedInvocationSpec(
+                        command="curl", args=("--token", "unconsumed-secret")
+                    )
+                )
+            ],
+        )
+        session = ReplaySession(path)
+        session.load()
+
+        with pytest.raises(VerificationError) as excinfo:
+            session.verify_all_consumed()
+
+        message = str(excinfo.value)
+        assert "unconsumed-secret" not in message, "the recording leaked its secret"
+        assert f"[0] curl --token {REDACTED_VALUE}" in message, (
+            "the report must keep the index and mask the argument value"
+        )
 
 
 class TestReplaySessionFuzzyExhaustion:

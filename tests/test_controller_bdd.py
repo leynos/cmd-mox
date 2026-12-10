@@ -58,6 +58,14 @@ def test_exhausted_strict_replay_fails_the_shim_only() -> None:
 
 @scenario(
     str(FEATURES_DIR / "controller.feature"),
+    "strict replay miss redacts sensitive arguments",
+)
+def test_strict_replay_miss_redacts_sensitive_arguments() -> None:
+    """A strict replay miss masks a credential in its stderr diagnostic."""
+
+
+@scenario(
+    str(FEATURES_DIR / "controller.feature"),
     "corrupt replay fixture is rejected when configuring the spy",
 )
 def test_corrupt_replay_fixture_rejected_at_setup() -> None:
@@ -425,6 +433,14 @@ def test_verification_redacts_sensitive_environment_values() -> None:
 
 @scenario(
     str(FEATURES_DIR / "controller.feature"),
+    "verification redacts sensitive arguments",
+)
+def test_verification_redacts_sensitive_arguments() -> None:
+    """Verification errors mask credential-bearing arguments."""
+
+
+@scenario(
+    str(FEATURES_DIR / "controller.feature"),
     "verification redacts segment-sensitive PWD environment values",
 )
 def test_verification_redacts_pwd_segment_environment_values() -> None:
@@ -480,6 +496,15 @@ def test_mismatched_mock_call_defers_failure_to_verify() -> None:
 )
 def test_fail_fast_rejects_mismatched_mock_call() -> None:
     """A fail-fast mock rejects a mismatch without using its response."""
+    pass
+
+
+@scenario(
+    str(FEATURES_DIR / "controller.feature"),
+    "fail-fast rejection redacts sensitive arguments",
+)
+def test_fail_fast_rejection_redacts_sensitive_arguments() -> None:
+    """A fail-fast rejection does not echo the credential on stderr."""
     pass
 
 

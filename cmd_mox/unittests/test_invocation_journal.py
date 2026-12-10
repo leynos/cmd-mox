@@ -18,7 +18,7 @@ if typ.TYPE_CHECKING:
 import pytest
 
 from cmd_mox.controller import CmdMox
-from cmd_mox.domain import SENSITIVE_ENV_KEY_TOKENS
+from cmd_mox.domain import REDACTED_VALUE, SENSITIVE_ENV_KEY_TOKENS
 from cmd_mox.errors import UnexpectedCommandError
 from cmd_mox.ipc import Invocation
 from cmd_mox.ipc.wire import invocation_to_payload
@@ -361,8 +361,33 @@ def test_invocation_repr_redacts_keys(key: str) -> None:
     )
     text = repr(inv)
     data = ast.literal_eval(text[len("Invocation(") : -1])
-    assert data["env"][key] == "<redacted>"
+    assert data["env"][key] == REDACTED_VALUE
     assert sensitive_value not in text
+
+
+def test_invocation_repr_redacts_sensitive_arguments() -> None:
+    """__repr__ masks credential-bearing arguments at their original positions."""
+    invocation = Invocation(
+        command="curl",
+        args=[
+            "--token",
+            "argument-secret",
+            "https://alice:url-secret@example.test/path",
+        ],
+        stdin="",
+        env={},
+    )
+
+    text = repr(invocation)
+
+    data = ast.literal_eval(text[len("Invocation(") : -1])
+    assert data["args"] == [
+        "--token",
+        REDACTED_VALUE,
+        f"https://{REDACTED_VALUE}@example.test/path",
+    ]
+    assert "argument-secret" not in text, "argument value leaked"
+    assert "url-secret" not in text, "URL userinfo leaked"
 
 
 def test_invocation_repr_does_not_redact_benign_key() -> None:

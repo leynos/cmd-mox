@@ -11,7 +11,7 @@ import dataclasses as dc
 import threading
 import typing as typ
 
-from ._argument_redaction import redact_sensitive_argument_values
+from ._diagnostic_format import format_invocation_text
 from .ipc import Invocation, Response
 
 if typ.TYPE_CHECKING:
@@ -52,12 +52,10 @@ def rejection_response(
     Response
         Exit status ``1`` with a redacted diagnostic on stderr and no stdout.
     """
-    if safe_args is None:
-        safe_args = redact_sensitive_argument_values(
-            invocation.args, command=invocation.command
-        )
-    call = " ".join([invocation.command, *safe_args])
-    diagnostic = f"No mock expectation matches: {call} ({reason})\n"
+    diagnostic = (
+        "No mock expectation matches: "
+        f"{format_invocation_text(invocation, safe_args=safe_args)} ({reason})\n"
+    )
     return Response(stdout="", stderr=diagnostic, exit_code=1)
 
 

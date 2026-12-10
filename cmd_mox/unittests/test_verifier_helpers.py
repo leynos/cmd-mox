@@ -27,15 +27,15 @@ def _double(kind: DoubleKind) -> CommandDouble:
 @pytest.mark.parametrize(
     ("key", "value", "expected"),
     [
-        ("API_KEY", "secret", "***"),
-        ("token", "value", "***"),
+        ("API_KEY", "secret", "<redacted>"),
+        ("token", "value", "<redacted>"),
         ("PATH", "value", "value"),
         ("PATH", None, None),
         # The narrower substring vocabulary missed these segment-style keys.
-        ("DB_PWD", "secret", "***"),
-        ("GITHUB_KEY", "secret", "***"),
-        ("SSH_PASSPHRASE", "secret", "***"),
-        ("AWS_CREDENTIALS", "secret", "***"),
+        ("DB_PWD", "secret", "<redacted>"),
+        ("GITHUB_KEY", "secret", "<redacted>"),
+        ("SSH_PASSPHRASE", "secret", "<redacted>"),
+        ("AWS_CREDENTIALS", "secret", "<redacted>"),
         ("MONKEY", "value", "value"),
         ("HOME", "/home/test", "/home/test"),
     ],
@@ -64,7 +64,7 @@ def test_format_env_masks_with_the_shared_vocabulary(
 def test_format_env_masks_and_sorts_entries() -> None:
     """Environment formatting redacts sensitive values and sorts keys."""
     formatted = v._format_env({"PATH": "/bin", "API_KEY": "secret"})
-    assert formatted == "{'API_KEY': '***', 'PATH': '/bin'}", (
+    assert formatted == "{'API_KEY': '<redacted>', 'PATH': '/bin'}", (
         "env formatting must redact secrets and sort keys"
     )
 
@@ -129,7 +129,8 @@ def test_describe_expectation_renders_all_fields() -> None:
 
     description = v._describe_expectation(exp, include_count=True)
     assert description == (
-        "deploy('--flag')\nexpected calls=2\nstdin='payload'\nenv={'TOKEN': '***'}"
+        "deploy('--flag')\nexpected calls=2\nstdin='payload'\n"
+        "env={'TOKEN': '<redacted>'}"
     ), "expectation descriptions must include args, counts, stdin, and masked env"
 
 
@@ -156,9 +157,9 @@ def test_describe_invocation_focuses_requested_env_keys() -> None:
         include_stdin=True,
     )
 
-    assert description == "deploy('--flag')\nstdin='payload'\nenv={'API_KEY': '***'}", (
-        "focused invocation descriptions must include stdin and mask the env"
-    )
+    assert description == (
+        "deploy('--flag')\nstdin='payload'\nenv={'API_KEY': '<redacted>'}"
+    ), "focused invocation descriptions must include stdin and mask the env"
 
 
 def test_describe_invocation_omits_optional_sections_by_default() -> None:
@@ -221,10 +222,10 @@ def test_describe_invocations_handles_empty_and_multiple_entries() -> None:
     ) == (
         "deploy('--one')\n"
         "stdin='a'\n"
-        "env={'TOKEN': '***'}\n"
+        "env={'TOKEN': '<redacted>'}\n"
         "deploy('--two')\n"
         "stdin='b'\n"
-        "env={'TOKEN': '***'}"
+        "env={'TOKEN': '<redacted>'}"
     ), "multiple invocations must be joined with newlines and mask the env"
 
 

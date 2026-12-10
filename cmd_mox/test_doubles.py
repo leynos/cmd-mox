@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import enum
+import functools
 import typing as typ
 
-from .domain import mask_env_mapping
+from ._argument_diagnostics import render_argument_side
+from .domain import format_args, mask_env_mapping
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
@@ -566,10 +568,11 @@ class CommandDouble:
         self._validate_spy_usage("assert_not_called")
         if self.invocations:
             last = self.invocations[-1]
+            safe_args = format_args(last.command, last.args)
             msg = (
                 f"Expected {self.name!r} to be uncalled but it was called"
                 f" {len(self.invocations)} time(s); "
-                f"last args={last.args!r}, stdin={last.stdin!r}, "
+                f"last args={safe_args!r}, stdin={last.stdin!r}, "
                 f"env={mask_env_mapping(last.env)!r}"
             )
             raise AssertionError(msg)
@@ -649,11 +652,38 @@ class CommandDouble:
             )
             raise AssertionError(msg)
 
+    def _render_arguments(
+        self,
+        args: tuple[str, ...],
+        *,
+        actual_args: tuple[str, ...],
+        expected_args: tuple[str, ...],
+    ) -> str:
+        """Render one side of an argument comparison for the mismatch message."""
+        return render_argument_side(
+            self.name,
+            args,
+            actual_args=actual_args,
+            expected_args=expected_args,
+        )
+
     def _validate_arguments(
         self, invocation: Invocation, expected_args: tuple[str, ...]
     ) -> None:
         """Assert that the invocation's arguments equal *expected_args*."""
-        self._assert_equal("args", tuple(invocation.args), expected_args)
+        actual_args = tuple(invocation.args)
+        self._assert_equal(
+            "args",
+            actual_args,
+            expected_args,
+            # Only the opposite tuple contributes cross-masking; positions
+            # within each tuple are already handled by format_args.
+            render=functools.partial(
+                self._render_arguments,
+                actual_args=actual_args,
+                expected_args=expected_args,
+            ),
+        )
 
     def _validate_optional_attr[T](
         self, label: str, actual: T | None, expected: T | None

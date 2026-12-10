@@ -92,7 +92,7 @@ def test_response_for_regular_masks_conflicting_secret_env() -> None:
         mox._response_for_regular(double, invocation)
 
     message = str(exc.value)
-    assert f"{key}='***'" in message, "Sensitive conflict was not masked"
+    assert f"{key}='<redacted>'" in message, "Sensitive conflict was not masked"
     assert provided_value not in message, "Invocation value leaked into the message"
     assert invocation.env == {key: provided_value}, "Conflict mutated the invocation"
 

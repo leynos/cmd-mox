@@ -136,6 +136,18 @@ Feature: CmdMox basic functionality
     When I verify the controller
     Then the spy "git" should record 1 invocation
 
+  Scenario: strict replay miss redacts sensitive arguments
+    Given a CmdMox controller
+    And a git replay fixture exists
+    And the command "git" is spied with that replay fixture
+    When I replay the controller
+    And I run the command "git" with arguments "status"
+    Then the output should be "ok"
+    When I run the command "git" with arguments "--token s3cret-replay" allowing failure
+    Then the exit code should be 1
+    And the stderr should contain "No fixture recording matches: git --token <redacted>"
+    And the stderr should not contain "s3cret-replay"
+
   Scenario: corrupt replay fixture is rejected when configuring the spy
     Given a CmdMox controller
     And a corrupt git replay fixture exists
@@ -506,7 +518,7 @@ Feature: CmdMox basic functionality
     And I set environment variable "API_KEY" to "leaked-secret"
     And I run the command "deploy" with arguments "--actual"
     When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "env={'API_KEY': '***'}"
+    Then the verification error message should contain "env={'API_KEY': '<redacted>'}"
     And the verification error message should not contain "leaked-secret"
 
   Scenario: verification redacts segment-sensitive PWD environment values
@@ -517,7 +529,7 @@ Feature: CmdMox basic functionality
     And I set environment variable "DB_PWD" to "leaked-secret"
     And I run the command "deploy" with arguments "--actual"
     When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "env={'DB_PWD': '***'}"
+    Then the verification error message should contain "env={'DB_PWD': '<redacted>'}"
     And the verification error message should not contain "leaked-secret"
 
   Scenario: verification redacts segment-sensitive KEY environment values
@@ -528,7 +540,7 @@ Feature: CmdMox basic functionality
     And I set environment variable "GITHUB_KEY" to "leaked-secret"
     And I run the command "deploy" with arguments "--actual"
     When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "env={'GITHUB_KEY': '***'}"
+    Then the verification error message should contain "env={'GITHUB_KEY': '<redacted>'}"
     And the verification error message should not contain "leaked-secret"
 
   Scenario: environment conflicts mask sensitive invocation values
@@ -537,9 +549,18 @@ Feature: CmdMox basic functionality
     And the command "deploy" requires env var "DB_PWD"="expected-secret"
     When I replay the controller
     And I run the command "deploy" with env var "DB_PWD"="invocation-secret" expecting failure
-    Then the stderr should contain "conflicting environment values: DB_PWD='***'"
+    Then the stderr should contain "conflicting environment values: DB_PWD='<redacted>'"
     And the stderr should not contain "invocation-secret"
     And the stderr should not contain "expected-secret"
+
+  Scenario: verification redacts sensitive arguments
+    Given a CmdMox controller
+    And the command "deploy" is mocked with args "--expected" returning "ok"
+    When I replay the controller
+    And I run the command "deploy" with arguments "--token s3cret-argument"
+    When I verify the controller expecting an UnexpectedCommandError
+    Then the verification error message should contain "deploy('--token', '<redacted>')"
+    And the verification error message should not contain "s3cret-argument"
 
   Scenario: verification reports missing invocations
     Given a CmdMox controller
@@ -586,6 +607,18 @@ Feature: CmdMox basic functionality
     Then the verification error message should contain "git('status')"
     And the verification error message should contain "git('push')"
     And the verification error message should contain "arguments ['push'] != ['status']"
+
+  Scenario: fail-fast rejection redacts sensitive arguments
+    Given a CmdMox controller with fail-fast enabled
+    And the command "deploy" is mocked with args "status" returning "ok"
+    When I replay the controller
+    And I run the command "deploy" with arguments "--token s3cret-failfast" expecting failure
+    Then the exit code should be 1
+    And the stderr should contain "No mock expectation matches: deploy --token <redacted>"
+    And the stderr should not contain "s3cret-failfast"
+    When I verify the controller expecting an UnexpectedCommandError
+    Then the verification error message should contain "deploy('--token', '<redacted>')"
+    And the verification error message should not contain "s3cret-failfast"
 
   Scenario: fail-fast mock still answers a matching call
     Given a CmdMox controller with fail-fast enabled

@@ -10,11 +10,8 @@ from __future__ import annotations
 import dataclasses as dc
 import typing as typ
 
-from ._argument_redaction import (
-    REDACTED_ARGUMENT,
-    mask_sensitive_positions,
-    redact_sensitive_argument_values,
-)
+from ._argument_redaction import mask_sensitive_positions
+from .domain import REDACTED_VALUE, format_args
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     import collections.abc as cabc
@@ -128,7 +125,7 @@ def _describe_predicate_failure(
     try:
         ok = matcher_accepts(matcher, arg)
     except Exception as exc:  # ruff: ignore[blind-except] - this boundary intentionally converts arbitrary callback failures
-        if expected == REDACTED_ARGUMENT:
+        if expected == REDACTED_VALUE:
             # The message may quote the value and the matcher repr may embed
             # its pattern, so a sensitive position keeps only the class name.
             return f"predicate raised {exc.__class__.__name__}"
@@ -137,7 +134,7 @@ def _describe_predicate_failure(
         return None
     # A matcher repr can carry the pattern it matches, so a sensitive position
     # is reported with the placeholder only.
-    rendered = REDACTED_ARGUMENT if expected == REDACTED_ARGUMENT else repr(matcher)
+    rendered = REDACTED_VALUE if expected == REDACTED_VALUE else repr(matcher)
     return f"failed {rendered}"
 
 
@@ -159,7 +156,7 @@ def _redacted_matcher_arguments(
     """
     actual = exp.redacted_arguments(invocation.args)
     literals = [matcher if isinstance(matcher, str) else "" for matcher in matchers]
-    expected = redact_sensitive_argument_values(literals, command=exp.name)
+    expected = format_args(exp.name, literals)
     # An option name may itself be a predicate matcher, so the matcher list
     # cannot reveal which positions carry a credential.
     expected = mask_sensitive_positions(expected, invocation.args, command=exp.name)
@@ -205,7 +202,7 @@ def redacted_literal_argument_mismatch(
         Both argument lists with sensitive values masked.
     """
     actual = exp.redacted_arguments(invocation.args)
-    safe_expected = redact_sensitive_argument_values(expected, command=exp.name)
+    safe_expected = format_args(exp.name, expected)
     # The option names may differ, so the expected list alone cannot show
     # which of its values the call treats as a credential.
     safe_expected = mask_sensitive_positions(

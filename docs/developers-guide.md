@@ -63,11 +63,12 @@ ordering remain verify-time checks, so a call that might still match is never
 rejected at invocation time.
 
 `cmd_mox/_mock_rejection.py` owns the response and the bookkeeping.
-`rejection_response()` builds the failure response and redacts sensitive
-argument values. `RejectionLedger` records each rejected call under a lock and
-keeps it outside the bounded invocation journal, so `CmdMox.verify()` can still
-report a rejected call after the journal has evicted it. Verification reports
-the earliest rejection with the stored, already-redacted reason rather than
+`rejection_response()` builds the failure response and renders the command line
+through `format_invocation_text`, which masks sensitive argument values.
+`RejectionLedger` records each rejected call under a lock and keeps it outside
+the bounded invocation journal, so `CmdMox.verify()` can still report a
+rejected call after the journal has evicted it. Verification reports the
+earliest rejection with the stored, already-redacted reason rather than
 re-evaluating the matchers.
 
 `cmd_mox/_pytest_flags.py` resolves the fixture settings for one test item.
@@ -208,35 +209,59 @@ responsibility; the `Scrubber` protocol documents that contract, including the
 ignored provisional sequence and the rule that a raising scrubber consumes no
 sequence number.
 
-## Diagnostic environment masking
+## Diagnostic redaction
 
-`cmd_mox.domain` owns both halves of diagnostic masking. The shared
-classification is `is_sensitive_recording_env_key`, and `mask_env_value` plus
-`mask_env_mapping` apply it to a single value or a whole mapping. Shared
-classification is not the same as shared formatting: the conflict message, the
-verifier's Expected and Actual sections, and the spy assertions call the
-helpers, while `Expectation._explain_env_mismatch` and `Invocation.__repr__`
-test the classifier inline under their own tokens (`***` and `<redacted>`
-respectively).
+`cmd_mox.domain` owns the diagnostic redaction vocabulary and the helpers that
+apply it. The shared classification is `is_sensitive_recording_env_key`;
+`mask_env_value` and `mask_env_mapping` apply it to environment values, and
+`format_args` applies the argument redactor with the invoked command as
+context. The single mask token is `REDACTED_VALUE` (`<redacted>`), so a reader
+can recognize a hidden value wherever it appears.
 
-`mask_env_value` returns `None` unchanged, so a missing variable stays
+`format_args` is the entry point for structured argument diagnostics. It
+accepts any sequence, preserves argument positions, and returns a new list, so
+raw expectation and invocation data are never masked in place. It imports
+`cmd_mox._argument_redaction` inside the function because that module imports
+the domain classifier and token; a module-level import would form a cycle. The
+redaction heuristic is deliberately coarse and applies to diagnostic output
+only. Matching, arity checks, first-failure indices, predicate call counts,
+recording, fixture persistence, and IPC continue to use raw values.
+
+The conflict message, verifier Expected, Actual, and Reason sections, spy
+assertions (`assert_called_with` and `assert_not_called`), fail-fast rejection
+messages, strict replay misses, unconsumed-recording reports, and
+`Invocation.__repr__` all render through these helpers. The comparison
+renderers live in `cmd_mox/_argument_diagnostics.py`: `render_argument_side`
+selects the opposite tuple for one side of a comparison, and
+`render_argument_tuple` produces the redacted tuple representation. A position
+that the opposite tuple marks sensitive is replaced entirely by
+`REDACTED_VALUE`; no raw prefix from a partially redacted or key-shaped value
+is retained. `cmd_mox/_diagnostic_format.py` owns `format_invocation_text`,
+which joins a command and its diagnostic-safe arguments and accepts an optional
+`safe_args` sequence for a caller that has already masked against an
+expectation.
+
+`Expectation._explain_env_mismatch` calls `mask_env_value` for both the
+recorded and expected value; `None` stays `None`, so a missing variable remains
 distinguishable from a hidden one. `mask_env_mapping` builds a new `dict` in
 the input's insertion order, which lets a caller `repr()` it safely without
-mutating the invocation or expectation it came from. Masking happens while the
-message is formatted: matching still compares raw values, and recording still
-stores them. The IPC server forwards `str(exc)` verbatim to the shim's standard
-error, so a message is the correct boundary — a downstream sanitizer cannot
-pick secrets out of free-form text.
+mutating the invocation or expectation it came from.
+
+Masking happens while the message is formatted: matching still compares raw
+values, and recording still stores them. The IPC server forwards `str(exc)`
+verbatim to the shim's standard error, so a message is the correct boundary — a
+downstream sanitizer cannot pick secrets out of free-form text.
 
 Because the vocabulary is shared with recording subset filtering and argument
 redaction, extending it changes those paths too. Record that scope decision in
 the design document when the token list or pattern changes.
 
-Exposures outside this boundary are deliberate and documented in the
+Known exposures remain out of scope and are documented in the
 [design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics):
-the default dataclass representations of `Response.env`, `Expectation.env`, and
-`PassthroughRequest.extra_env`, raw arguments and streams in replay and
-matcher diagnostics, and pytest plugin report sections.
+matcher `repr` output at non-sensitive positions, predicate and handler
+callback text, stdin and output stream contents, generated dataclass
+representations such as `Response.env`, and asymmetric paired argument lists,
+where only one side's option names identify a credential position.
 
 ## Recording environment filter
 
@@ -284,10 +309,11 @@ reports `arg[i]=... failed ...`, and a callable exception reports the exception
 class and message. Literal equality cannot raise, so it is reported without the
 exception wrapper used for caller-supplied predicates.
 
-Raw argument values remain visible in matcher diagnostics. That exposure is
-deliberate and belongs to the documented boundary in the
-[design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics);
-argument redaction covers expectation configuration errors only.
+Matcher diagnostics mask values at positions the call or expectation marks
+sensitive; matcher `repr` output at other positions remains visible. That
+exposure is deliberate and belongs to the documented boundary in the
+[design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics),
+which also lists every structured diagnostic covered by argument redaction.
 
 ## Command double internals
 

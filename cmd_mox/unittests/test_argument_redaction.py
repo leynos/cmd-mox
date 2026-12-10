@@ -2,20 +2,27 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses as dc
 import string
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from cmd_mox import ExpectationConfigurationError
+from cmd_mox._argument_diagnostics import render_argument_tuple
 from cmd_mox._argument_redaction import (
     mask_argument_positions,
     mask_sensitive_positions,
     redact_sensitive_argument_values,
     sensitive_positions,
 )
+from cmd_mox.domain import REDACTED_VALUE, format_args
 from cmd_mox.expectations import Expectation
 
 
@@ -81,6 +88,121 @@ def test_redaction_preserves_argument_count_and_is_idempotent(
     )
 
 
+_SENSITIVE_QUERY_KEYS = ("token", "password", "api_key", "secret")
+
+
+@st.composite
+def _encoded_sensitive_query(draw: st.DrawFn) -> tuple[str, str]:
+    """Draw a percent-encoded sensitive key and a distinctive value."""
+    key = draw(st.sampled_from(_SENSITIVE_QUERY_KEYS))
+    flags = draw(st.lists(st.booleans(), min_size=len(key), max_size=len(key)))
+    encoded = "".join(
+        f"%{ord(char):02X}" if flag else char
+        for char, flag in zip(key, flags, strict=True)
+    )
+    suffix = draw(st.text(alphabet=string.ascii_letters + string.digits, max_size=16))
+    return encoded, f"credential-{suffix}"
+
+
+@given(query=_encoded_sensitive_query())
+@settings(max_examples=50, deadline=None)
+def test_percent_encoded_query_keys_mask_the_complete_value(
+    query: tuple[str, str],
+) -> None:
+    """Percent-encoded sensitive query keys hide the complete value."""
+    encoded_key, value = query
+    url = f"https://example.invalid/?{encoded_key}={value}"
+
+    redacted = redact_sensitive_argument_values([url])
+
+    assert value not in redacted[0], "query value leaked"
+    assert REDACTED_VALUE in redacted[0], "query value was not masked"
+
+
+_arg_text = st.text(alphabet=string.ascii_letters + string.digits + "-=_", max_size=8)
+
+
+def _assert_positions_are_masked(
+    rendered: list[str], source: list[str], command: str
+) -> None:
+    """Assert every in-range sensitive *source* position renders as the mask."""
+    for index in sensitive_positions(source, command=command):
+        if index < len(rendered):
+            assert rendered[index] == REDACTED_VALUE
+
+
+@given(
+    actual=st.lists(_arg_text, max_size=6),
+    expected=st.lists(_arg_text, max_size=6),
+)
+@settings(max_examples=50, deadline=None)
+def test_cross_tuple_sensitive_positions_render_as_the_mask(
+    actual: list[str], expected: list[str]
+) -> None:
+    """Every opposite-sensitive position renders as the bare mask token."""
+    actual_rendered = list(
+        ast.literal_eval(render_argument_tuple("cmd", actual, other_args=expected))
+    )
+    expected_rendered = list(
+        ast.literal_eval(render_argument_tuple("cmd", expected, other_args=actual))
+    )
+
+    _assert_positions_are_masked(actual_rendered, expected, "cmd")
+    _assert_positions_are_masked(expected_rendered, actual, "cmd")
+
+
+@given(args=st.lists(st.text(max_size=16), max_size=10))
+@settings(max_examples=50, deadline=None)
+def test_format_args_returns_a_new_list_without_mutation(
+    args: list[str],
+) -> None:
+    """The shared formatter returns a new list and leaves its input unchanged."""
+    snapshot = list(args)
+
+    formatted = format_args("cmd", args)
+
+    assert isinstance(formatted, list)
+    assert formatted is not args
+    assert len(formatted) == len(args)
+    assert args == snapshot, "formatter mutated its input"
+
+
+def test_long_question_mark_run_renders_without_quadratic_slowdown() -> None:
+    """A long run of query separators is scanned in linear time."""
+    arg = "https://example.invalid/?" + "?" * 20000
+
+    started = time.perf_counter()
+    redacted = redact_sensitive_argument_values([arg])
+    elapsed = time.perf_counter() - started
+
+    assert redacted == [arg]
+    assert elapsed < 2.0, f"redaction took {elapsed:.2f}s"
+
+
+def test_domain_module_load_does_not_import_argument_redaction() -> None:
+    """Loading ``domain.py`` in isolation keeps redaction out of its imports."""
+    code = (
+        "import importlib.util, pathlib, sys\n"
+        "path = pathlib.Path('cmd_mox/domain.py')\n"
+        "spec = importlib.util.spec_from_file_location('isolated_domain', path)\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "sys.modules[spec.name] = module\n"
+        "spec.loader.exec_module(module)\n"
+        "assert 'cmd_mox._argument_redaction' not in sys.modules\n"
+    )
+    root = Path(__file__).resolve().parents[2]
+
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv
+        [sys.executable, "-c", code],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
@@ -96,6 +218,22 @@ def test_redaction_preserves_argument_count_and_is_idempotent(
         (
             ("https://alice:opaque@example.test/path",),
             ("https://<redacted>@example.test/path",),
+        ),
+        (
+            ("https://example.invalid/?%74oken=opaque",),
+            ("https://example.invalid/?%74oken=<redacted>",),
+        ),
+        (
+            ("https://example.invalid/?token=opaque;tail",),
+            ("https://example.invalid/?token=<redacted>",),
+        ),
+        (
+            ("https://example.invalid/?page=1;token=opaque",),
+            ("https://example.invalid/?page=1;token=<redacted>",),
+        ),
+        (
+            ("https://example.invalid/?flag;credentials=opaque",),
+            ("https://example.invalid/?flag;credentials=<redacted>",),
         ),
         (("PGPASSWORD=opaque",), ("PGPASSWORD=<redacted>",)),
         (("--auth-config=opaque",), ("--auth-config=<redacted>",)),
@@ -113,6 +251,10 @@ def test_redaction_preserves_argument_count_and_is_idempotent(
         "authorization-header",
         "joined-cookie-header",
         "url-userinfo",
+        "url-percent-encoded-query",
+        "url-semicolon-value",
+        "url-semicolon-later-key",
+        "url-semicolon-leading-flag",
         "embedded-assignment",
         "auth-config-option",
         "safe-near-miss",
