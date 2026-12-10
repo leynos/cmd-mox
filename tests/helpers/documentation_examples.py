@@ -261,6 +261,69 @@ def _states_exclusion(prose: str, name: str) -> bool:
     )
 
 
+@dc.dataclass(slots=True)
+class _DocumentScan:
+    """Walk one document's lines, pairing each marker with the fence below it."""
+
+    path: str
+    lines: list[str]
+    examples: list[Example] = dc.field(default_factory=list)
+    prose: list[str] = dc.field(default_factory=list)
+    illustrative: list[tuple[str, int]] = dc.field(default_factory=list)
+    pending: tuple[str, str] | None = None
+
+    def step(self, index: int) -> int:
+        """Handle the line at ``index`` and return the next index to read."""
+        line = self.lines[index]
+        marker = MARKER.fullmatch(line)
+        if marker is not None:
+            self._record_marker(index, marker)
+            return index + 1
+        if line.lstrip().startswith(FENCE_DELIMITERS):
+            return self._consume_marked_fence(index)
+        self._record_prose(index, line)
+        return index + 1
+
+    def _record_marker(self, index: int, marker: re.Match[str]) -> None:
+        """Remember a marker until the fence it declares arrives."""
+        _require(
+            self.pending is None, f"{self.path}:{index + 1}: marker without a fence"
+        )
+        self.pending = (marker.group(1), marker.group(2))
+        if self.pending[0] == ILLUSTRATIVE:
+            self.illustrative.append((self.pending[1], index + 1))
+
+    def _consume_marked_fence(self, index: int) -> int:
+        """Consume the fence at ``index`` under its pending marker."""
+        if self.pending is None:
+            _fail(f"{self.path}:{index + 1}: unmarked fence")
+        next_index, found = _consume_fence(self.path, self.lines, index, self.pending)
+        if found is not None:
+            self.examples.append(found)
+        self.pending = None
+        return next_index
+
+    def _record_prose(self, index: int, line: str) -> None:
+        """Keep prose for exclusion reasons; only blank lines may follow a marker."""
+        _require(
+            self.pending is None or not line,
+            f"{self.path}:{index + 1}: marker is not beside a fence",
+        )
+        self.prose.append(line)
+
+    def finish(self) -> list[Example]:
+        """Check the end-of-document rules and return the examples found."""
+        _require(self.pending is None, f"{self.path}: marker without a fence")
+        prose_text = "\n".join(self.prose)
+        for name, line_number in self.illustrative:
+            _require(
+                _states_exclusion(prose_text, name),
+                f"{self.path}:{line_number}: illustrative example {name!r} has no "
+                "documented exclusion reason",
+            )
+        return self.examples
+
+
 def parse_examples(path: str, text: str) -> list[Example]:
     """Return a document's checked examples, rejecting uncovered fences.
 
@@ -276,44 +339,11 @@ def parse_examples(path: str, text: str) -> list[Example]:
     list[Example]
         The tested, conftest, and fixture examples, in document order.
     """
-    examples: list[Example] = []
-    prose: list[str] = []
-    illustrative: list[tuple[str, int]] = []
-    lines = text.splitlines()
-    pending: tuple[str, str] | None = None
+    scan = _DocumentScan(path=path, lines=text.splitlines())
     index = 0
-    while index < len(lines):
-        line = lines[index]
-        marker = MARKER.fullmatch(line)
-        if marker is not None:
-            _require(pending is None, f"{path}:{index + 1}: marker without a fence")
-            pending = (marker.group(1), marker.group(2))
-            if pending[0] == ILLUSTRATIVE:
-                illustrative.append((pending[1], index + 1))
-        elif line.lstrip().startswith(FENCE_DELIMITERS):
-            if pending is None:
-                _fail(f"{path}:{index + 1}: unmarked fence")
-            index, found = _consume_fence(path, lines, index, pending)
-            if found is not None:
-                examples.append(found)
-            pending = None
-            continue
-        else:
-            _require(
-                pending is None or not line,
-                f"{path}:{index + 1}: marker is not beside a fence",
-            )
-            prose.append(line)
-        index += 1
-    _require(pending is None, f"{path}: marker without a fence")
-    prose_text = "\n".join(prose)
-    for name, line_number in illustrative:
-        _require(
-            _states_exclusion(prose_text, name),
-            f"{path}:{line_number}: illustrative example {name!r} has no "
-            "documented exclusion reason",
-        )
-    return examples
+    while index < len(scan.lines):
+        index = scan.step(index)
+    return scan.finish()
 
 
 def documented_examples(documents: cabc.Iterable[str] = DOCUMENTS) -> list[Example]:
