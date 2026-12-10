@@ -2194,20 +2194,22 @@ The verifiers now emit diff-style diagnostics that show the expected call, the
 actual invocation, and any mismatching context such as stdin or environment
 variables. Environment values are passed through `mask_env_value` and command
 arguments through `format_args` in :mod:`cmd_mox.domain`, the shared formatters
-for diff-style diagnostics, so failure messages remain safe to copy into bug
-reports. The helpers build on `is_sensitive_recording_env_key`, the classifier
-that recording redaction and expectation mismatch reasons already use, which
-masks segment-style keys such as `DB_PWD`, `GITHUB_KEY`, `*_PASSPHRASE`, and
-`*_CREDENTIALS` as well as the substring tokens `secret`, `token`, `api_key`,
-and `password`. A false positive such as `TOKENIZER` only hides one value from
-a diagnostic, so the shared vocabulary favours consistency over precision.
-`UnexpectedCommandVerifier` tracks call counts as it scans the journal, raising
-immediately when a mock is invoked more often than permitted. `OrderVerifier`
-prints both the expected and observed sequences with the first divergence
-highlighted, while `CountVerifier` lists the recorded invocations for
-expectations that were never fulfilled. These detailed reports make it obvious
-what changed between record and replay, reducing the time spent
-reverse-engineering verification failures.
+for diff-style diagnostics. These helpers reduce credential exposure in failure
+messages, but they do not make every diagnostic safe to share: stdin can appear
+verbatim in a deferred verification message, so inspect diagnostics before
+copying them into a bug report. The helpers build on
+`is_sensitive_recording_env_key`, the classifier that recording redaction and
+expectation mismatch reasons already use, which masks segment-style keys such as
+`DB_PWD`, `GITHUB_KEY`, `*_PASSPHRASE`, and `*_CREDENTIALS` as well as the
+substring tokens `secret`, `token`, `api_key`, and `password`. A false positive
+such as `TOKENIZER` only hides one value from a diagnostic, so the shared
+vocabulary favours consistency over precision. `UnexpectedCommandVerifier`
+tracks call counts as it scans the journal, raising immediately when a mock is
+invoked more often than permitted. `OrderVerifier` prints both the expected and
+observed sequences with the first divergence highlighted, while `CountVerifier`
+lists the recorded invocations for expectations that were never fulfilled.
+These detailed reports make it obvious what changed between record and replay,
+reducing the time spent reverse-engineering verification failures.
 
 To keep the expectation matcher readable, `Expectation.matches` now delegates
 individual checks to small helper methods. These helpers verify the command

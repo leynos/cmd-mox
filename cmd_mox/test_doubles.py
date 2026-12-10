@@ -5,7 +5,8 @@ from __future__ import annotations
 import enum
 import typing as typ
 
-from .domain import format_args, mask_env_mapping
+from ._argument_redaction import sensitive_positions
+from .domain import REDACTED_VALUE, format_args, mask_env_mapping
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
@@ -650,26 +651,53 @@ class CommandDouble:
             )
             raise AssertionError(msg)
 
-    def _render_arguments(self, args: tuple[str, ...]) -> str:
+    def _render_arguments(
+        self,
+        args: tuple[str, ...],
+        *,
+        actual_args: tuple[str, ...] | None = None,
+        expected_args: tuple[str, ...] | None = None,
+    ) -> str:
         """Return a redacted tuple representation for an argument mismatch.
 
         Returns
         -------
         str
-            The argument tuple's ``repr`` with sensitive values masked. The
-            tuple wrapper preserves the trailing comma of a singleton.
+            The argument tuple's ``repr`` with sensitive values masked. Each
+            tuple's option names also mask the other tuple at the same
+            positions, because the two tuples may name the option differently.
+            A position the local redactor already changed keeps its redacted
+            form, so an inline ``KEY=<redacted>`` retains its key. The tuple
+            wrapper preserves the trailing comma of a singleton.
         """
-        return repr(tuple(format_args(self.name, list(args))))
+        raw_args = list(args)
+        safe_args = format_args(self.name, raw_args)
+        for source in (actual_args, expected_args):
+            if source is None:
+                continue
+            positions = sensitive_positions(source, command=self.name)
+            safe_args = [
+                value
+                if index not in positions or raw_args[index] != value
+                else REDACTED_VALUE
+                for index, value in enumerate(safe_args)
+            ]
+        return repr(tuple(safe_args))
 
     def _validate_arguments(
         self, invocation: Invocation, expected_args: tuple[str, ...]
     ) -> None:
         """Assert that the invocation's arguments equal *expected_args*."""
+        actual_args = tuple(invocation.args)
         self._assert_equal(
             "args",
-            tuple(invocation.args),
+            actual_args,
             expected_args,
-            render=self._render_arguments,
+            render=lambda args: self._render_arguments(
+                args,
+                actual_args=actual_args,
+                expected_args=expected_args,
+            ),
         )
 
     def _validate_optional_attr[T](

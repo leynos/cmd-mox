@@ -625,6 +625,30 @@ class TestSpyArgumentRedaction:
             "assert_called_with mutated the recorded invocation"
         )
 
+    @pytest.mark.parametrize(
+        ("actual_option", "expected_option"),
+        [("--token", "--output"), ("--output", "--token")],
+        ids=["actual-option-sensitive", "expected-option-sensitive"],
+    )
+    def test_assert_called_with_masks_shared_value_under_different_options(
+        self, actual_option: str, expected_option: str
+    ) -> None:
+        """Each tuple's option names mask the other tuple at that position."""
+        spy = _create_spy_with_invocation(
+            "curl", [actual_option, "shared-secret"], "", {}
+        )
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with(expected_option, "shared-secret")
+
+        message = str(exc.value)
+        assert "shared-secret" not in message, "Shared credential leaked"
+        assert message == (
+            f"'curl' called with args ('{actual_option}', "
+            f"'{REDACTED_VALUE}'), expected ('{expected_option}', "
+            f"'{REDACTED_VALUE}')"
+        ), "the shared value must be masked under either option name"
+
     def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
         """assert_not_called masks a credential in the last recorded arguments."""
         spy = _create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})
