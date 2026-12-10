@@ -587,8 +587,8 @@ class CmdMox:
             if expectation.name in self._discarded_stub_calls:
                 msg = (
                     f"Cannot mark {expectation.name!r} in_order() after its calls "
-                    "were discarded; configure ordering before replay or raise "
-                    "max_journal_entries"
+                    "were discarded; configure ordering before the first call or "
+                    "construct the controller with max_journal_entries=None"
                 )
                 raise ExpectationConfigurationError(msg)
             expectation.in_order()

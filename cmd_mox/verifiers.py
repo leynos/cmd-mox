@@ -232,8 +232,8 @@ class OrderVerifier:
         if stale is not None:
             msg = (
                 f"Cannot mark {stale.name!r} in_order() after its calls were "
-                "discarded; configure ordering before replay or raise "
-                "max_journal_entries"
+                "discarded; configure ordering before the first call or "
+                "construct the controller with max_journal_entries=None"
             )
             raise ExpectationConfigurationError(msg)
 

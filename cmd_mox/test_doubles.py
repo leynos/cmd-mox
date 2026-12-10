@@ -250,16 +250,25 @@ class CommandDouble:
     def in_order(self) -> typ.Self:
         """Mark this double's expectation ordered.
 
-        This is equivalent to calling ``self.expectation.in_order()``; the
-        expectation's flag is the only ordering state. Verification uses
+        The expectation's flag is the only ordering state. Verification uses
         double creation order as the sequence, so toggling the flag never
         repositions a double.
+
+        This method applies the bounded-journal guard before changing the
+        flag. Calling ``self.expectation.in_order()`` directly sets the flag
+        and defers the same guard to verification, where it raises
+        ``ExpectationConfigurationError`` if stub history was discarded.
 
         Returns
         -------
         typ.Self
             This double, for fluent configuration.
-        """
+
+        Raises
+        ------
+        ExpectationConfigurationError
+            If a bounded journal already discarded calls to this command.
+        """  # ruff: ignore[docstring-extraneous-exception] - _register_order raises this caller-visible failure
         self.controller._register_order(self.expectation)
         return self
 
