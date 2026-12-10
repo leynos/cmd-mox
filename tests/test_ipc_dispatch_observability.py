@@ -17,6 +17,12 @@ from cmd_mox.ipc import (
     _observability,
     _server_core,
 )
+from tests.helpers.ipc_dispatch import (
+    assert_bounded_duration,
+    assert_bounded_fields,
+    assert_single_counter_increment,
+    dispatch_events,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -26,19 +32,6 @@ if typ.TYPE_CHECKING:
 # Every test here drives ``_request_pipeline``/``_parse_payload`` directly, and
 # constructing ``IPCServer`` only stores values, so nothing binds a socket and
 # the module needs no ``requires_unix_sockets`` gate.
-
-# Structured-field names that must never appear on an emitted record. The
-# stdlib ``LogRecord`` owns ``args``, so command arguments are guarded by the
-# value scan in :func:`_assert_bounded_fields` instead.
-_NEVER_LOGGED_KEYS: frozenset[str] = frozenset({
-    "command",
-    "env",
-    "payload",
-    "socket_path",
-    "stderr",
-    "stdin",
-    "stdout",
-})
 
 
 @pytest.fixture
@@ -75,69 +68,6 @@ def passthrough_handler() -> cabc.Callable[[PassthroughResult], Response]:
     return handler
 
 
-def _dispatch_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]:
-    """Return bounded IPC dispatch records captured by *caplog*.
-
-    Returns
-    -------
-    list[dict[str, object]]
-        Dispatch outcome records emitted by the shared pipeline.
-    """
-    return [
-        record.__dict__
-        for record in caplog.records
-        if record.__dict__.get("operation") == "ipc.dispatch"
-    ]
-
-
-def _assert_single_counter_increment(
-    emitted: list[_observability.IPCEvent],
-    counters_before: dict[_observability.EventKey, int],
-) -> None:
-    """Assert the captured event increments its bounded counter once."""
-    [event] = emitted
-    event_key = event.key()
-    counters_after = _observability.counter_snapshot()
-    assert counters_after.get(event_key, 0) == counters_before.get(event_key, 0) + 1, (
-        "Dispatch event must increment its counter exactly once"
-    )
-
-
-def _assert_bounded_duration(event: dict[str, object]) -> None:
-    """Assert the dispatch record carries a plausible scoped duration."""
-    duration = event.get("duration_ms")
-    assert isinstance(duration, float), "duration_ms must be a float"
-    assert duration >= 0.0, "duration_ms must be non-negative"
-
-
-def _assert_bounded_fields(
-    event: dict[str, object], secrets: cabc.Sequence[str]
-) -> None:
-    """Assert only allowed metadata keys carry payload-free values.
-
-    The dispatch record must never surface command text, arguments, streams, or
-    environment data, so each known-secret value is checked against every
-    structured field the emitter contributes.
-    """
-    allowed = {
-        "operation",
-        "transport",
-        "kind",
-        "outcome",
-        "duration_ms",
-        "invocation_id",
-        "correlation_id",
-        "error_category",
-    }
-    emitted = {key: event[key] for key in allowed if key in event}
-    rendered = " ".join(str(value) for value in emitted.values())
-    rendered += f" {event.get('msg', '')}"
-    for secret in secrets:
-        assert secret not in rendered, f"{secret!r} leaked into dispatch metadata"
-    banned = _NEVER_LOGGED_KEYS & set(event)
-    assert not banned, f"payload fields leaked as metadata: {sorted(banned)}"
-
-
 def test_request_pipeline_logs_successful_invocation_dispatch(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -160,14 +90,14 @@ def test_request_pipeline_logs_successful_invocation_dispatch(
         "Successful dispatch did not return a response"
     )
     assert result.correlation_id is None, "Legacy invocation must not gain correlation"
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert event["operation"] == "ipc.dispatch", "Wrong operation"
     assert event["kind"] == _server_core.KIND_INVOCATION, "Wrong request kind"
     assert event["outcome"] == "success", "Wrong dispatch outcome"
     assert "invocation_id" not in event, "Invocation ID must be omitted"
     assert "error_category" not in event, "Success must not include an error"
-    _assert_bounded_duration(event)
-    _assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
+    assert_bounded_duration(event)
+    assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
 
 
 def test_request_pipeline_logs_successful_passthrough_dispatch(
@@ -201,13 +131,13 @@ def test_request_pipeline_logs_successful_passthrough_dispatch(
         "Successful dispatch did not return a response"
     )
     assert result.correlation_id == "passthrough-123", "Wrong resolved correlation id"
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert event["kind"] == _server_core.KIND_PASSTHROUGH_RESULT, "Wrong kind"
     assert event["invocation_id"] == "passthrough-123", "Wrong ID"
     assert event["outcome"] == "success", "Wrong dispatch outcome"
     assert "error_category" not in event, "Success must not include an error"
-    _assert_bounded_duration(event)
-    _assert_bounded_fields(event, ["secret-stdout", "secret-stderr"])
+    assert_bounded_duration(event)
+    assert_bounded_fields(event, ["secret-stdout", "secret-stderr"])
 
 
 def test_request_pipeline_logs_invalid_request(
@@ -235,14 +165,14 @@ def test_request_pipeline_logs_invalid_request(
     assert payload["stderr"] == "IPC request payload failed validation\n", (
         "Invalid request diagnostic was not returned"
     )
-    events = _dispatch_events(caplog)
+    events = dispatch_events(caplog)
     [event] = events
     assert event["kind"] == _server_core.KIND_INVOCATION, "Wrong request kind"
     assert event["outcome"] == "invalid_request", "Wrong dispatch outcome"
     assert event["error_category"] == "ValidationError", "Wrong error"
     assert "invocation_id" not in event, "Invocation ID must be omitted"
-    _assert_bounded_duration(event)
-    _assert_single_counter_increment(emitted, counters_before)
+    assert_bounded_duration(event)
+    assert_single_counter_increment(emitted, counters_before)
 
 
 @pytest.mark.parametrize(
@@ -293,13 +223,13 @@ def test_request_pipeline_logs_rejection_frame(
     assert payload["stderr"] == "IPC request could not be parsed\n", (
         "Parse failure diagnostic was not returned"
     )
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert event["kind"] == "unknown", "Parse failure kind must be bounded"
     assert event["outcome"] == "rejection_frame", "Wrong dispatch outcome"
     assert event["error_category"] == "RequestParseError", "Wrong error"
-    _assert_bounded_duration(event)
-    _assert_single_counter_increment(emitted, counters_before)
-    _assert_bounded_fields(event, secrets)
+    assert_bounded_duration(event)
+    assert_single_counter_increment(emitted, counters_before)
+    assert_bounded_fields(event, secrets)
     rendered = result.response_bytes.decode("utf-8")
     for secret in secrets:
         assert secret not in rendered, f"{secret!r} leaked into the rejection frame"
@@ -321,7 +251,7 @@ def test_rejection_result_builds_frame_without_emitting_observability(
         "Parse rejection diagnostic changed"
     )
     assert not emitted, "Response construction must not emit an event"
-    assert not _dispatch_events(caplog), "Response construction must not log"
+    assert not dispatch_events(caplog), "Response construction must not log"
     assert _observability.counter_snapshot() == counters_before, (
         "Response construction must not update counters"
     )
@@ -400,11 +330,11 @@ def test_request_pipeline_never_logs_malformed_payload_contents(
         "The rejection frame must not echo malformed payload contents"
     )
     assert result.correlation_id is None, "Malformed payload cannot carry correlation"
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert event["outcome"] == "invalid_request", "Wrong outcome"
     assert event["kind"] == kind, "Wrong request kind"
     assert "request" not in event, "The rejected payload must not be attached"
-    _assert_bounded_fields(event, [sentinel])
+    assert_bounded_fields(event, [sentinel])
     leaked = [
         record.getMessage()
         for record in caplog.records
@@ -499,14 +429,14 @@ def test_request_pipeline_rejects_wrong_types_without_dispatch(
     assert frame["stderr"] == "IPC request payload failed validation\n", (
         "Rejection frame changed"
     )
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert event["kind"] == case.kind, "Wrong request kind"
     assert event["outcome"] == "invalid_request", "Wrong dispatch outcome"
     assert event["error_category"] == "ValidationError", "Wrong error category"
     assert "request" not in event, "Rejected payload must not be attached"
-    _assert_bounded_duration(event)
-    _assert_single_counter_increment(emitted, counters_before)
-    _assert_bounded_fields(event, case.secrets)
+    assert_bounded_duration(event)
+    assert_single_counter_increment(emitted, counters_before)
+    assert_bounded_fields(event, case.secrets)
     rendered = result.response_bytes.decode("utf-8")
     for secret in case.secrets:
         assert secret not in rendered, f"{secret!r} leaked into the rejection frame"
@@ -516,40 +446,6 @@ def test_request_pipeline_rejects_wrong_types_without_dispatch(
         if any(secret in record.getMessage() for secret in case.secrets)
     ]
     assert not leaked, f"payload content reached the log: {leaked}"
-
-
-def test_request_pipeline_logs_handler_failure(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Handler failures should emit only a bounded error category."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
-
-    def failing_handler(_invocation: Invocation) -> Response:
-        """Raise a RuntimeError to simulate a handler failure."""
-        msg = "handler failure"
-        raise RuntimeError(msg)
-
-    ipc_server = IPCServer(
-        tmp_path / "ipc.sock",
-        handlers=IPCHandlers(handler=failing_handler),
-    )
-    result = _server_core._request_pipeline(
-        ipc_server,
-        json.dumps({
-            "kind": _server_core.KIND_INVOCATION,
-            "command": "git",
-            "args": [],
-            "stdin": "",
-            "env": {},
-        }).encode(),
-    )
-
-    assert result.response_bytes is not None, (
-        "Handler failure did not return an error response"
-    )
-    [event] = _dispatch_events(caplog)
-    assert event["kind"] == _server_core.KIND_INVOCATION, "Wrong request kind"
-    assert event["outcome"] == "handler_error", "Wrong outcome"
 
 
 def test_request_pipeline_records_transport_and_correlation_id(
@@ -576,10 +472,10 @@ def test_request_pipeline_records_transport_and_correlation_id(
         "Successful dispatch did not return a response"
     )
     assert result.correlation_id == "corr-abc", "Wrong resolved correlation id"
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert event["transport"] == "unix", "Wrong transport"
     assert event["correlation_id"] == "corr-abc", "Wrong correlation id"
-    _assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
+    assert_bounded_fields(event, ["git", "status", "secret-stdin", "secret-env"])
 
 
 def test_request_pipeline_omits_correlation_id_for_legacy_invocations(
@@ -600,7 +496,7 @@ def test_request_pipeline_omits_correlation_id_for_legacy_invocations(
         }).encode(),
     )
 
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert result.correlation_id is None, "No identifier may be manufactured"
     assert "correlation_id" not in event, "No identifier may be manufactured"
     assert "transport" not in event, "Unknown transport must be omitted"
@@ -633,7 +529,7 @@ def test_request_pipeline_falls_back_to_model_invocation_id(
         }).encode(),
     )
 
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert result.correlation_id == "passthrough-123", "Wrong resolved correlation id"
     assert event["correlation_id"] == "passthrough-123", "Wrong correlation id"
     assert event["invocation_id"] == "passthrough-123", "Wrong invocation id"
@@ -708,7 +604,7 @@ def test_dispatch_record_omits_an_unusable_invocation_identifier(
         }).encode(),
     )
 
-    [event] = _dispatch_events(caplog)
+    [event] = dispatch_events(caplog)
     assert result.correlation_id is None, "Invalid identifier must not be retained"
     assert "invocation_id" not in event, "Unusable identifier must be omitted"
     assert "correlation_id" not in event, "Unusable fallback must be omitted"

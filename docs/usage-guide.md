@@ -1398,8 +1398,14 @@ with IPCServer(socket_path, handlers=handlers):
 Providing `passthrough_handler=` to `IPCHandlers` intercepts passthrough
 completions in the same fashion. When no callbacks are supplied the server
 keeps its default echo behaviour, so existing code continues to work unchanged.
-On Unix, the server selects its threaded socket base when the backend first
-starts and caches a successful selection for the process lifetime. It prefers
+A direct call to `handle_invocation()` or `handle_passthrough_result()` lets a
+callback exception propagate unchanged. An IPC request returns a failure
+response instead: its `stderr` carries the message and the dispatch record
+reports the class as `error_category`. `KeyboardInterrupt` and `SystemExit`
+always escape the request pipeline. See
+[Passthrough handler failures](users-guide.md#passthrough-handler-failures). On
+Unix, the server selects its threaded socket base when the backend first starts
+and caches a successful selection for the process lifetime. It prefers
 `socketserver.ThreadingUnixStreamServer` and falls back to combining
 `socketserver.UnixStreamServer` with `socketserver.ThreadingMixIn`. If neither
 class is available, starting the Unix server raises `RuntimeError`; the failed

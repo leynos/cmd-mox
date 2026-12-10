@@ -300,6 +300,25 @@ connection failures and timeout expiry produce a controlled `IPC error: ...`
 diagnostic and a non-zero exit. If passthrough reporting fails, the shim keeps
 the real command's non-zero exit status.
 
+## Passthrough handler failures
+
+When a `passthrough_handler` registered through `IPCHandlers` raises, the
+server reports the failure instead of running the callback's response. `stderr`
+carries the exception message, or the exception class name when the message is
+empty, `stdout` is empty, and the exit code is `1`. The dispatch record's
+`error_category` is the original exception class, for example `ValueError`,
+matching how invocation handler failures are reported.
+
+A passthrough result that arrives when no handler is configured still fails with
+`RuntimeError("Unhandled passthrough result for {id}")`, so its category
+remains `RuntimeError`. Invocation handler failures are unchanged.
+
+Earlier releases wrapped a failing passthrough callback in
+`RuntimeError("Exception in passthrough handler for {id}: {message}")` and
+recorded `RuntimeError` as the category. Code that matches that text or
+category must change; see the
+[passthrough handler error migration note](passthrough-handler-error-migration-note.md).
+
 ## Platform support
 
 CmdMox supports Linux, macOS, and Windows. The `is_supported()`,
