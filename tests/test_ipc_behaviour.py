@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ import time
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 import pytest
@@ -22,8 +24,10 @@ from cmd_mox.environment import (
     CMOX_IPC_TIMEOUT_ENV,
     temporary_env,
 )
-from cmd_mox.ipc._server_core import _encode_response
-from cmd_mox.ipc.models import Response
+from cmd_mox.ipc import _observability
+from cmd_mox.ipc._server_core import TimeoutConfig, _encode_response
+from cmd_mox.ipc.models import Invocation, PassthroughResult, Response
+from cmd_mox.ipc.server import CallbackIPCServer
 from cmd_mox.ipc.wire import response_from_payload
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
 
@@ -418,3 +422,242 @@ def test_environment_manager_warns_when_shim_replaced(
         )
         for record in caplog.records
     ), caplog.text
+
+
+#: Budget a shim anchors once at start-up for both stdin capture and IPC.
+_SHARED_BUDGET_SECONDS = 10.0
+#: Time the shim's stdin stays open, spending part of that budget.
+_STDIN_HOLD_SECONDS = 5.0
+#: Per-connection budget used where a handler deliberately outlives it.
+_STALLED_BUDGET_SECONDS = 0.5
+#: Handler delay that guarantees the reply arrives after the budget expires.
+_STALLED_HANDLER_SECONDS = 1.2
+
+
+def _reject_passthrough(result: PassthroughResult) -> Response:
+    """Fail a passthrough result; these tests never issue one.
+
+    Raises
+    ------
+    AssertionError
+        Always, naming the unexpected invocation.
+    """
+    msg = f"unexpected passthrough result for {result.invocation_id}"
+    raise AssertionError(msg)
+
+
+def _run_shim_with_delayed_stdin(
+    env: EnvironmentManager,
+    command: str,
+    *,
+    hold_seconds: float,
+) -> subprocess.CompletedProcess[str]:
+    """Run *command* through its shim with stdin held open for *hold_seconds*.
+
+    Keeping the pipe open is what makes partial budget use observable: the
+    capture returns only when the writer closes it, so the IPC request inherits
+    whatever the one start-up budget has left.
+
+    Returns
+    -------
+    subprocess.CompletedProcess[str]
+        The completed process from running the shim.
+    """
+    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - the test executes a command path prepared by the test harness
+        [str(_shim_cmd_path(env, command))],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdin is not None, "Assertion failed"
+        stdin = process.stdin
+
+        def close_after_hold() -> None:
+            """Close the shim's stdin once the hold elapses."""
+            time.sleep(hold_seconds)
+            with contextlib.suppress(OSError):
+                # The shim may have exited before the writer gets here.
+                stdin.close()
+
+        writer = threading.Thread(target=close_after_hold, daemon=True)
+        writer.start()
+        try:
+            returncode = process.wait(timeout=30.0)
+        finally:
+            writer.join(timeout=hold_seconds + 5.0)
+
+        # ``communicate`` cannot serve here: the writer thread owns stdin.
+        assert process.stdout is not None, "Assertion failed"
+        assert process.stderr is not None, "Assertion failed"
+        stdout = process.stdout.read()
+        stderr = process.stderr.read()
+    return subprocess.CompletedProcess(process.args, returncode, stdout, stderr)
+
+
+def _wait_until(predicate: cabc.Callable[[], bool], *, timeout: float) -> bool:
+    """Poll *predicate* until it holds or *timeout* elapses.
+
+    Returns
+    -------
+    bool
+        Whether the predicate held before the timeout.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+@pytest.mark.parametrize(
+    ("handler_delay", "succeeds"),
+    [
+        pytest.param(0.0, True, id="reply-inside-the-remaining-budget"),
+        # 8 s fits a budget renewed after the 5 s capture, but not the ~5 s the
+        # one start-up budget leaves behind, so this row fails only when the
+        # capture and the exchange share the deadline. The three-second gap
+        # between the remaining budget and the delay absorbs interpreter
+        # start-up delays on a loaded host.
+        pytest.param(8.0, False, id="reply-after-stdin-spent-the-budget"),
+    ],
+)
+def test_shim_stdin_and_ipc_draw_on_the_same_budget(
+    handler_delay: float, *, succeeds: bool
+) -> None:
+    """Stdin capture and the IPC exchange share one start-up deadline.
+
+    The shim anchors a single deadline before capturing stdin. A handler that
+    would fit a fresh budget therefore fails once the capture has spent part of
+    it, while a prompt handler still succeeds with the remainder.
+    """
+    handled: list[str] = []
+
+    def handler(invocation: Invocation) -> Response:
+        """Record the invocation and answer after *handler_delay*."""
+        handled.append(invocation.command)
+        if handler_delay:
+            time.sleep(handler_delay)
+        return Response(stdout="handled\n")
+
+    with EnvironmentManager() as env:
+        socket_path = env.socket_path
+        assert socket_path is not None, "Assertion failed"
+        with CallbackIPCServer(
+            socket_path,
+            handler,
+            _reject_passthrough,
+            timeouts=TimeoutConfig(timeout=_SHARED_BUDGET_SECONDS),
+        ):
+            assert env.shim_dir is not None, "Assertion failed"
+            create_shims(env.shim_dir, ["shared-budget"])
+            result = _run_shim_with_delayed_stdin(
+                env, "shared-budget", hold_seconds=_STDIN_HOLD_SECONDS
+            )
+
+    assert handled == ["shared-budget"], "the handler did not run exactly once"
+    if succeeds:
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "handled", "the reply did not reach the shim"
+        assert not result.stderr, "the shim reported an unexpected diagnostic"
+    else:
+        assert result.returncode == 1, "an expired budget did not fail the shim"
+        assert result.stderr.startswith("IPC error: "), (
+            "the shim did not print a bounded IPC diagnostic"
+        )
+        assert not result.stdout, "a withheld reply still printed to stdout"
+
+
+def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() -> None:
+    """A spent reply budget withholds the answer, never the handler's effect.
+
+    The shim exits after the timeout, so a retry is a second dispatch. Each
+    dispatch commits its effect and each reply is dropped by the server once
+    the connection budget is spent.
+    """
+    handled: list[str | None] = []
+
+    def handler(invocation: Invocation) -> Response:
+        """Commit the effect, then answer too late for the budget."""
+        handled.append(invocation.invocation_id)
+        time.sleep(_STALLED_HANDLER_SECONDS)
+        return Response(stdout="late\n")
+
+    with (
+        EnvironmentManager() as env,
+        _observability.capture_events() as events,
+    ):
+        assert env.shim_dir is not None, "Assertion failed"
+        socket_path = env.socket_path
+        assert socket_path is not None, "Assertion failed"
+        with CallbackIPCServer(
+            socket_path,
+            handler,
+            _reject_passthrough,
+            timeouts=TimeoutConfig(timeout=_STALLED_BUDGET_SECONDS),
+        ):
+            create_shims(env.shim_dir, ["committed"])
+            results = [
+                _execute_shim(env, "committed", check=False),
+                _execute_shim(env, "committed", check=False),
+            ]
+            # The category must name the spent budget: a write attempted on the
+            # vanished client would report a connection error instead, which
+            # would mean the server had not re-drawn its deadline first.
+            dropped = _wait_until(
+                lambda: (
+                    sum(
+                        event.operation == "ipc.server.connection"
+                        and event.outcome == "response_dropped"
+                        and event.error_category == "TimeoutError"
+                        for event in events
+                    )
+                    == 2
+                ),
+                timeout=5.0,
+            )
+
+    assert [result.returncode for result in results] == [1, 1], (
+        "a spent budget did not fail both shim runs"
+    )
+    for result in results:
+        assert result.stderr.startswith("IPC error: "), (
+            "a spent budget did not produce a bounded diagnostic"
+        )
+        assert not result.stdout, "a withheld reply still printed to stdout"
+    assert len(handled) == 2, "the retry did not reach the handler"
+    assert len(set(handled)) == 2, "the retry reused the first invocation"
+    assert dropped, "the server did not report the dropped replies"
+
+
+def test_idle_stop_latency_follows_the_configured_accept_interval(
+    short_unix_socket_path: Path,
+) -> None:
+    """An idle ``stop()`` waits for the configured poll interval, not the default.
+
+    ``timeout=10.0`` would derive a 0.1 s interval on its own, so a measurement
+    well above that can only come from the configured 1.0 s value. The short
+    settle lets the readiness probe connection drain first; stopping while it
+    is still pending would measure that one immediate accept rather than the
+    idle poll.
+    """
+    server = CallbackIPCServer(
+        short_unix_socket_path,
+        lambda _invocation: Response(),
+        _reject_passthrough,
+        timeouts=TimeoutConfig(timeout=10.0, accept_timeout=1.0),
+    )
+    server.start()
+    time.sleep(0.2)
+    started = time.monotonic()
+    server.stop()
+    elapsed = time.monotonic() - started
+
+    assert elapsed >= 0.5, (
+        f"stop() took {elapsed:.3f}s: the accept loop did not poll at the "
+        "configured 1.0s interval"
+    )
+    assert elapsed < 3.0, (
+        f"stop() took {elapsed:.3f}s: the serving thread did not stop promptly"
+    )

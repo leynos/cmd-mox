@@ -70,6 +70,7 @@ type _NamedPipeErrorCategory = typ.Literal[
     "NoData",
     "PipeError",
     "ReadTimeout",
+    "Timeout",
     "ServerStopped",
 ]
 type _UnixConnectionErrorCategory = typ.Literal[

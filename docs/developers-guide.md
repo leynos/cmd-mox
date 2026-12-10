@@ -994,15 +994,98 @@ preserving that guarantee.
 
 ## IPC deadlines and stdin reads
 
-On POSIX, the shim anchors one monotonic deadline in `main()` and carries it
-through Unix socket connection retries, request sending, response reads, and
-passthrough reporting. Stdin capture is bounded by the same configured timeout
-but from its own capture start, so the two are separate bounds that can
-overlap; see the strategies below. The client stores the deadline in
-`_ConnectionContext` and applies only the remaining time before each blocking
-socket operation. The Unix server also keeps one read deadline per accepted
-connection and updates the socket timeout before each receive, so a client that
-slowly streams a request cannot renew its full wait budget with every byte.
+The shim anchors one monotonic deadline in `main()` on both platforms, before
+stdin capture, and carries it through context creation, socket connection
+retries, request sending, response reads, and passthrough reporting; there is
+no longer a Windows branch that leaves the client unbounded. Capture receives
+that deadline and spends the remainder with `remaining`, so a slow start-up
+shortens the time the stream is given instead of granting it a second full
+budget; see the strategies below. The client stores the deadline in
+`_ConnectionContext`. On Unix it applies only the remaining time before each
+blocking socket operation. On Windows `_send_pipe_request` computes one
+deadline after encoding when the context has none and passes it to the connect,
+write, and read, so the three cannot each renew the full budget.
+`_connect_pipe_with_retries` and `_wait_for_pipe_availability` re-read the
+remainder before every attempt and before the fallback sleep.
+
+Every deadline contract lives in `cmd_mox/ipc/_deadline.py`: `compute_deadline`,
+`remaining`, `remaining_or_none`, `remaining_ms`, `timeout_ms` and
+`wait_with_budget`. `remaining` raises once the budget is spent, a remainder of
+exactly `0.0` counts as expired, and callers that treat an absent deadline as
+unbounded test `is None` rather than truthiness. `remaining_ms` rounds a
+positive remainder up to whole milliseconds and yields `0` only once it is
+spent: truncating would let a 1.5 ms remainder wait 1 ms and report expiry with
+time left, and a Win32 wait of `0` would check once instead of waiting.
+`remaining_ms` and `timeout_ms` cap their result at the largest finite Win32
+wait (`0xFFFF_FFFE`; `0xFFFF_FFFF` is `INFINITE`), because the validators only
+require a timeout to be finite: a value such as `1e308` would otherwise
+multiply to infinity and raise `OverflowError` out of the wait instead of
+bounding it. A wait that reports `WAIT_TIMEOUT` has not necessarily spent the
+deadline, so `wait_with_budget` re-checks the absolute deadline after every
+timeout and re-waits on the same pending operation while budget remains. It
+also accepts a completion only while budget remains, so an operation that
+finishes just past the deadline is reported as expired and cancelled rather
+than handed on. The named-pipe read and reply waits both go through it.
+
+Connection retries live in `cmd_mox/ipc/_retry.py`, not in either transport.
+`RetryConfig` carries `retries` (total attempts, default 3), `backoff` (default
+0.05 s, the base of the linear delay `backoff * (attempt + 1)`) and `jitter`
+(default 0.2, scaling each delay by a uniform factor in
+`[1 - jitter, 1 + jitter]`). `calculate_retry_delay` floors every delay at
+`MIN_RETRY_SLEEP` (1 ms), so a zero or tiny backoff still yields a real wait.
+`RetryStrategy` supplies the per-attempt failure hook, the predicate that can
+narrow which failures are retried, and the sleep callable that tests replace.
+`retry_with_backoff` runs the attempt callable until it returns and re-raises
+the last exception unchanged once the attempt limit is reached, so callers can
+still catch the specific error. Exhaustion costs no extra delay: the final
+failure re-raises at once rather than sleeping once more, and the error is the
+operation's own exception rather than a wrapper. Neither client re-implements
+the retry loop.
+
+On the server side, one per-connection deadline is anchored when the connection
+begins and shared by the request read and the reply delivery, so a slow reader
+cannot renew its budget mid-exchange. The Unix handler updates the socket
+timeout from that deadline before each receive and re-draws it immediately
+before the reply write and again before the flush; a spent reply budget takes
+the existing `response_dropped` path with the correlation identifier rather
+than attempting a second error reply. The named-pipe worker anchors the same
+kind of deadline from `outer.timeout` when it starts serving; the independent
+30-second client read limit is gone.
+
+Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
+from the connection handler: `_NamedPipeState._deliver_reply` builds a
+`ReplyDelivery` per reply and delegates to its `deliver()` method.
+`ReplyDelivery` replaces `FlushFileBuffers`. On a server-side pipe handle that
+call does wait until the client has read the buffered data, but it takes no
+timeout and cannot be cancelled, so a client that never reads blocks the
+handler and server shutdown indefinitely. Delivery instead writes the reply
+with one overlapped `WriteFile` and then issues a bounded overlapped probe
+read, treating the client's close (`ERROR_BROKEN_PIPE` or `ERROR_NO_DATA`) as
+the acknowledgement. A close acknowledges the exchange rather than consumption:
+a reply that fits the pipe buffer is completed by `WriteFile` before the client
+reads it, so a client that closes without reading is still reported as
+delivered. That is the guarantee a successful Unix flush gives too, and it is
+the strongest one the protocol carries. Data instead of a close leaves the
+reply unconfirmed and is reported as `PipeError`. A timeout or shutdown cancels
+and drains the pending operation before the buffer, overlapped structure and
+event are released, and is reported as a terminal `Timeout` worker event, or
+`ServerStopped` when a stop caused it. A failure of the wait itself drains the
+operation too, so no pending I/O outlives the buffer it was given. A reply is
+written as a single message even past `PIPE_CHUNK_SIZE`, because a client stops
+reading at the first status that is not `ERROR_MORE_DATA`.
+
+`accept_timeout` is the accept loop's poll interval on both transports.
+`TimeoutConfig` and `_BaseIPCServer` validate it with
+`validate_accept_timeout()`, which delegates the positive-finite check and
+rejects any value above `MAX_ACCEPT_TIMEOUT` (`0x7FFF_FFFF` ms, about 24.8
+days): that is the longest wait a Unix selector can represent, and the limit is
+enforced for both transports rather than leaving a value only the clamping
+Windows accept wait could take. Unix passes the interval to `serve_forever`,
+and the Windows connect wait is sliced at it and re-waits on the same pending
+`ConnectNamedPipe`. It never limits how long a client may take to connect. On
+Unix the interval also bounds how long an idle `stop()` takes to be noticed; on
+Windows `stop()` signals the accept wait's stop event, which wakes it
+immediately, so the interval does not delay shutdown there.
 
 Stdin capture is bounded by `CMOX_IPC_TIMEOUT` on every platform and for every
 stream kind, and all of that logic lives in `cmd_mox._stdin_capture`. Limiting
@@ -1217,10 +1300,10 @@ its backend type rather than restating the constructor signature.
 The Windows transport reaches `pywin32` through an injected backend rather than
 through module globals of its own. `NamedPipeBackend`, in
 `cmd_mox/ipc/windows.py`, is the port: a `typing.Protocol` covering the pipe
-lifecycle, the event handles, the overlapped read path, synchronous file I/O,
-and handle closure. Handles, buffers, and overlapped structures stay opaque
-`object` values because they are created by the port and only ever passed back
-to it.
+lifecycle, the event handles, the overlapped read and write paths (the reply's
+`write_file` and the request's `read_file`), synchronous file I/O, and handle
+closure. Handles, buffers, and overlapped structures stay opaque `object`
+values because they are created by the port and only ever passed back to it.
 
 The port also carries the Win32 constants the transport builds its calls from,
 and two module views: `win32file` and `pywintypes`. Those views exist because

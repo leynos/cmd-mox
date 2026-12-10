@@ -13,7 +13,7 @@ import typing as typ
 from functools import cache, partial
 
 from . import _observability
-from ._deadline import _compute_deadline, _remaining_time
+from ._deadline import compute_deadline, remaining
 from ._limits import (
     MAX_ACTIVE_CLIENTS,
     MAX_MESSAGE_SIZE,
@@ -284,6 +284,11 @@ class IPCServer(_BaseIPCServer[socketserver.BaseServer]):
     def _create_backend(self) -> tuple[socketserver.BaseServer, threading.Thread]:
         """Build the cached Unix socket backend and its daemon thread.
 
+        ``accept_timeout`` is passed to :meth:`socketserver.BaseServer.serve_forever`
+        as its poll interval. It bounds how long ``stop()`` waits for the
+        serving thread to notice the shutdown, not how long a client may take
+        to connect.
+
         Returns
         -------
         tuple[socketserver.BaseServer, threading.Thread]
@@ -328,8 +333,14 @@ class IPCServer(_BaseIPCServer[socketserver.BaseServer]):
         )
         try:
             server = inner_server_cls(self.socket_path, self)
-            server.timeout = self.accept_timeout
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            # The poll interval is the only knob that makes the accept loop
+            # notice a shutdown: assigning ``server.timeout`` looked similar
+            # but never reached the loop's ``select`` call.
+            thread = threading.Thread(
+                target=server.serve_forever,
+                args=(self.accept_timeout,),
+                daemon=True,
+            )
         except (OSError, RuntimeError, TypeError, ValueError) as error:
             outcome = (
                 "windows_rejected"
@@ -370,9 +381,13 @@ class _IPCHandler(socketserver.StreamRequestHandler):
     """Handle a single shim connection."""
 
     def setup(self) -> None:
-        """Start the connection's receive deadline before reading begins."""
+        """Start the connection's one budget before reading begins.
+
+        The request read and the reply write share this deadline, so a client
+        cannot extend the connection by reading slowly at either end.
+        """
         self._clock = time.monotonic
-        self._read_deadline = _compute_deadline(
+        self._connection_deadline = compute_deadline(
             self.server.outer.timeout,  # type: ignore[attr-defined, ty:unresolved-attribute]
             clock=self._clock,
         )
@@ -388,45 +403,18 @@ class _IPCHandler(socketserver.StreamRequestHandler):
         """
         return read_until_eof(
             self.request,
-            self._read_deadline,
+            self._connection_deadline,
             ReadOptions(
                 max_bytes=MAX_MESSAGE_SIZE,
-                remaining_time=partial(_remaining_time, clock=self._clock),
+                remaining_time=partial(remaining, clock=self._clock),
             ),
         )
 
     def handle(self) -> None:  # pragma: no cover - exercised via behaviour tests
         """Handle one Unix connection and record bounded failure events."""
         started = time.perf_counter()
-        try:
-            raw = self._read_request_payload()
-        except MessageTooLargeError as exc:
-            # The payload is already dropped, so only its size is safe to
-            # report. Returning without a response closes the connection, and
-            # the client sees EOF rather than a misleading error frame.
-            _emit_connection_outcome(
-                _ConnectionReport(
-                    "read_size_rejected",
-                    "MessageTooLargeError",
-                    started,
-                    message_size=exc.received,
-                )
-            )
-            logger.info("IPC request rejected for exceeding the size limit")
-            return
-        except TimeoutError:
-            _emit_connection_outcome(
-                _ConnectionReport("receive_timeout", "TimeoutError", started)
-            )
-            logger.info("IPC connection timed out while receiving request")
-            return
-        except OSError as exc:
-            _emit_connection_outcome(
-                _ConnectionReport(
-                    "receive_closed", _connection_error_category(exc), started
-                )
-            )
-            logger.info("IPC connection closed while receiving request")
+        raw = _read_request_or_report(self, started)
+        if raw is None:
             return
         result = _request_pipeline(self.server.outer, raw, "unix")  # type: ignore[attr-defined, ty:unresolved-attribute]
         if result.response_bytes is None:
@@ -439,27 +427,94 @@ class _IPCHandler(socketserver.StreamRequestHandler):
                 )
             )
             return
-        try:
-            self.request.settimeout(
-                self.server.outer.timeout  # type: ignore[attr-defined, ty:unresolved-attribute]
+        _deliver_reply(self, result.response_bytes, result.correlation_id, started)
+
+
+def _read_request_or_report(handler: _IPCHandler, started: float) -> bytes | None:
+    """Read the request, reporting the outcome when the read fails.
+
+    Returns
+    -------
+    bytes | None
+        The request payload, or ``None`` once a refusal or failure has been
+        reported and the connection must close without a reply.
+    """
+    try:
+        return handler._read_request_payload()
+    except MessageTooLargeError as exc:
+        # The payload is already dropped, so only its size is safe to report.
+        # Returning without a response closes the connection, and the client
+        # sees EOF rather than a misleading error frame.
+        _emit_connection_outcome(
+            _ConnectionReport(
+                "read_size_rejected",
+                "MessageTooLargeError",
+                started,
+                message_size=exc.received,
             )
-            self.wfile.write(result.response_bytes)
-            self.wfile.flush()
-        except OSError as exc:
-            _emit_connection_outcome(
-                _ConnectionReport(
-                    "response_dropped",
-                    _connection_error_category(exc),
-                    started,
-                    result.correlation_id,
-                )
+        )
+        logger.info("IPC request rejected for exceeding the size limit")
+        return None
+    except TimeoutError:
+        _emit_connection_outcome(
+            _ConnectionReport("receive_timeout", "TimeoutError", started)
+        )
+        logger.info("IPC connection timed out while receiving request")
+        return None
+    except OSError as exc:
+        _emit_connection_outcome(
+            _ConnectionReport(
+                "receive_closed", _connection_error_category(exc), started
             )
-            if exc.errno in _CLIENT_DISCONNECT_ERRNOS:
-                logger.debug("IPC client disconnected before reply was written")
-            else:
-                # Keep the failure visible without exposing exception details.
-                logger.log(logging.ERROR, "IPC reply write failed")
-            return
+        )
+        logger.info("IPC connection closed while receiving request")
+        return None
+
+
+def _deliver_reply(
+    handler: _IPCHandler,
+    payload: bytes,
+    correlation_id: str | None,
+    started: float,
+) -> None:
+    """Write *payload* within the connection budget, recording a drop."""
+    try:
+        # Re-draw the connection budget around each blocking reply step so a
+        # stalled reader cannot renew it mid-reply.
+        handler.request.settimeout(
+            remaining(handler._connection_deadline, clock=handler._clock)
+        )
+        handler.wfile.write(payload)
+        handler.request.settimeout(
+            remaining(handler._connection_deadline, clock=handler._clock)
+        )
+        handler.wfile.flush()
+    except TimeoutError:
+        # The reply budget is spent. A second error reply would need the same
+        # socket the client is no longer reading, so drop it instead.
+        _emit_connection_outcome(
+            _ConnectionReport(
+                "response_dropped",
+                "TimeoutError",
+                started,
+                correlation_id,
+            )
+        )
+        logger.info("IPC connection timed out while replying")
+    except OSError as exc:
+        _emit_connection_outcome(
+            _ConnectionReport(
+                "response_dropped",
+                _connection_error_category(exc),
+                started,
+                correlation_id,
+            )
+        )
+        if exc.errno in _CLIENT_DISCONNECT_ERRNOS:
+            logger.debug("IPC client disconnected before reply was written")
+        else:
+            # Keep the failure visible without exposing exception details.
+            logger.log(logging.ERROR, "IPC reply write failed")
 
 
 @cache

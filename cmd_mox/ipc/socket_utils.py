@@ -10,7 +10,7 @@ import socket
 import time
 import typing as typ
 
-from ._deadline import _remaining_time
+from ._deadline import remaining
 from ._limits import (
     DEFAULT_READ_CHUNK_SIZE,
     MessageTooLargeError,
@@ -44,7 +44,7 @@ class ReadOptions(ReadBounds):
         connection.
     """
 
-    remaining_time: cabc.Callable[[float], float] = _remaining_time
+    remaining_time: cabc.Callable[[float], float] = remaining
 
 
 def read_until_eof(

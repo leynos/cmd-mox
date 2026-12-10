@@ -28,12 +28,11 @@ from cmd_mox.ipc.windows import (
     PipeReadOptions,
     derive_pipe_name,
     read_pipe_message,
-    write_pipe_payload,
 )
 
 from . import _observability
+from ._deadline import compute_deadline, remaining, timeout_ms, wait_with_budget
 from ._named_pipe_limits import (
-    CLIENT_READ_TIMEOUT_SECONDS,
     MAX_ACTIVE_CLIENTS,
     ClientSlot,
     PipeReadCancelled,
@@ -41,8 +40,8 @@ from ._named_pipe_limits import (
     acquire_client_slot,
     emit_worker_event,
     join_threads_before,
-    remaining_ms,
 )
+from ._named_pipe_reply import ReplyDelivery
 from ._server_core import (
     IPCHandlers,
     _BaseIPCServer,
@@ -100,9 +99,8 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
         state = self._server
         if state is None:
             return
-        # The accept loop sets ``ready_event`` on its way out of a failed pipe
-        # creation too, so the event alone would report a dead server as ready;
-        # ``startup_failed`` is what distinguishes the two.
+        # A failed pipe creation also sets ``ready_event``, so the event alone
+        # would report a dead server as ready; ``startup_failed`` says which.
         ready = state.ready_event.wait(self.timeout)
         if ready and not state.startup_failed:
             return
@@ -133,13 +131,21 @@ class _NamedPipeState:
     * at most :data:`MAX_ACTIVE_CLIENTS` workers run at once, enforced by a
       :class:`threading.BoundedSemaphore` acquired before a worker is spawned;
     * a request may not exceed :data:`~cmd_mox.ipc.windows.MAX_MESSAGE_SIZE`;
-    * a client has :data:`CLIENT_READ_TIMEOUT_SECONDS` to deliver its request.
+    * a client has one ``outer.timeout`` budget, shared by the request read and
+      the reply delivery, so neither end can renew it mid-exchange.
+
+    A budget that runs out while the request is being dispatched does not undo
+    the handler: its side effects are committed, the reply is withheld, and the
+    worker records a terminal ``Timeout`` event. A client that retries such a
+    request repeats those side effects, so handlers should stay idempotent or
+    finish well inside ``outer.timeout``.
 
     Cancellation design
     -------------------
     Pipe instances are created with ``FILE_FLAG_OVERLAPPED`` and every blocking
-    operation (``ConnectNamedPipe`` and ``ReadFile``) is issued asynchronously,
-    then awaited with ``WaitForMultipleObjects`` on the operation's event *and*
+    operation (``ConnectNamedPipe``, ``ReadFile``, and the reply
+    ``WriteFile``) is issued asynchronously, then awaited with
+    ``WaitForMultipleObjects`` on the operation's event *and*
     a Win32 shutdown event. A deadline or a :meth:`stop` therefore wakes the
     waiting thread itself, which cancels the request with ``CancelIoEx`` and
     drains it with ``GetOverlappedResult`` before releasing the buffer. This is
@@ -165,6 +171,7 @@ class _NamedPipeState:
         self.pipe_name, self.outer = pipe_name, outer
         self.accept_timeout = accept_timeout
         self._backend = backend
+        self._clock: cabc.Callable[[], float] = time.monotonic  # deadline clock
         self.stop_event = threading.Event()
         self.ready_event = threading.Event()
         # Set when the accept loop never created its first pipe instance.
@@ -174,10 +181,6 @@ class _NamedPipeState:
         self._client_slots = threading.BoundedSemaphore(MAX_ACTIVE_CLIENTS)
         self._stop_handle: object | None = None
         self._stop_handle_lock = threading.Lock()
-
-    # ------------------------------------------------------------------
-    # Overlapped I/O plumbing
-    # ------------------------------------------------------------------
 
     def _win32_stop_handle(self) -> object:
         """Return the Win32 event signalled when the server stops.
@@ -219,10 +222,6 @@ class _NamedPipeState:
         """
         return self._backend.wait([event, self._win32_stop_handle()], timeout_ms)
 
-    # ------------------------------------------------------------------
-    # Accept loop
-    # ------------------------------------------------------------------
-
     def _try_connect_pipe(self, handle: object) -> tuple[bool, bool]:
         """Attempt to connect *handle* to the named pipe.
 
@@ -247,19 +246,28 @@ class _NamedPipeState:
     def _await_connection(
         self, handle: object, overlapped: object, event: object
     ) -> tuple[bool, bool]:
-        """Block until a client attaches to *handle* or the server stops.
+        """Wait in accept-sized slices until a client attaches or the server stops.
+
+        The pending connect is reused across slices: it stays in flight on
+        *handle*, so re-waiting costs one syscall rather than tearing down and
+        recreating the pipe instance, which would drop a client that arrived
+        during the gap.
 
         Returns
         -------
         tuple[bool, bool]
             ``(keep_serving, connected)`` for the accept loop.
         """
-        if self._wait_for_overlapped(event, self._backend.INFINITE) != (
-            self._backend.WAIT_OBJECT_0
-        ):
-            self._cancel_overlapped(handle, overlapped)
-            self._backend.close_handle(handle)
-            return False, False
+        wait_ms = timeout_ms(self.accept_timeout)
+        while True:
+            result = self._wait_for_overlapped(event, wait_ms)
+            if result == self._backend.WAIT_OBJECT_0:
+                break
+            # Any other result is a stop or a failed wait; stop_event confirms.
+            if result != self._backend.WAIT_TIMEOUT or self.stop_event.is_set():
+                self._cancel_overlapped(handle, overlapped)
+                self._backend.close_handle(handle)
+                return False, False
         try:
             self._backend.get_overlapped_result(handle, overlapped)
         except self._backend.error as exc:
@@ -317,8 +325,7 @@ class _NamedPipeState:
         try:
             admitted = self._spawn_handler_thread(handle, slot)
         except RuntimeError:
-            # The interpreter refused a new thread, so the worker will never
-            # run and cannot release the permit; do it here instead.
+            # The interpreter refused a new thread; release its permit here.
             logger.exception("Named pipe handler thread could not start")
             self._refuse_client(handle, slot, "ThreadStartFailed")
             return
@@ -430,8 +437,7 @@ class _NamedPipeState:
         self.ready_event.set()
         self._signal_stop_handle()
         # The Win32 event already unblocks the accept wait and any active read;
-        # the poke remains as a cheap belt-and-braces wakeup for a pipe instance
-        # created before the shutdown event existed.
+        # the poke remains a cheap wakeup for a pipe created before it existed.
         self._poke_pipe()
 
     def _signal_stop_handle(self) -> None:
@@ -458,7 +464,7 @@ class _NamedPipeState:
     def _create_pipe_instance(self) -> object:
         """Create an overlapped, message-mode pipe instance for the next client."""
         backend = self._backend
-        timeout_ms = max(1, int(self.accept_timeout * 1000))
+        accept_wait_ms = timeout_ms(self.accept_timeout)
         return backend.create_named_pipe(
             NamedPipeCreateSpec(
                 name=self.pipe_name,
@@ -473,7 +479,7 @@ class _NamedPipeState:
                 max_instances=backend.PIPE_UNLIMITED_INSTANCES,
                 out_buffer_size=PIPE_CHUNK_SIZE,
                 in_buffer_size=PIPE_CHUNK_SIZE,
-                default_timeout=timeout_ms,
+                default_timeout=accept_wait_ms,
                 security_attributes=None,
             )
         )
@@ -491,9 +497,8 @@ class _NamedPipeState:
         try:
             self._serve_one_request(handle, started)
         finally:
-            # Disposal is nested so that a failing CloseHandle - plausible when
-            # the cancel-and-drain path has already closed the handle - cannot
-            # skip the permit release and leak capacity permanently.
+            # Disposal is nested so a failing CloseHandle - plausible after a
+            # cancel-and-drain - cannot skip the permit release.
             try:
                 self._dispose_handle(handle)
             finally:
@@ -503,17 +508,17 @@ class _NamedPipeState:
                     slot.release()
 
     def _serve_one_request(self, handle: object, started: float) -> None:
-        """Read, dispatch, and answer one request, emitting its outcome."""
+        """Read, dispatch, and answer one request, emitting its outcome.
+
+        Dispatch is not interrupted by the deadline: a handler that spends the
+        remaining budget still runs to completion and commits its side effects.
+        Only delivery is refused, because the client has stopped waiting, so
+        the reply is withheld and the worker reports a terminal timeout.
+        """
         try:
-            raw = self._read_request(handle)
-            if raw is not None:
-                result = _request_pipeline(self.outer, raw, "named_pipe")
-                if result.response_bytes is not None:
-                    write_pipe_payload(
-                        handle,
-                        result.response_bytes,
-                        win32file=self._backend.win32file,
-                    )
+            deadline = compute_deadline(self.outer.timeout)
+            raw = self._read_request(handle, deadline)
+            unconfirmed = self._dispatch_request(handle, raw, deadline)
         except PipeMessageTooLargeError as exc:
             # The limit trips before any envelope is parsed, so no correlation
             # id exists; only the byte count is reported, never the bytes.
@@ -526,6 +531,10 @@ class _NamedPipeState:
             )
         except PipeReadCancelled as exc:
             emit_worker_event(self._cancellation_event(exc, started))
+        except TimeoutError:
+            # Only the reply can raise this; the request was handled, so the
+            # worker ends here rather than escaping with an exception.
+            emit_worker_event(self._reply_timeout_event(started))
         except self._backend.error as exc:
             if exc.winerror not in {ERROR_BROKEN_PIPE, ERROR_NO_DATA}:
                 logger.exception("Named pipe handler failed")
@@ -538,8 +547,69 @@ class _NamedPipeState:
             )
         else:
             emit_worker_event(
-                WorkerEvent("completed", duration_ms=_observability.elapsed_ms(started))
+                WorkerEvent(
+                    "completed",
+                    error_category=unconfirmed,
+                    duration_ms=_observability.elapsed_ms(started),
+                )
             )
+
+    def _dispatch_request(
+        self, handle: object, raw: bytes | None, deadline: float
+    ) -> _observability._NamedPipeErrorCategory | None:
+        """Run the pipeline and deliver its reply, if one is owed.
+
+        Returns
+        -------
+        _observability._NamedPipeErrorCategory | None
+            ``None`` when no reply was owed or the client closed the pipe
+            after delivery, otherwise the label describing why delivery is
+            unconfirmed.
+        """
+        if raw is None:
+            return None
+        result = _request_pipeline(self.outer, raw, "named_pipe")
+        if result.response_bytes is None:
+            # Nothing to deliver, so there is also nothing to confirm.
+            return None
+        if self._deliver_reply(handle, result.response_bytes, deadline):
+            return None
+        return "PipeError"
+
+    def _deliver_reply(self, handle: object, payload: bytes, deadline: float) -> bool:
+        """Write the reply and watch for the client's close.
+
+        Returns
+        -------
+        bool
+            ``True`` when the client closed the pipe after the reply was
+            queued, ``False`` when it sent more data instead. The close
+            acknowledges the exchange rather than proving the bytes were read.
+        """
+        delivery = ReplyDelivery(
+            self._backend,
+            wait=self._wait_for_overlapped,
+            cancel=self._cancel_overlapped,
+            clock=self._clock,
+        )
+        return delivery.deliver(handle, payload, deadline)
+
+    def _reply_timeout_event(self, started: float) -> WorkerEvent:
+        """Describe a reply that could not be delivered within its budget.
+
+        Returns
+        -------
+        WorkerEvent
+            A ``timeout`` event when the budget expired, otherwise a
+            ``completed`` event attributed to server shutdown.
+        """
+        if self.stop_event.is_set():
+            return WorkerEvent(
+                "completed",
+                error_category="ServerStopped",
+                duration_ms=_observability.elapsed_ms(started),
+            )
+        return WorkerEvent("timeout", error_category="Timeout")
 
     @staticmethod
     def _cancellation_event(exc: PipeReadCancelled, started: float) -> WorkerEvent:
@@ -578,8 +648,8 @@ class _NamedPipeState:
             return "NoData"
         return "PipeError"
 
-    def _read_request(self, handle: object) -> bytes | None:
-        """Read one size-bounded request from *handle* within the deadline.
+    def _read_request(self, handle: object, deadline: float) -> bytes | None:
+        """Read one size-bounded request from *handle* within *deadline*.
 
         Propagates :class:`~cmd_mox.ipc.windows.PipeMessageTooLargeError` past
         :data:`~cmd_mox.ipc.windows.MAX_MESSAGE_SIZE` bytes, and
@@ -591,7 +661,6 @@ class _NamedPipeState:
         bytes | None
             The raw request bytes.
         """
-        deadline = time.monotonic() + CLIENT_READ_TIMEOUT_SECONDS
         return read_pipe_message(
             handle,
             win32file=self._backend.win32file,
@@ -608,25 +677,41 @@ class _NamedPipeState:
     ) -> tuple[int, bytes]:
         """Read up to *chunk_size* bytes with a cancellable overlapped read.
 
-        Propagates :class:`PipeReadCancelled` when *deadline* expires or the
-        server stops before the read completes; the pending read is cancelled
-        and drained before that signal escapes.
-
         Returns
         -------
         tuple[int, bytes]
             The ``ReadFile`` status and the bytes transferred.
-        """
+
+        Raises
+        ------
+        PipeReadCancelled
+            If *deadline* has already expired or the server stops before the
+            read completes. A pending read is cancelled and drained before the
+            signal escapes.
+        """  # ruff: ignore[docstring-extraneous-exception] - _require_read_budget raises it.
+        # Checked per chunk so a fast peer cannot leave the read unbounded.
+        self._require_read_budget(deadline)
         overlapped, event = self._backend.create_overlapped()
         try:
             buffer = self._backend.allocate_read_buffer(chunk_size)
+            # Setup can consume the budget; never issue I/O without it.
+            self._require_read_budget(deadline)
             if self._start_overlapped_read(handle, buffer, overlapped) == (
                 ERROR_IO_PENDING
             ):
                 self._await_read(handle, overlapped, event, deadline)
+            # A synchronous completion can land after a delayed pre-check.
+            self._require_read_budget(deadline)
             return self._finish_overlapped_read(handle, overlapped, buffer, chunk_size)
         finally:
             self._backend.close_handle(event)
+
+    def _require_read_budget(self, deadline: float) -> None:
+        """Raise :class:`PipeReadCancelled` once *deadline* is spent."""
+        try:
+            remaining(deadline, clock=self._clock)
+        except TimeoutError:
+            raise PipeReadCancelled(timed_out=True) from None
 
     def _start_overlapped_read(
         self, handle: object, buffer: cabc.Buffer, overlapped: object
@@ -655,14 +740,22 @@ class _NamedPipeState:
         Raises
         ------
         PipeReadCancelled
-            If the deadline expires or the server stops. The read is cancelled
-            and drained before the signal propagates, so the kernel is no
-            longer writing into the buffer once this returns.
+            If the deadline expires or the server stops. A wait that fails for
+            another reason also cancels and drains the pending read first.
         """
-        result = self._wait_for_overlapped(event, remaining_ms(deadline))
+        result: int | None = None
+        try:
+            result = wait_with_budget(
+                deadline,
+                lambda wait_ms: self._wait_for_overlapped(event, wait_ms),
+                (self._backend.WAIT_OBJECT_0, self._backend.WAIT_TIMEOUT),
+                clock=self._clock,
+            )
+        finally:
+            if result != self._backend.WAIT_OBJECT_0:
+                self._cancel_overlapped(handle, overlapped)
         if result == self._backend.WAIT_OBJECT_0:
             return
-        self._cancel_overlapped(handle, overlapped)
         raise PipeReadCancelled(timed_out=result == self._backend.WAIT_TIMEOUT)
 
     def _finish_overlapped_read(
@@ -680,9 +773,8 @@ class _NamedPipeState:
         except self._backend.error as exc:
             if exc.winerror != ERROR_MORE_DATA:
                 raise
-            # ERROR_MORE_DATA means the buffer was filled and the message
-            # continues; pywin32 does not surface the count alongside the
-            # error, but a filled buffer is by definition ``chunk_size`` bytes.
+            # ERROR_MORE_DATA means the buffer filled and the message continues;
+            # a filled buffer is by definition ``chunk_size`` bytes.
             return ERROR_MORE_DATA, bytes(memoryview(buffer)[:chunk_size])
         return 0, bytes(memoryview(buffer)[:transferred])
 

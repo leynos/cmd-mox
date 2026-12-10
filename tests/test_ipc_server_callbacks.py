@@ -22,6 +22,7 @@ from cmd_mox.ipc import (
     invoke_server,
     report_passthrough_result,
 )
+from cmd_mox.ipc._server_core import MAX_ACCEPT_TIMEOUT
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -33,7 +34,6 @@ if typ.TYPE_CHECKING:
 type _RequestPayload = dict[
     str, str | int | float | bool | list[str] | dict[str, str] | None
 ]
-
 
 pytestmark = [pytest.mark.requires_unix_sockets]
 
@@ -760,3 +760,17 @@ def test_timeout_config_validation() -> None:
 
     with pytest.raises(ValueError, match="accept_timeout must be > 0 and finite"):
         TimeoutConfig(accept_timeout=0.0)
+
+
+def test_timeout_config_rejects_an_unrepresentable_accept_timeout() -> None:
+    """A poll interval no selector can represent is refused, not clamped.
+
+    ``socketserver`` converts the interval to a millisecond timeout held in a C
+    ``int``; a larger value raises ``OverflowError`` in the serving thread. The
+    largest representable value is still a valid configuration.
+    """
+    accepted = TimeoutConfig(accept_timeout=MAX_ACCEPT_TIMEOUT)
+    assert accepted.accept_timeout == MAX_ACCEPT_TIMEOUT, "the limit was rejected"
+
+    with pytest.raises(ValueError, match="accept_timeout must not exceed"):
+        TimeoutConfig(accept_timeout=MAX_ACCEPT_TIMEOUT * 2)
