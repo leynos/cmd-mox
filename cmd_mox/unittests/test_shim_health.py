@@ -7,7 +7,7 @@ import pathlib
 import tempfile
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from cmd_mox import _path_utils as path_utils
@@ -19,6 +19,8 @@ _MATCHING_LAUNCHER_REWRITE_MESSAGE = "matching launcher must not be rewritten"
 _SAFE_COMMAND_NAME = st.text(
     alphabet="abcdefghijklmnopqrstuvwxyz0123456789-_", min_size=1, max_size=24
 )
+_WINDOWS_LAUNCHER_BYTES = shimgen._expected_windows_launcher_bytes()
+_LAUNCHER_PAYLOADS = st.one_of(st.just(_WINDOWS_LAUNCHER_BYTES), st.binary(max_size=64))
 
 
 def test_ensure_shim_requires_existing_directory(tmp_path: pathlib.Path) -> None:
@@ -306,11 +308,12 @@ def test_ensure_shim_is_idempotent_for_generated_names(name: str) -> None:
         )
 
 
-@given(payload=st.binary(max_size=64))
+@given(payload=_LAUNCHER_PAYLOADS)
 @settings(max_examples=25, deadline=None)
+@example(payload=_WINDOWS_LAUNCHER_BYTES)
 def test_windows_launcher_health_compares_exact_bytes(payload: bytes) -> None:
     """Only the exact generated launcher bytes count as healthy on Windows."""
-    expected = shimgen._expected_windows_launcher_bytes()
+    expected = _WINDOWS_LAUNCHER_BYTES
     with (
         tempfile.TemporaryDirectory() as directory,
         pytest.MonkeyPatch.context() as monkeypatch,
@@ -346,3 +349,79 @@ def test_bulk_creation_replaces_while_ensure_shim_preserves(
     with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
         shimgen.ensure_shim(tmp_path, "git")
     assert launcher.read_bytes() == b"foreign"
+
+
+def test_ensure_shim_preserves_a_launcher_created_after_inspection(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A foreign launcher appearing between inspection and write is preserved."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    original_inspect = shimgen.inspect_shim
+    inspections = 0
+
+    def racing_inspect(
+        directory: pathlib.Path,
+        name: str,
+        *,
+        expected_launcher: bytes,
+        template: pathlib.Path,
+    ) -> ShimHealth:
+        """Create a foreign launcher after the first, read-only inspection."""
+        nonlocal inspections
+        health = original_inspect(
+            directory,
+            name,
+            expected_launcher=expected_launcher,
+            template=template,
+        )
+        inspections += 1
+        if inspections == 1:
+            launcher.write_bytes(b"foreign")
+        return health
+
+    monkeypatch.setattr(shimgen, "inspect_shim", racing_inspect)
+
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+        shimgen.ensure_shim(tmp_path, "git")
+
+    assert inspections == 2
+    assert launcher.read_bytes() == b"foreign"
+
+
+def test_ensure_shim_accepts_a_matching_launcher_created_after_inspection(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A matching launcher appearing during the write is reused, not replaced."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    launcher = tmp_path / "git.cmd"
+    expected = shimgen._expected_windows_launcher_bytes()
+    original_inspect = shimgen.inspect_shim
+    inspections = 0
+
+    def racing_inspect(
+        directory: pathlib.Path,
+        name: str,
+        *,
+        expected_launcher: bytes,
+        template: pathlib.Path,
+    ) -> ShimHealth:
+        """Create a matching launcher after the first, read-only inspection."""
+        nonlocal inspections
+        health = original_inspect(
+            directory,
+            name,
+            expected_launcher=expected_launcher,
+            template=template,
+        )
+        inspections += 1
+        if inspections == 1:
+            launcher.write_bytes(expected)
+        return health
+
+    monkeypatch.setattr(shimgen, "inspect_shim", racing_inspect)
+
+    assert shimgen.ensure_shim(tmp_path, "git") == launcher
+
+    assert inspections == 2
+    assert launcher.read_bytes() == expected

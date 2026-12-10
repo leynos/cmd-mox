@@ -296,7 +296,7 @@ class CmdMox:
         ------
         ValueError
             If *name* differs only by case from an already registered command
-            on a case-insensitive filesystem.
+            on Windows.
         """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator raises this caller-visible failure
         self._validate_command_registration(name)
         was_registered = name in self._commands

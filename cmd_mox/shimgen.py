@@ -331,7 +331,9 @@ def _launcher_unlink_error(path: Path, exc: Exception) -> FileExistsError:
     return FileExistsError(msg)
 
 
-def _create_windows_shim(directory: Path, name: str) -> Path:
+def _create_windows_shim(
+    directory: Path, name: str, *, replace_existing: bool = True
+) -> Path:
     """Create a ``.cmd`` launcher for *name* using :mod:`cmd_mox.shim`.
 
     Parameters
@@ -340,6 +342,10 @@ def _create_windows_shim(directory: Path, name: str) -> Path:
         Directory in which to create the launcher.
     name : str
         Command name represented by the launcher.
+    replace_existing : bool
+        Remove an existing entry before writing. Late registration passes
+        ``False`` so an entry created after inspection is never deleted; the
+        exclusive write reports it instead.
 
     Returns
     -------
@@ -349,20 +355,40 @@ def _create_windows_shim(directory: Path, name: str) -> Path:
     """
     launcher = path_utils.shim_launcher_path(directory, name)
     _validate_launcher_path(launcher)
-    retry_unlink(
-        launcher,
-        config=DEFAULT_UNLINK_RETRY,
-        logger=logger,
-        exc_factory=_launcher_unlink_error,
-    )
-    _write_windows_launcher(launcher)
+    if replace_existing:
+        retry_unlink(
+            launcher,
+            config=DEFAULT_UNLINK_RETRY,
+            logger=logger,
+            exc_factory=_launcher_unlink_error,
+        )
+    _write_windows_launcher(launcher, exclusive=not replace_existing)
     return launcher
 
 
-def _write_windows_launcher(launcher: Path) -> None:
-    """Write *launcher*, removing a partial file when the write fails."""
+def _write_windows_launcher(launcher: Path, *, exclusive: bool = False) -> None:
+    """Write *launcher*, removing a partial file when the write fails.
+
+    With *exclusive*, an existing path is never truncated: the write fails
+    with :class:`FileExistsError`, leaving the concurrent entry untouched.
+
+    Raises
+    ------
+    FileExistsError
+        If *exclusive* is true and *launcher* already exists.
+    OSError
+        If the launcher cannot be written; a partial file is removed first.
+    """
+    data = _expected_windows_launcher_bytes()
     try:
-        launcher.write_bytes(_expected_windows_launcher_bytes())
+        if exclusive:
+            with launcher.open("xb") as stream:
+                stream.write(data)
+        else:
+            launcher.write_bytes(data)
+    except FileExistsError:
+        # An exclusive write found a concurrent entry; it is not ours to remove.
+        raise
     except OSError:
         # The failed write can leave an empty or truncated launcher behind,
         # which a retry would then reject as a foreign entry.
@@ -476,30 +502,61 @@ def ensure_shim(directory: Path, name: str) -> Path:
     _validate_shim_directory(directory)
     _validate_command_name(name)
     path = path_utils.shim_launcher_path(directory, name)
-    match inspect_shim(
+    match _inspect_shim(directory, name):
+        case ShimHealth.HEALTHY:
+            return path
+        case ShimHealth.FOREIGN:
+            raise FileExistsError(_collision_message(path))
+    _ensure_shim_template_ready(SHIM_PATH)
+    return _repair_shim(directory, name)
+
+
+def _inspect_shim(directory: Path, name: str) -> ShimHealth:
+    """Inspect *name* using this module's launcher oracle and template."""
+    return inspect_shim(
         directory,
         name,
         expected_launcher=_expected_windows_launcher_bytes(),
         template=SHIM_PATH,
-    ):
-        case ShimHealth.HEALTHY:
-            return path
-        case ShimHealth.FOREIGN:
-            if path_utils.IS_WINDOWS:
-                msg = f"{path} already exists and is not a cmd-mox launcher"
-            else:
-                msg = f"{path} already exists and is not a symlink"
-            raise FileExistsError(msg)
-    _ensure_shim_template_ready(SHIM_PATH)
-    return _create_shim_for_command(directory, name)
+    )
 
 
-def _create_shim_for_command(directory: Path, name: str) -> Path:
+def _collision_message(path: Path) -> str:
+    """Describe a foreign entry at *path* for the current platform."""
+    if path_utils.IS_WINDOWS:
+        return f"{path} already exists and is not a cmd-mox launcher"
+    return f"{path} already exists and is not a symlink"
+
+
+def _repair_shim(directory: Path, name: str) -> Path:
+    """Write the shim for a repairable entry, never deleting a concurrent one."""
+    if not path_utils.IS_WINDOWS:
+        return _create_shim_for_command(directory, name)
+    try:
+        return _create_shim_for_command(directory, name, replace_existing=False)
+    except FileExistsError as exc:
+        return _accept_concurrent_launcher(directory, name, exc)
+
+
+def _accept_concurrent_launcher(
+    directory: Path, name: str, exc: FileExistsError
+) -> Path:
+    """Return a launcher that appeared during the write, or refuse a foreign one."""
+    path = path_utils.shim_launcher_path(directory, name)
+    if _inspect_shim(directory, name) is ShimHealth.HEALTHY:
+        return path
+    raise FileExistsError(_collision_message(path)) from exc
+
+
+def _create_shim_for_command(
+    directory: Path, name: str, *, replace_existing: bool = True
+) -> Path:
     """Create or replace the platform shim for *name* in *directory*.
 
     This is the single write dispatcher shared by :func:`create_shims` and
-    :func:`ensure_shim`. On Windows an existing file is retried and replaced;
-    on POSIX a non-symlink entry raises :class:`FileExistsError`.
+    :func:`ensure_shim`. On Windows an existing file is retried and replaced
+    when *replace_existing* is true; otherwise an exclusive write reports it.
+    On POSIX a non-symlink entry raises :class:`FileExistsError`.
 
     Returns
     -------
@@ -509,7 +566,7 @@ def _create_shim_for_command(directory: Path, name: str) -> Path:
     """
     _validate_command_name(name)
     if path_utils.IS_WINDOWS:
-        return _create_windows_shim(directory, name)
+        return _create_windows_shim(directory, name, replace_existing=replace_existing)
     return _create_posix_symlink(directory, name)
 
 

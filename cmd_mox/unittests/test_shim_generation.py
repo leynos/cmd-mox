@@ -277,12 +277,12 @@ def test_failed_launcher_write_leaves_no_retry_blocker(
     monkeypatch.setattr(pathlib.Path, "write_bytes", failing_write_bytes)
 
     with pytest.raises(OSError, match="disk full"):
-        shimgen.ensure_shim(tmp_path, "git")
+        shimgen.create_shims(tmp_path, ["git"])
 
     assert not launcher.exists()
 
     monkeypatch.setattr(pathlib.Path, "write_bytes", original_write_bytes)
-    assert shimgen.ensure_shim(tmp_path, "git") == launcher
+    assert shimgen.create_shims(tmp_path, ["git"])["git"] == launcher
 
 
 def test_failed_launcher_write_reports_refused_cleanup(
@@ -309,7 +309,7 @@ def test_failed_launcher_write_reports_refused_cleanup(
     monkeypatch.setattr(pathlib.Path, "unlink", locked_unlink)
 
     with pytest.raises(OSError, match="disk full"):
-        shimgen.ensure_shim(tmp_path, "git")
+        shimgen.create_shims(tmp_path, ["git"])
 
     assert any(
         "Failed to remove partial launcher" in record.getMessage()
