@@ -37,20 +37,29 @@ def _dispatch_sequence(
     return mox
 
 
+def _configure_direct_order(mox: CmdMox) -> None:
+    """Mark two expectations ordered through the expectation object."""
+    mox.mock("first").returns(stdout="1").expectation.in_order()
+    mox.mock("second").returns(stdout="2").expectation.in_order()
+
+
 def test_direct_expectation_in_order_is_enforced(
     run: cabc.Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
-    """Marking a double's expectation ordered directly enforces the sequence."""
-
-    def configure(mox: CmdMox) -> None:
-        """Mark both expectations ordered through the expectation object."""
-        mox.mock("first").returns(stdout="1").expectation.in_order()
-        mox.mock("second").returns(stdout="2").expectation.in_order()
-
-    mox = _dispatch_sequence(run, configure, ["second", "first"])
+    """Reversed calls fail when ordering is set directly on expectations."""
+    mox = _dispatch_sequence(run, _configure_direct_order, ["second", "first"])
 
     with pytest.raises(UnexpectedCommandError):
         mox.verify()
+
+
+def test_direct_expectation_in_order_accepts_creation_order(
+    run: cabc.Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    """Creation-order calls pass when ordering is set directly on expectations."""
+    mox = _dispatch_sequence(run, _configure_direct_order, ["first", "second"])
+
+    mox.verify()
 
 
 def test_direct_expectation_any_order_excludes_a_double(

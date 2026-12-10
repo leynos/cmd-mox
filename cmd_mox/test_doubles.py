@@ -257,7 +257,10 @@ class CommandDouble:
         This method applies the bounded-journal guard before changing the
         flag. Calling ``self.expectation.in_order()`` directly sets the flag
         and defers the same guard to verification, where it raises
-        ``ExpectationConfigurationError`` if stub history was discarded.
+        ``ExpectationConfigurationError`` if stub history was discarded. The
+        guard is retained deliberately: it keeps the flag change atomic with
+        recording and preserves the immediate discarded-history error required
+        by the bounded-journal contract.
 
         Returns
         -------
