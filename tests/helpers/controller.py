@@ -19,6 +19,21 @@ if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     from cmd_mox.ipc import Invocation
 
 
+def enter_replay_and_raise(mox: CmdMox, error: BaseException) -> None:
+    """Enter *mox*, start replay, then raise *error* from the with-block body.
+
+    Parameters
+    ----------
+    mox : CmdMox
+        Controller to enter.
+    error : BaseException
+        Exception to raise inside the replay block.
+    """
+    with mox:
+        mox.replay()
+        raise error
+
+
 @dc.dataclass(slots=True, frozen=True)
 class CommandExecution:
     """Parameters for command execution with stdin and environment."""

@@ -102,6 +102,14 @@ Feature: CmdMox basic functionality
     And I verify the controller expecting an VerificationError
     Then the verification error message should contain "Not all fixture recordings were consumed during replay"
 
+  Scenario: body exception carries the suppressed verification failure
+    Given a CmdMox controller
+    And a git replay fixture exists
+    And the command "git" is spied with that replay fixture
+    When the replay body raises an error
+    Then the body error should note the verification failure
+    And the controller should be verified and cleaned up
+
   Scenario: strict replay mismatch fails during invocation handling
     Given a CmdMox controller
     And a git replay fixture exists

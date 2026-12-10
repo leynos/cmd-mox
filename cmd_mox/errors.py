@@ -76,3 +76,26 @@ class StdinTimeoutError(TimeoutError):
         # and free of internal reader state; ``worker_alive`` remains available
         # to telemetry and to the script entry point.
         super().__init__(f"stdin read timed out after {timeout:g} seconds")
+
+
+def add_verification_failure_note(
+    exc: BaseException, verify_error: BaseException
+) -> None:
+    """Attach a suppressed verification failure to the propagating exception.
+
+    Parameters
+    ----------
+    exc:
+        Exception that the caller is already propagating. Its primary message
+        and traceback remain authoritative.
+    verify_error:
+        Verification failure that was suppressed in favour of *exc*.
+
+    Notes
+    -----
+    The note appears in tracebacks formatted after it is attached (Python 3.11+
+    note rendering). The text includes the verification error's message, which
+    may echo command arguments, so the usual diagnostic disclosure caveats
+    apply.
+    """
+    exc.add_note(f"cmd-mox verification also failed: {verify_error}")

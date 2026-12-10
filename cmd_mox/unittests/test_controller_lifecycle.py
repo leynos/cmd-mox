@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import typing as typ
 
 import pytest
@@ -14,6 +15,7 @@ from cmd_mox.unittests._env_helpers import (
     require_socket_path,
     shim_path,
 )
+from tests.helpers.controller import enter_replay_and_raise
 from tests.helpers.fixtures import write_minimal_replay_fixture
 
 pytestmark = pytest.mark.requires_unix_sockets
@@ -211,3 +213,130 @@ def test_verify_cleans_up_when_replay_consumption_verification_raises(
     assert EnvironmentManager.get_active_manager() is None
     assert not mox._entered
     assert mox.phase is Phase.VERIFY
+
+
+def _make_unconsumed_replay_mox(tmp_path: Path) -> CmdMox:
+    """Build a controller whose attached replay fixture is left unconsumed."""
+    mox = CmdMox()
+    mox.spy("git").replay(write_minimal_replay_fixture(tmp_path))
+    return mox
+
+
+def test_exit_notes_verification_failure_on_body_exception(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A propagating body error carries the suppressed verification failure."""
+    mox = _make_unconsumed_replay_mox(tmp_path)
+    body_error = RuntimeError("body boom")
+    verify_calls: list[int] = []
+    verify_errors: list[Exception] = []
+    original_verify = mox.verify
+
+    def counting_verify() -> None:
+        """Run the real verification and record its failure."""
+        verify_calls.append(1)
+        try:
+            original_verify()
+        except Exception as err:
+            verify_errors.append(err)
+            raise
+
+    monkeypatch.setattr(mox, "verify", counting_verify)
+    caplog.set_level(logging.WARNING, logger="cmd_mox.controller")
+
+    with pytest.raises(RuntimeError, match="body boom") as excinfo:
+        enter_replay_and_raise(mox, body_error)
+
+    assert excinfo.value is body_error
+    assert verify_calls == [1]
+    assert len(verify_errors) == 1
+    verification_error = verify_errors[0]
+    assert isinstance(verification_error, VerificationError)
+    expected_note = f"cmd-mox verification also failed: {verification_error}"
+    assert body_error.__notes__ == [expected_note]
+    warning_messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "cmd_mox.controller" and record.levelno == logging.WARNING
+    ]
+    assert warning_messages == [expected_note]
+    assert EnvironmentManager.get_active_manager() is None
+    assert not mox._entered
+    assert mox.phase is Phase.VERIFY
+    assert mox._server is None
+
+
+def test_exit_auto_verify_raises_verification_error_without_body_failure(
+    tmp_path: Path,
+) -> None:
+    """Verification remains the primary error when the body succeeded."""
+    mox = _make_unconsumed_replay_mox(tmp_path)
+
+    with (
+        pytest.raises(
+            VerificationError,
+            match="Not all fixture recordings were consumed during replay",
+        ) as excinfo,
+        mox,
+    ):
+        mox.replay()
+
+    assert getattr(excinfo.value, "__notes__", []) == []
+    assert EnvironmentManager.get_active_manager() is None
+    assert not mox._entered
+    assert mox.phase is Phase.VERIFY
+
+
+def test_exit_with_verify_on_exit_disabled_keeps_body_exception_primary() -> None:
+    """Disabling auto-verification leaves the body error untouched."""
+    mox = CmdMox(verify_on_exit=False)
+    body_error = RuntimeError("body boom")
+
+    with pytest.raises(RuntimeError, match="body boom") as excinfo:
+        enter_replay_and_raise(mox, body_error)
+
+    assert excinfo.value is body_error
+    assert getattr(body_error, "__notes__", []) == []
+    assert EnvironmentManager.get_active_manager() is None
+    assert not mox._entered
+    assert mox.phase is Phase.REPLAY
+
+
+def test_exit_auto_verify_success_enters_verify_phase(
+    run: cabc.Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    """A successful automatic verification leaves the controller verified."""
+    mox = CmdMox()
+    mox.mock("hi").returns(stdout="ok")
+
+    with mox:
+        mox.replay()
+        run([str(shim_path(mox.environment, "hi"))])
+
+    assert EnvironmentManager.get_active_manager() is None
+    assert not mox._entered
+    assert mox.phase is Phase.VERIFY
+
+
+@pytest.mark.parametrize(
+    ("verify_on_exit", "phase", "expected"),
+    [
+        pytest.param(True, Phase.RECORD, False, id="record-phase"),
+        pytest.param(True, Phase.REPLAY, True, id="replay-phase"),
+        pytest.param(True, Phase.VERIFY, False, id="verify-phase"),
+        pytest.param(False, Phase.REPLAY, False, id="verification-disabled"),
+    ],
+)
+def test_should_auto_verify_requires_flag_and_replay_phase(
+    *,
+    verify_on_exit: bool,
+    phase: Phase,
+    expected: bool,
+) -> None:
+    """The auto-verification query depends only on the flag and phase."""
+    mox = CmdMox(verify_on_exit=verify_on_exit)
+    mox._phase = phase
+
+    assert mox._should_auto_verify() is expected
