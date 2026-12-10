@@ -116,6 +116,18 @@ class TestSpyArgumentRedaction:
         assert "opaque" not in message, "Embedded value leaked"
         assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
 
+    def test_assert_called_with_masks_opaque_assignment_prefix(self) -> None:
+        """An opaque credential that looks like an assignment is masked whole."""
+        value = "secretAB1w=="
+        spy = create_spy_with_invocation("curl", ["--value", value], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with("--token", "different")
+
+        message = str(exc.value)
+        assert "secretAB1w" not in message, "Credential prefix leaked"
+        assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
+
     def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
         """assert_not_called masks a credential in the last recorded arguments."""
         spy = create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})
@@ -142,6 +154,9 @@ class TestSpyArgumentRedaction:
         message = str(exc.value)
         assert "actual-secret" not in message, "Recorded argument leaked"
         assert "expected-secret" not in message, "Expected argument leaked"
-        assert f"args ('PGPASSWORD={REDACTED_VALUE}',)" in message, (
+        assert f"args ('{REDACTED_VALUE}',)" in message, (
             "a singleton tuple must retain its comma"
+        )
+        assert f"expected ('{REDACTED_VALUE}',)" in message, (
+            "the expected singleton must also be masked whole"
         )
