@@ -655,31 +655,30 @@ class CommandDouble:
         self,
         args: tuple[str, ...],
         *,
-        actual_args: tuple[str, ...] | None = None,
-        expected_args: tuple[str, ...] | None = None,
+        other_args: tuple[str, ...] | None = None,
     ) -> str:
         """Return a redacted tuple representation for an argument mismatch.
 
         Returns
         -------
         str
-            The argument tuple's ``repr`` with sensitive values masked. Each
-            tuple's option names also mask the other tuple at the same
+            The argument tuple's ``repr`` with sensitive values masked. The
+            opposite tuple's option names also mask this tuple at the same
             positions, because the two tuples may name the option differently.
-            A value the local redactor already reduced to the mask token keeps
-            its form, so an inline ``KEY=<redacted>`` retains its key; a
-            partially redacted value at an opposite-sensitive position is
+            A value the local redactor changed and that ends with the mask
+            token keeps its form, so an inline ``KEY=<redacted>`` retains its
+            key; every other value at an opposite-sensitive position is
             replaced entirely. The tuple wrapper preserves the trailing comma
             of a singleton.
         """
-        safe_args = format_args(self.name, args)
-        for source in (actual_args, expected_args):
-            if source is None:
-                continue
-            positions = sensitive_positions(source, command=self.name)
+        raw_args = list(args)
+        safe_args = format_args(self.name, raw_args)
+        if other_args is not None:
+            positions = sensitive_positions(other_args, command=self.name)
             safe_args = [
                 value
-                if index not in positions or value.endswith(REDACTED_VALUE)
+                if index not in positions
+                or (raw_args[index] != value and value.endswith(REDACTED_VALUE))
                 else REDACTED_VALUE
                 for index, value in enumerate(safe_args)
             ]
@@ -694,10 +693,11 @@ class CommandDouble:
             "args",
             actual_args,
             expected_args,
+            # Only the opposite tuple contributes cross-masking; positions
+            # within each tuple are already handled by format_args.
             render=lambda args: self._render_arguments(
                 args,
-                actual_args=actual_args,
-                expected_args=expected_args,
+                other_args=(expected_args if args is actual_args else actual_args),
             ),
         )
 

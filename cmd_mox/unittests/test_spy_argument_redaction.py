@@ -74,6 +74,20 @@ class TestSpyArgumentRedaction:
         assert "https://" not in message, "the whole argument should be masked"
         assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
 
+    def test_assert_called_with_masks_raw_value_ending_with_mask_token(
+        self,
+    ) -> None:
+        """A raw value that merely ends with the token is not exempt."""
+        value = "credential-prefix<redacted>"
+        spy = create_spy_with_invocation("curl", ["--output", value], "", {})
+
+        with pytest.raises(AssertionError) as exc:
+            spy.assert_called_with("--token", value)
+
+        message = str(exc.value)
+        assert "credential-prefix" not in message, "Raw prefix leaked"
+        assert message.count(REDACTED_VALUE) >= 2, "both tuples must be masked"
+
     def test_assert_not_called_redacts_sensitive_arguments(self) -> None:
         """assert_not_called masks a credential in the last recorded arguments."""
         spy = create_spy_with_invocation("curl", ["--token", "last-secret"], "", {})
