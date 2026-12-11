@@ -139,18 +139,26 @@ def _real_assertions(node: ast.AST) -> cabc.Iterator[ast.Assert]:
 
 
 def _class_opts_out_of_collection(body: list[ast.stmt]) -> bool:
-    """Return whether a ``Test*`` class body stops pytest collecting it."""
+    """Return whether a ``Test*`` class body stops pytest collecting it.
+
+    Returns
+    -------
+    bool
+        Whether the class defines ``__init__``, or its final top-level
+        ``__test__`` assignment is ``False``.
+    """
+    dunder_test: object = True
     for statement in body:
         match statement:
             case ast.Assign(
-                targets=[ast.Name(id="__test__")], value=ast.Constant(value=False)
+                targets=[ast.Name(id="__test__")], value=ast.Constant(value=value)
             ):
-                return True
+                dunder_test = value
             case ast.FunctionDef(name="__init__"):
                 return True
             case _:
                 pass
-    return False
+    return dunder_test is False
 
 
 def _collected_test_bodies(

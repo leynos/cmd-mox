@@ -369,6 +369,9 @@ def test_assertions_in_collected_test_methods_count(code: str) -> None:
     [
         pytest.param("__test__ = False", id="dunder-test-false"),
         pytest.param("def __init__(self):\n            pass", id="defines-init"),
+        pytest.param(
+            "__test__ = True\n        __test__ = False", id="finally-disabled"
+        ),
     ],
 )
 def test_assertions_in_an_uncollected_test_class_do_not_count(opt_out: str) -> None:
@@ -382,6 +385,18 @@ def test_assertions_in_an_uncollected_test_class_do_not_count(opt_out: str) -> N
     )
     with pytest.raises(ExampleGateError, match="example has no outcome check"):
         parse_examples("doc.md", text)
+
+
+def test_a_re_enabled_test_class_counts() -> None:
+    """The final ``__test__`` assignment decides collection, as in pytest."""
+    text = (
+        "<!-- tested-example: reenabled -->\n```python\n"
+        "class TestOuter:\n    class TestInner:\n"
+        "        __test__ = False\n        __test__ = True\n\n"
+        "        def test_value(self):\n            assert 1 + 1 == 2\n```\n"
+    )
+    (example,) = parse_examples("doc.md", text)
+    assert example.is_pytest_module, "a re-enabled class must still count"
 
 
 def test_assertions_in_a_non_test_class_do_not_count() -> None:
