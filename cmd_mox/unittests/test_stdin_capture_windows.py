@@ -106,13 +106,16 @@ def test_windows_handle_reads_until_broken_pipe() -> None:
     read_handles: list[object] = []
     read_sizes: list[int] = []
     broken = False
+    failures: list[BaseException] = []
 
     def read_file(handle: object, size: int) -> tuple[int, bytes]:
         """Return the next chunk, then raise a broken-pipe error at end of data."""
         nonlocal broken
         if broken:
             msg = "read after EOF"
-            raise _ReadPastEofError(msg)
+            error = _ReadPastEofError(msg)
+            failures.append(error)
+            raise error
         read_handles.append(handle)
         read_sizes.append(size)
         try:
@@ -135,6 +138,7 @@ def test_windows_handle_reads_until_broken_pipe() -> None:
     assert read_sizes == [capture._READ_CHUNK] * 3, (
         "the Windows reader asked for the wrong chunk size"
     )
+    assert failures == [], "the reader asked for data after EOF"
     assert harness.cancelled == [], "a completed read must not be cancelled"
 
 
@@ -146,6 +150,7 @@ def test_windows_handle_normalizes_newlines_across_chunk_boundaries() -> None:
     chunks must not leak a carriage return into the captured text.
     """
     chunks = iter([b"first\r", b"\nsecond\rthird\r", b"\nfourth", b""])
+    failures: list[BaseException] = []
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Return the next chunk, failing once the EOF chunk is consumed."""
@@ -153,7 +158,9 @@ def test_windows_handle_normalizes_newlines_across_chunk_boundaries() -> None:
             return 0, next(chunks)
         except StopIteration:
             msg = "read after EOF"
-            raise _ReadPastEofError(msg) from None
+            error = _ReadPastEofError(msg)
+            failures.append(error)
+            raise error from None
 
     harness = _Win32Harness(read_file)
     system = _windows_system(harness)
@@ -165,6 +172,7 @@ def test_windows_handle_normalizes_newlines_across_chunk_boundaries() -> None:
     assert captured == "first\nsecond\nthird\nfourth", (
         "the Windows strategy did not normalize newlines across chunk boundaries"
     )
+    assert failures == [], "the reader asked for data after EOF"
 
 
 def test_windows_handle_reports_unexpected_errors_as_oserror() -> None:
@@ -218,7 +226,8 @@ def test_windows_handle_timeout_cancels_and_closes_one_handle(
     """
     release = threading.Event()
     started = threading.Event()
-    harness = _Win32Harness(_stalled_eof_reader(started, release))
+    failures: list[BaseException] = []
+    harness = _Win32Harness(_stalled_eof_reader(started, release, failures))
     system = _windows_system(harness)
     monkeypatch.setattr(capture, "_CANCEL_GRACE", 0.01)
 
@@ -232,7 +241,9 @@ def test_windows_handle_timeout_cancels_and_closes_one_handle(
             )
     finally:
         release.set()
+        _join_workers(*capture.outstanding_workers())
 
+    assert failures == [], "the reader asked for data after EOF"
     assert started.is_set(), "the handle read never began"
     assert harness.cancelled, "the read was never cancelled"
     assert len(harness.closed) == len(harness.opened), (
@@ -258,7 +269,8 @@ def test_windows_cancel_lets_the_worker_exit_within_the_grace(
     """
     started = threading.Event()
     release = threading.Event()
-    harness = _Win32Harness(_stalled_eof_reader(started, release))
+    failures: list[BaseException] = []
+    harness = _Win32Harness(_stalled_eof_reader(started, release, failures))
 
     def cancel(_handle: object) -> None:
         """Record the cancelled handle and release the blocked read."""
@@ -279,7 +291,9 @@ def test_windows_cancel_lets_the_worker_exit_within_the_grace(
             )
     finally:
         release.set()
+        _join_workers(*capture.outstanding_workers())
 
+    assert failures == [], "the reader asked for data after EOF"
     assert started.is_set(), "the handle read never began"
     assert harness.cancelled, "the read was never cancelled"
     assert excinfo.value.worker_alive is False, (
@@ -302,7 +316,8 @@ def test_windows_worker_rejects_late_completion(
     deadline must not be returned as if it had arrived in time.
     """
     clock = _Clock()
-    harness = _Win32Harness(_finite_eof_reader())
+    failures: list[BaseException] = []
+    harness = _Win32Harness(_finite_eof_reader(failures))
     base = _windows_system(harness)
     system = _system_with_completion_clock(clock, advance, windows=base.windows)
     worker_capture = capture._Capture(
@@ -321,11 +336,14 @@ def test_windows_worker_rejects_late_completion(
         assert capture._read_win32(worker_capture) == "", (
             "an in-budget handle read should return its text"
         )
+    _join_workers(*capture.outstanding_workers())
+    assert failures == [], "the reader asked for data after EOF"
 
 
 def test_windows_handle_completes_without_cancellation() -> None:
     """A handle read that reaches EOF before the deadline is not cancelled."""
-    harness = _Win32Harness(_finite_eof_reader())
+    failures: list[BaseException] = []
+    harness = _Win32Harness(_finite_eof_reader(failures))
     system = _windows_system(harness)
 
     assert (
@@ -337,6 +355,7 @@ def test_windows_handle_completes_without_cancellation() -> None:
         )
         == ""
     ), "an immediate EOF should capture no text"
+    assert failures == [], "the reader asked for data after EOF"
     assert harness.cancelled == [], "a completed read must not be cancelled"
     assert harness.closed == [], "no thread handle should be opened"
 
@@ -500,13 +519,16 @@ def test_windows_timeout_discards_partial_text(
             return self._finished.wait(timeout)
 
     eof = False
+    failures: list[BaseException] = []
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Return one partial chunk, then block until released."""
         nonlocal eof
         if eof:
             msg = "read after EOF"
-            raise _ReadPastEofError(msg)
+            error = _ReadPastEofError(msg)
+            failures.append(error)
+            raise error
         try:
             return 0, next(chunks)
         except StopIteration:
@@ -532,6 +554,7 @@ def test_windows_timeout_discards_partial_text(
         release.set()
         _join_workers(*capture.outstanding_workers())
 
+    assert failures == [], "the reader asked for data after EOF"
     assert started.is_set(), "the stalled handle read never began"
     assert "partial" not in str(excinfo.value), "partial input leaked into the error"
 
@@ -564,13 +587,8 @@ def test_windows_cancel_grace_uses_the_capture_clock(
             self.now += 1.0
             return self.now
 
-    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
-        """Signal the read started, then block until released."""
-        started.set()
-        release.wait(5.0)
-        return 0, b""
-
-    harness = _Win32Harness(read_file)
+    failures: list[BaseException] = []
+    harness = _Win32Harness(_stalled_eof_reader(started, release, failures))
     read_started_at_cancel: list[bool] = []
 
     def cancel(handle: object) -> None:
@@ -598,6 +616,7 @@ def test_windows_cancel_grace_uses_the_capture_clock(
         release.set()
         _join_workers(*capture.outstanding_workers())
 
+    assert failures == [], "the reader asked for data after EOF"
     assert read_started_at_cancel == [True], (
         "cancellation was requested before the handle read began"
     )

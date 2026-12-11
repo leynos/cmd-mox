@@ -26,11 +26,14 @@ from cmd_mox.unittests._stdin_capture_fakes import (
     _Clock,
     _DescriptorStream,
     _ErrorPoller,
+    _join_workers,
     _NoFileno,
     _open_pipe_stream,
     _poller_system,
     _PollerOSError,
     _read,
+    _ReadPastEofError,
+    _ScriptedChunks,
     _ScriptedPoller,
     _Stream,
     _StreamError,
@@ -438,16 +441,25 @@ def test_regular_file_strategy_is_selected(tmp_path: Path) -> None:
 def test_regular_file_timeout_reports_expiry(tmp_path: Path) -> None:
     """A stalled regular-file read expires at the shared deadline."""
     stall = threading.Event()
+    failures: list[BaseException] = []
+    eof = False
 
     def stalled_read(_descriptor: int, _size: int) -> bytes:
-        """Block until released, then report EOF as ``os.read`` would.
+        """Block until released, then report one EOF and fail on reuse.
 
         Returns
         -------
         bytes
             Empty bytes, the signal a reader sees at end-of-file.
         """
+        nonlocal eof
+        if eof:
+            msg = "read after EOF"
+            error = _ReadPastEofError(msg)
+            failures.append(error)
+            raise error
         stall.wait(5.0)
+        eof = True
         return b""
 
     system = _SystemDouble(
@@ -461,6 +473,9 @@ def test_regular_file_timeout_reports_expiry(tmp_path: Path) -> None:
             _read(stream, 0.05, _Clock(), system=system)
     finally:
         stall.set()
+        _join_workers(*capture.outstanding_workers())
+
+    assert failures == [], "the reader asked for data after EOF"
 
 
 # --- Worker completion boundary ---------------------------------------------
@@ -532,12 +547,18 @@ def test_worker_strategies_reject_late_completion(
     the deadline is late, matching the polled reader.
     """
     clock = _Clock()
-    system = _system_with_completion_clock(clock, advance)
+    failures: list[BaseException] = []
     read_fd: int | None = None
     if strategy == "fallback":
+        system = _system_with_completion_clock(clock, advance)
         worker_capture = _fallback_capture(clock, system=system)
         read_worker = capture._read_fallback
     else:
+        system = _system_with_completion_clock(
+            clock,
+            advance,
+            read_override=_ScriptedChunks([b"boundary", b""], failures=failures),
+        )
         worker_capture, read_fd = _regular_file_capture(clock, system=system)
         read_worker = capture._read_regular_file
     try:
@@ -551,6 +572,8 @@ def test_worker_strategies_reject_late_completion(
     finally:
         if read_fd is not None:
             os.close(read_fd)
+
+    assert failures == [], "the reader asked for data after EOF"
 
 
 # --- Strategy planning ------------------------------------------------------
