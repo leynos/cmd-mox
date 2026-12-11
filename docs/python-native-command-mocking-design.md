@@ -4199,6 +4199,34 @@ See
 [the fake-capabilities design](cmd-mox-fake-capabilities-design.md#atomic-json-persistence)
 for the full contract and the recorded deviations.
 
+#### 9.10.20 Controller runtime mixins (2026-12-11)
+
+**Decision:** Extract the private dispatch and verification mechanics from
+`cmd_mox/controller.py` into two private mixins.
+`cmd_mox/_controller_dispatch.py` owns `Phase`, the `_Unset` sentinel, and
+`_DispatchRuntime`; `cmd_mox/_controller_verification.py` owns
+`_VerificationRuntime`. `CmdMox(_DispatchRuntime, _VerificationRuntime)`
+inherits both, and private method names are unchanged. `_start_ipc_server`
+remains on `CmdMox` so `cmd_mox.controller.create_shims` remains the patch
+point used by `tests/test_replay_error.py`.
+
+**Rationale:** The public lifecycle docstrings required by the API
+documentation task would push `controller.py` past the DF12
+`max-module-lines = 800` ceiling. The split keeps each module below it, groups
+dispatch and verification mechanics with their state, and keeps every existing
+private helper available through inheritance. Public API, lifecycle behaviour,
+and test-facing private names are unchanged.
+
+**Trade-offs:** The controller's implementation now spans three modules, so a
+reader must follow the `CmdMox` inheritance to find a helper. Mixin typing
+requires the private state annotations to be declared in the owning mixin.
+Skylos does not follow attribute calls through inherited mixin state, so four
+typed entry-point rules document the real callers, and one independent
+`TYPE_CHECKING` import block needs a reasoned duplication exception.
+
+See [the developer guide](developers-guide.md#controller-runtime-mixins) for
+the module ownership summary.
+
 ### 9.11 Versioning and Forward Compatibility
 
 #### 9.11.1 Schema Versioning

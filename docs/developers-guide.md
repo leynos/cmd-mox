@@ -1637,10 +1637,16 @@ reaches them in each reason. Run `df12-skylos validate-config` (through the
 `$(SKYLOS)` macro) after changing these rules.
 
 Skylos does not follow attribute calls made through inherited mixin state, so
-four typed `[[tool.skylos.dead_code.entrypoints]]` rules name
-`RejectionLedger.record`, `RejectionLedger.first`,
-`PassthroughCoordinator.mark_recorded`, and `PassthroughCoordinator.reset`.
-Each rule carries its mixin caller and the reason the call cannot be followed.
+four typed `[[tool.skylos.dead_code.entrypoints]]` rules document the real
+callers. Three name a mixin caller: `RejectionLedger.record` records fail-fast
+rejections for `_DispatchRuntime._reject_mock_invocation`,
+`RejectionLedger.first` is read by
+`_VerificationRuntime._raise_first_rejected_mock_call`, and
+`PassthroughCoordinator.mark_recorded` is called by
+`_DispatchRuntime._handle_passthrough_result`. The fourth,
+`PassthroughCoordinator.reset`, is called by `CmdMox._start_ipc_server`, which
+reaches `reset()` through the inherited coordinator attribute rather than
+through a mixin method.
 
 Skylos parses source with the AST implementation of its own runtime. The tool
 environment therefore pins Python 3.14 (`python = "3.14"` in

@@ -602,7 +602,7 @@ reason = "_DispatchRuntime._handle_passthrough_result marks the completed passth
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["cmd_mox.passthrough.PassthroughCoordinator.reset"]
-reason = "_DispatchRuntime._start_ipc_server resets passthrough state for the new replay run through the inherited mixin state; Skylos cannot follow the call."
+reason = "CmdMox._start_ipc_server resets passthrough state for the new replay run through the inherited coordinator attribute; Skylos misses the call."
 
 [tool.skylos.whitelist]
 names = ["bootstrap_shim_path"]
