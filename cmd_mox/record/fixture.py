@@ -505,7 +505,17 @@ class FixtureMetadata:
 
 @dc.dataclass(slots=True)
 class FixtureFile:
-    """A complete fixture file with metadata, recordings, and scrubbing rules."""
+    """A complete fixture file with metadata, recordings, and scrubbing rules.
+
+    ``scrubbing_rules`` lists the rules a rule-reporting scrubber attributed
+    to the accepted recordings.  The list is deduplicated by value in
+    first-seen order and is empty when the session used a plain scrubber, no
+    scrubber, or a reporting scrubber that applied no rules.  Replay ignores
+    the list, because it describes how the recordings were sanitized rather
+    than how they match.  The list round-trips through :meth:`save` and
+    :meth:`load`, and callers may supply rules when constructing a fixture by
+    hand.
+    """
 
     SCHEMA_VERSION: typ.ClassVar[str] = _SCHEMA_VERSION
 

@@ -69,3 +69,12 @@ Feature: Recording session captures passthrough interactions
     Then finalizing fails with an atomic write error at stage "replace"
     And the fixture file still loads with 1 recording
     And the fixture directory contains only the fixture file
+
+  Scenario: a reporting scrubber's rules are persisted
+    Given a recording session with a reporting scrubber
+    When the session is started
+    And an invocation of "git" with args "status" is recorded
+    And the session is finalized
+    Then the fixture contains 1 scrubbing rule
+    And the scrubbing rule pattern is "token=\S+"
+    And the scrubbing rule applied_to includes "stdout"

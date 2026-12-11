@@ -19,13 +19,14 @@ from cmd_mox.errors import LifecycleError
 
 from .env_filter import filter_env_subset
 from .fixture import FixtureFile, FixtureMetadata, RecordedInvocation
+from .scrubber import RuleReportingScrubber
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from cmd_mox.ipc import Invocation, Response
 
-    from .scrubber import Scrubber
+    from .scrubber import Scrubber, ScrubbingRule
 
 
 def _normalize_command_filter(command_filter: str | list[str] | None) -> list[str]:
@@ -51,7 +52,11 @@ class RecordingSession:
     fixture_path : Path | str
         Destination path for the fixture JSON file.
     scrubber : Scrubber | None
-        Optional scrubber for sanitizing recordings before persistence.
+        Optional scrubber for sanitizing recordings before persistence.  A
+        scrubber that also satisfies
+        :class:`~cmd_mox.record.scrubber.RuleReportingScrubber` reports the
+        rules it applied; the session persists those rules, deduplicated by
+        value in first-seen order, alongside the recordings.
     env_allowlist : list[str] | None
         Additional environment variable keys to include when present.
     command_filter : str | list[str] | None
@@ -79,6 +84,9 @@ class RecordingSession:
         self._command_filter: list[str] = _normalize_command_filter(command_filter)
 
         self._recordings: list[RecordedInvocation] = []
+        # Rules a RuleReportingScrubber attributed to accepted recordings,
+        # deduplicated in first-seen order.
+        self._applied_rules: list[ScrubbingRule] = []
         self._lock = threading.Lock()
         # Serializes the whole finalize sequence.  _lock stays reserved for
         # short state transitions so file I/O never holds it.
@@ -149,6 +157,17 @@ class RecordingSession:
             return True
         return command.lower() in self._command_filter
 
+    def _merge_applied_rules(self, rules: cabc.Iterable[ScrubbingRule]) -> None:
+        """Copy *rules* into the session, keeping only first occurrences.
+
+        The caller must hold ``self._lock`` so a rule and the recording that
+        reported it are merged in one critical section.
+        """
+        for rule in rules:
+            copied = dc.replace(rule, applied_to=list(rule.applied_to))
+            if copied not in self._applied_rules:
+                self._applied_rules.append(copied)
+
     def record(
         self,
         invocation: Invocation,
@@ -179,6 +198,16 @@ class RecordingSession:
             If the session has not been started or has been finalized.
         ValueError
             If ``duration_ms`` is negative.
+
+        Notes
+        -----
+        A scrubber satisfying
+        :class:`~cmd_mox.record.scrubber.RuleReportingScrubber` reports the
+        rules it applied to this recording.  The session copies and merges
+        those rules, deduplicated by value in first-seen order, in the same
+        critical section that appends the recording.  A scrubber failure, or
+        a ``finalize()`` that wins the race, stores neither the recording nor
+        its rules.
 
         """  # ruff: ignore[docstring-extraneous-exception] - _validate_record_preconditions propagates these caller-visible failures.
         # Build under _lock so a concurrent finalize() cannot snapshot
@@ -213,8 +242,12 @@ class RecordingSession:
 
         # Scrub outside _lock so a scrubber may call back into the session
         # without deadlocking and so independent scrubs can run concurrently.
+        reported_rules: cabc.Sequence[ScrubbingRule] = ()
         if self._scrubber is not None:
-            recording = self._scrubber.scrub(recording)
+            if isinstance(self._scrubber, RuleReportingScrubber):
+                recording, reported_rules = self._scrubber.scrub_with_rules(recording)
+            else:
+                recording = self._scrubber.scrub(recording)
 
         with self._lock:
             # Finalization may have run while the scrubber held the recording.
@@ -223,6 +256,7 @@ class RecordingSession:
                 raise LifecycleError(msg)
             recording = dc.replace(recording, sequence=len(self._recordings))
             self._recordings.append(recording)
+            self._merge_applied_rules(reported_rules)
 
     def finalize(self) -> FixtureFile:
         """Finalize the session and persist the fixture to disk.
@@ -232,6 +266,11 @@ class RecordingSession:
         and every caller receives that same object.  If the save fails, the
         session remains finalized but no fixture is cached, so a later call
         builds and writes another fixture.
+
+        The fixture snapshots the accepted recordings and any rules reported
+        by a rule-reporting scrubber.  Each rule and its ``applied_to`` list
+        is copied, so later mutation of the reported objects cannot change
+        the fixture or the cached return value.
 
         Returns
         -------
@@ -262,7 +301,10 @@ class RecordingSession:
                     version=FixtureFile.SCHEMA_VERSION,
                     metadata=FixtureMetadata.create(),
                     recordings=list(self._recordings),
-                    scrubbing_rules=[],
+                    scrubbing_rules=[
+                        dc.replace(rule, applied_to=list(rule.applied_to))
+                        for rule in self._applied_rules
+                    ],
                 )
 
             fixture.save(self._fixture_path)

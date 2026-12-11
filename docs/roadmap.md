@@ -291,11 +291,13 @@ supports deterministic replay without external dependencies. See
   - `cmd_mox/record/scrubber.py` defines `ScrubbingRule` and
     `ScrubbingRuleDict`; `test_scrubbing_rules_serialization` in
     `cmd_mox/unittests/test_fixture_file.py` pins the round-trip.
-  - Scope: `ScrubbingRule` is serialized metadata only. Nothing applies its
-    pattern, and `RecordingSession.finalize()` writes an empty
-    `scrubbing_rules` list.
-  - If [#430](https://github.com/leynos/cmd-mox/issues/430) withdraws the
-    public export, 12.3.2 and 12.6.1 must be revisited.
+  - Scope: `ScrubbingRule` remains metadata; the module still ships no
+    default patterns (12.3.1). A `RuleReportingScrubber` can report the rules
+    it applied, and `RecordingSession.finalize()` persists those rules,
+    deduplicated by value in first-seen order.
+  - [#430](https://github.com/leynos/cmd-mox/issues/430) kept the public
+    export because `FixtureFile` exposes the type and round-trips non-empty
+    rule lists.
 - [x] 12.3.3. Add environment filtering with default exclusions, configurable
   allowlist, and command-specific prefix support.
   - `cmd_mox/record/env_filter.py` implements `filter_env_subset()`, and

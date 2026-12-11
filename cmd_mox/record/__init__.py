@@ -6,7 +6,12 @@ from .env_filter import filter_env_subset
 from .fixture import FixtureFile, FixtureMetadata, RecordedInvocation
 from .matching import InvocationMatcher
 from .replay import ReplaySession
-from .scrubber import Scrubber, ScrubbingRule, ScrubbingRuleDict
+from .scrubber import (
+    RuleReportingScrubber,
+    Scrubber,
+    ScrubbingRule,
+    ScrubbingRuleDict,
+)
 from .session import RecordingSession
 
 __all__ = [
@@ -16,6 +21,7 @@ __all__ = [
     "RecordedInvocation",
     "RecordingSession",
     "ReplaySession",
+    "RuleReportingScrubber",
     "Scrubber",
     "ScrubbingRule",
     "ScrubbingRuleDict",

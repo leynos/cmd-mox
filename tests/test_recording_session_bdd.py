@@ -73,3 +73,11 @@ def test_recorded_fixture_is_owner_only() -> None:
 )
 def test_failed_fixture_save_keeps_previous_fixture() -> None:
     """A failed fixture save leaves the previous fixture intact."""
+
+
+@scenario(
+    str(FEATURES_DIR / "recording_session.feature"),
+    "a reporting scrubber's rules are persisted",
+)
+def test_reporting_scrubber_rules_are_persisted() -> None:
+    """Rules reported by a scrubber are saved with the fixture."""
