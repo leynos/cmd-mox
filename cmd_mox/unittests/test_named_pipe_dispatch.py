@@ -46,6 +46,22 @@ def _request_result(response_bytes: bytes | None) -> _RequestResult:
     return _RequestResult(response_bytes=response_bytes, correlation_id=None)
 
 
+def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the read and dispatch succeed, then the reply delivery time out."""
+    monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
+    monkeypatch.setattr(
+        named_pipe,
+        "_request_pipeline",
+        lambda *_args: _request_result(b"reply"),
+    )
+
+    def fail_delivery(*_args: object) -> bool:
+        """Simulate reply delivery exhausting the shared budget."""
+        raise TimeoutError
+
+    monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
+
+
 def test_dispatch_request_forwards_the_request_and_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -310,12 +326,7 @@ def test_serve_one_request_reports_a_reply_timeout(
     caplog.set_level(logging.ERROR, logger="cmd_mox.ipc.named_pipe")
     patch_win32()
     state = build_state()
-
-    def fail_read(_handle: object, _deadline: object) -> bytes:
-        """Simulate a reply delivery that exhausted the budget."""
-        raise TimeoutError
-
-    monkeypatch.setattr(state, "_read_request", fail_read)
+    _patch_reply_timeout(state, monkeypatch)
 
     with _observability.capture_events() as events:
         state._serve_one_request(object(), time.perf_counter())
@@ -332,12 +343,7 @@ def test_serve_one_request_attributes_a_reply_timeout_to_shutdown(
     patch_win32()
     state = build_state()
     state.stop_event.set()
-
-    def fail_read(_handle: object, _deadline: object) -> bytes:
-        """Simulate a reply interrupted by server shutdown."""
-        raise TimeoutError
-
-    monkeypatch.setattr(state, "_read_request", fail_read)
+    _patch_reply_timeout(state, monkeypatch)
 
     with _observability.capture_events() as events:
         state._serve_one_request(object(), time.perf_counter())

@@ -10,6 +10,7 @@ import logging
 
 import pytest
 
+from cmd_mox.ipc import _observability
 from cmd_mox.ipc.windows import (
     ERROR_FILE_NOT_FOUND,
     ERROR_OPERATION_ABORTED,
@@ -31,6 +32,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
     patch_win32_fixture,
     windows_platform_fixture,
 )
+from cmd_mox.unittests._named_pipe_test_helpers import _worker_events
 
 
 @pytest.mark.usefixtures("windows_platform")
@@ -39,20 +41,25 @@ def test_serve_forever_spawns_handler_until_stopped(
 ) -> None:
     """A connected client is handed to a handler thread before shutdown."""
     handle = object()
-    patch_win32(win32pipe=FakeWin32Pipe(handles=[handle]))
+    file_fake, _pipe_fake = patch_win32(win32pipe=FakeWin32Pipe(handles=[handle]))
     state = build_state()
     spawned: list[object] = []
 
-    def fake_spawn(client_handle: object, _slot: object = None) -> None:
-        """Record the dispatched client and request shutdown."""
+    def fake_spawn(client_handle: object, _slot: object = None) -> bool:
+        """Record the dispatched client, request shutdown, and accept it."""
         spawned.append(client_handle)
         state.stop_event.set()
+        return True
 
     monkeypatch.setattr(state, "_spawn_handler_thread", fake_spawn)
-    state.serve_forever()
+
+    with _observability.capture_events() as events:
+        state.serve_forever()
 
     assert spawned == [handle], "the client was not dispatched to a handler"
     assert state.ready_event.is_set(), "readiness was never signalled"
+    assert not _worker_events(events, "rejected"), "an admitted client was refused"
+    assert closed_pipe_handles(file_fake) == [], "the admitted handle was disposed"
 
 
 @pytest.mark.usefixtures("windows_platform")

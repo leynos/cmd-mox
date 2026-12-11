@@ -12,6 +12,7 @@ import typing as typ
 
 import pytest
 
+from cmd_mox import _path_utils as path_utils
 from cmd_mox.domain import Invocation, PassthroughResult, Response
 from cmd_mox.ipc import TimeoutConfig
 from cmd_mox.ipc.named_pipe import (
@@ -90,8 +91,11 @@ class _ReadyEventDouble:
         return self.is_signalled
 
 
-def test_named_pipe_server_requires_windows(tmp_path: pathlib.Path) -> None:
-    """Constructing the server on POSIX should fail fast."""
+def test_named_pipe_server_requires_windows(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Constructing the server without the Windows flag should fail fast."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
     with pytest.raises(RuntimeError) as excinfo:
         NamedPipeServer(tmp_path / "ipc.sock")
 
