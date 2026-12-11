@@ -1,0 +1,198 @@
+# IPC surface migration: cmd_mox.ipc
+
+<!-- The documentation style guide's migration skeleton repeats "Before" and
+"After" headings in every numbered task section, so MD024 is disabled here. -->
+<!-- markdownlint-disable MD024 -->
+
+## Who should read this
+
+Read this note when you import from `cmd_mox.ipc`, configure `RetryConfig`,
+construct `CallbackIPCServer` or `CallbackNamedPipeServer`, or use
+`cmd_mox.fs_retry` directly. It covers the IPC surface changes that follow
+0.3.0; the deprecated compatibility shims are removed in 0.4.0. Most test
+suites are unaffected: the supported record, replay, and controller API does
+not change.
+
+## Impact at a glance
+
+| Priority           | Area                            | What to do                                                                                                                             |
+| ------------------ | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Required if called | `cmd_mox.ipc.models`            | Import the four classes from `cmd_mox.ipc`; the module warns and is removed in 0.4.0.                                                  |
+| Required if called | `RetryConfig(retries=...)`      | Pass `attempts=`; the `retries` keyword and property warn and are removed in 0.4.0.                                                    |
+| Required if called | `RetryConfig.validate()`        | Stop calling it; construction validates, and the client checks the timeout once per request.                                           |
+| Required if called | Retry helpers and constants     | Stop importing `retry_with_backoff`, `RetryStrategy`, `calculate_retry_delay`, or the `DEFAULT_CONNECT_*` and `MIN_RETRY_SLEEP` names. |
+| Required if called | `TimeoutConfig` and `timeouts=` | Pass `timeout=` and `accept_timeout=` keyword arguments to every server constructor.                                                   |
+| Required if called | `cmd_mox.fs_retry.RetryConfig`  | Rename it to `RemovalRetryPolicy`; no compatibility alias remains.                                                                     |
+| Required if called | `cmd_mox.ipc.random`            | Import the standard-library `random` module directly when you need it.                                                                 |
+| Review if enabled  | Frozen `RetryConfig`            | Stop mutating a configuration after construction; assignment now raises `FrozenInstanceError`.                                         |
+| Review if enabled  | `PipeReadResult`                | Rename any use to `_PipeReadResult`; the type was never exported and is now private.                                                   |
+
+_Table 1: Obligations when adopting the new IPC surface._
+
+## 1. Import domain values from cmd_mox.ipc
+
+### Before
+
+```python
+from cmd_mox.ipc.models import Invocation, Response
+```
+
+### After
+
+```python
+from cmd_mox.ipc import Invocation, Response
+```
+
+Importing `cmd_mox.ipc.models` raises a `DeprecationWarning` that names this
+replacement and its removal in 0.4.0.
+
+## 2. Rename RetryConfig's retries keyword to attempts
+
+### Before
+
+```python
+from cmd_mox.ipc import RetryConfig
+
+config = RetryConfig(retries=4, backoff=0.1)
+assert config.retries == 4
+```
+
+### After
+
+```python
+from cmd_mox.ipc import RetryConfig
+
+config = RetryConfig(attempts=4, backoff=0.1)
+assert config.attempts == 4
+```
+
+`attempts` keeps the old meaning: the total number of calls, not the number of
+retries after the first failure. Positional construction is unchanged:
+`RetryConfig(4, 0.1, 0.2)`. The configuration is frozen, so build a new value
+instead of assigning to a field.
+
+## 3. Configure callback servers with scalar timeouts
+
+### Before
+
+```python
+from cmd_mox.ipc import CallbackIPCServer, TimeoutConfig
+
+server = CallbackIPCServer(
+    path,
+    handler,
+    passthrough_handler,
+    timeouts=TimeoutConfig(timeout=10.0, accept_timeout=1.0),
+)
+```
+
+### After
+
+```python
+from cmd_mox.ipc import CallbackIPCServer
+
+server = CallbackIPCServer(
+    path,
+    handler,
+    passthrough_handler,
+    timeout=10.0,
+    accept_timeout=1.0,
+)
+```
+
+`IPCServer`, `NamedPipeServer`, and their callback variants now all accept the
+same `timeout` and `accept_timeout` keywords, so one spelling covers every
+transport. Validation happens once in the base server.
+
+## 4. Rename the filesystem removal policy
+
+### Before
+
+```python
+from cmd_mox.fs_retry import RetryConfig
+
+removal = RetryConfig(max_attempts=3, retry_delay=0.5)
+```
+
+### After
+
+```python
+from cmd_mox.fs_retry import RemovalRetryPolicy
+
+removal = RemovalRetryPolicy(max_attempts=3, retry_delay=0.5)
+```
+
+The policy had no relation to the IPC connection policy beyond its name.
+
+## 5. Stop using the private retry helpers
+
+### Before
+
+```python
+from cmd_mox.ipc import retry_with_backoff
+```
+
+### After
+
+```python
+from cmd_mox.ipc import RetryConfig, invoke_server
+
+response = invoke_server(
+    invocation,
+    timeout=5.0,
+    retry_config=RetryConfig(attempts=3),
+)
+```
+
+The retry loop is an implementation detail of the client.
+
+## What does not need to change
+
+- `cmd_mox.ipc` still exports `CallbackIPCServer`, `CallbackNamedPipeServer`,
+  `IPCHandlers`, `IPCServer`, `Invocation`, `KIND_INVOCATION`,
+  `KIND_PASSTHROUGH_RESULT`, `MESSAGE_KINDS`, `NamedPipeServer`,
+  `PassthroughRequest`, `PassthroughResult`, `Response`, `RetryConfig`,
+  `invoke_server`, and `report_passthrough_result`.
+- Retry defaults are unchanged: three attempts, a 0.05-second base backoff, and
+  0.2 jitter.
+- `Win32FileProtocol`, `PyWinTypesProtocol`, and `PyWinErrorProtocol` keep
+  their public names and meaning.
+- The private deadline module is now `cmd_mox.ipc.deadline`; the functions it
+  exposes keep their names and behaviour.
+- Message kinds, wire payloads, server behaviour, and the record, replay, and
+  controller APIs are unchanged.
+
+## Migration checklist
+
+- [ ] Replace `cmd_mox.ipc.models` imports with `cmd_mox.ipc`.
+- [ ] Rename every `RetryConfig(retries=...)` keyword to `attempts=`.
+- [ ] Remove calls to `RetryConfig.validate()`.
+- [ ] Stop importing retry helpers and constants from `cmd_mox.ipc`.
+- [ ] Replace `timeouts=TimeoutConfig(...)` with scalar keywords.
+- [ ] Rename `cmd_mox.fs_retry.RetryConfig` to `RemovalRetryPolicy`.
+- [ ] Confirm no code mutates a `RetryConfig` after construction.
+- [ ] Replace any use of the exported `cmd_mox.ipc.random` with a direct
+  `random` import.
+
+## Common errors and fixes
+
+- **Error:**
+
+  ```text
+  DeprecationWarning: cmd_mox.ipc.models is deprecated; import Invocation,
+  PassthroughRequest, PassthroughResult, and Response from cmd_mox.ipc
+  instead. The module will be removed in 0.4.0.
+  ```
+
+  - **Fix:** Import the classes from `cmd_mox.ipc`.
+- **Error:** `dataclasses.FrozenInstanceError`
+  - **Fix:** Construct a new `RetryConfig` instead of assigning to it.
+- **Error:** `TypeError: RetryConfig() accepts either 'attempts' or the
+  deprecated 'retries', not both`
+  - **Fix:** Pass only `attempts`.
+- **Error:** `TypeError: __init__() got an unexpected keyword argument
+  'timeouts'`
+  - **Fix:** Pass `timeout=` and `accept_timeout=` instead.
+- **Error:** `ImportError: cannot import name 'retry_with_backoff' from
+  'cmd_mox.ipc'`
+  - **Fix:** Remove the import; use `RetryConfig` with the client entry points.

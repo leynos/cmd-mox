@@ -46,7 +46,7 @@ def test_connect_pipe_with_retries_eventually_succeeds(
         pathlib.Path("pipe"),
         _ConnectionContext(
             timeout=0.1,
-            retry_config=RetryConfig(retries=3, backoff=0.0, jitter=0.0),
+            retry_config=RetryConfig(attempts=3, backoff=0.0, jitter=0.0),
         ),
     )
 
@@ -70,7 +70,7 @@ def test_connect_pipe_with_retries_raises_after_non_retryable_error(
             pathlib.Path("pipe"),
             _ConnectionContext(
                 timeout=0.1,
-                retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+                retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
             ),
         )
 
@@ -206,7 +206,7 @@ def test_connect_pipe_with_retries_retries_busy_and_missing_pipes(
         "pipe",
         _ConnectionContext(
             timeout=1.0,
-            retry_config=RetryConfig(retries=3, backoff=0.05, jitter=0.0),
+            retry_config=RetryConfig(attempts=3, backoff=0.05, jitter=0.0),
         ),
     )
 
@@ -229,7 +229,7 @@ def test_connect_pipe_with_retries_converts_a_path_like_to_its_string(
         pipe_path,
         _ConnectionContext(
             timeout=1.0,
-            retry_config=RetryConfig(retries=1, backoff=0.0, jitter=0.0),
+            retry_config=RetryConfig(attempts=1, backoff=0.0, jitter=0.0),
         ),
     )
 
@@ -269,7 +269,7 @@ def test_connect_pipe_with_retries_uses_the_deadline_it_was_given(
         "pipe",
         _ConnectionContext(
             timeout=1.0,
-            retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+            retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
             deadline=context,
         ),
         deadline=explicit,
@@ -297,7 +297,7 @@ def test_connect_pipe_with_retries_rejects_an_expired_zero_deadline(
             "pipe",
             _ConnectionContext(
                 timeout=1.0,
-                retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+                retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
                 deadline=0.0,
             ),
         )
@@ -329,7 +329,7 @@ def test_connect_pipe_with_retries_checks_the_budget_before_each_open(
             "pipe",
             _ConnectionContext(
                 timeout=1.0,
-                retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+                retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
                 deadline=5.0,
             ),
         )
@@ -358,7 +358,7 @@ def test_connect_pipe_with_retries_propagates_non_retryable_errors(
             "pipe",
             _ConnectionContext(
                 timeout=1.0,
-                retry_config=RetryConfig(retries=3, backoff=0.05, jitter=0.0),
+                retry_config=RetryConfig(attempts=3, backoff=0.05, jitter=0.0),
             ),
         )
 
@@ -382,7 +382,7 @@ def test_connect_pipe_with_retries_raises_the_last_busy_error_after_exhaustion(
             "pipe",
             _ConnectionContext(
                 timeout=1.0,
-                retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+                retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
             ),
         )
 
@@ -404,7 +404,7 @@ def test_connect_pipe_with_retries_uses_linear_zero_jitter_backoff(
         "pipe",
         _ConnectionContext(
             timeout=10.0,
-            retry_config=RetryConfig(retries=3, backoff=0.05, jitter=0.0),
+            retry_config=RetryConfig(attempts=3, backoff=0.05, jitter=0.0),
         ),
     )
 
@@ -427,7 +427,7 @@ def test_connect_pipe_with_retries_emits_named_pipe_retry_events(
             "pipe",
             _ConnectionContext(
                 timeout=1.0,
-                retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+                retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
             ),
         )
 

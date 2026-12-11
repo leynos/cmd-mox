@@ -16,7 +16,7 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.ipc import _deadline, _named_pipe_reply, _observability, named_pipe
+from cmd_mox.ipc import _named_pipe_reply, _observability, deadline, named_pipe
 from cmd_mox.ipc._server_core import _RequestResult
 from cmd_mox.ipc.windows import (
     ERROR_BROKEN_PIPE,
@@ -331,7 +331,7 @@ def test_a_budget_spent_during_dispatch_withholds_the_reply(
     monkeypatch.setattr(
         named_pipe,
         "compute_deadline",
-        lambda timeout: _deadline.compute_deadline(timeout, clock=clock),
+        lambda timeout: deadline.compute_deadline(timeout, clock=clock),
     )
 
     with _observability.capture_events() as events:
@@ -527,7 +527,7 @@ def test_a_capped_reply_wait_rechecks_the_deadline_before_cancelling() -> None:
 
     delivery._await(object(), object(), object(), time.monotonic() + 1e9)
 
-    assert waits == [_deadline.MAX_FINITE_WAIT_MS] * 2, (
+    assert waits == [deadline.MAX_FINITE_WAIT_MS] * 2, (
         "the capped slices did not use the largest finite wait"
     )
     assert not cancels, "the pending write was cancelled with budget remaining"

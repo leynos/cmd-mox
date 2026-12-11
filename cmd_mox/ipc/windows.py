@@ -51,7 +51,7 @@ type PipeChunkReader = cabc.Callable[[int], tuple[int, bytes]]
 #: One chunk read outcome: ``(status, data)``, or ``None`` once the peer has
 #: disconnected. Private to :func:`_read_pipe_chunk`; not part of the public
 #: surface.
-type PipeReadResult = tuple[int, bytes] | None
+type _PipeReadResult = tuple[int, bytes] | None
 
 WINDOWS_PIPE_PREFIX: typ.Final[str] = r"\\.\pipe\cmdmox-"
 PIPE_CHUNK_SIZE: typ.Final[int] = DEFAULT_READ_CHUNK_SIZE
@@ -87,19 +87,19 @@ class PipeMessageTooLargeError(MessageTooLargeError):
     _message_prefix: typ.ClassVar[str] = "named pipe message"
 
 
-class _PyWinError(Exception):
+class PyWinErrorProtocol(Exception):  # ruff: ignore[error-suffix-on-exception-name] - the Protocol suffix names the pywin32 error interface that test doubles model; it is never raised by production code
     """Minimal pywin32 error interface for type checking."""
 
     winerror: int
 
 
-class _PyWinTypes(typ.Protocol):
+class PyWinTypesProtocol(typ.Protocol):
     """Interface capturing pywintypes' error attribute."""
 
-    error: type[_PyWinError]
+    error: type[PyWinErrorProtocol]
 
 
-class _Win32File(typ.Protocol):
+class Win32FileProtocol(typ.Protocol):
     """Subset of win32file methods used by IPC helpers."""
 
     def ReadFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
@@ -139,11 +139,6 @@ class _Win32File(typ.Protocol):
         self, handle: object, overlapped: object
     ) -> None:
         """Cancel the pending overlapped operation on the handle."""
-
-
-Win32FileProtocol = _Win32File
-PyWinTypesProtocol = _PyWinTypes
-PyWinErrorProtocol = _PyWinError
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -546,12 +541,12 @@ def _read_pipe_chunk(
     chunk_size: int,
     *,
     pywintypes: PyWinTypesProtocol,
-) -> PipeReadResult:
+) -> _PipeReadResult:
     """Read one pipe chunk and handle peer disconnection.
 
     Returns
     -------
-    PipeReadResult
+    _PipeReadResult
         The ``(status, data)`` pair, or ``None`` when the peer disconnected.
     """
     try:

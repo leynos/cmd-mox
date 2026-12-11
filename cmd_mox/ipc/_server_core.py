@@ -187,57 +187,6 @@ class IPCHandlers:
     passthrough_handler: cabc.Callable[[PassthroughResult], Response] | None = None
 
 
-@dc.dataclass(slots=True)
-class TimeoutConfig:
-    """Timeout configuration forwarded by :class:`CallbackIPCServer`.
-
-    Attributes
-    ----------
-    timeout:
-        Per-connection budget in seconds, shared by a connection's request
-        read and its reply delivery.
-    accept_timeout:
-        The accept loop's poll interval in seconds; it never limits how long a
-        client may take to connect. On Unix it also bounds how long an idle
-        ``stop()`` takes, so a larger value shuts down more slowly. On Windows
-        ``stop()`` signals the accept wait directly, so the interval does not
-        delay shutdown there. ``None`` derives it from ``timeout``.
-    """
-
-    timeout: float = 5.0
-    accept_timeout: float | None = None
-
-    def __post_init__(self) -> None:
-        """Validate timeout values to catch misconfiguration early."""
-        validate_positive_finite_timeout(self.timeout)
-        validate_accept_timeout(self.accept_timeout)
-
-
-def _callback_wiring(
-    handler: cabc.Callable[[Invocation], Response],
-    passthrough_handler: cabc.Callable[[PassthroughResult], Response],
-    timeouts: TimeoutConfig | None,
-) -> tuple[float, float | None, IPCHandlers]:
-    """Derive the base-server arguments from a callback server's inputs.
-
-    The Unix and named-pipe callback helpers are both thin adapters that pair
-    two handlers into :class:`IPCHandlers` and flatten :class:`TimeoutConfig`
-    into the base constructor's keyword arguments, so the flattening lives
-    here rather than being restated by each transport.
-
-    Returns
-    -------
-    tuple[float, float | None, IPCHandlers]
-        Connection timeout, accept timeout, and the paired handlers.
-    """
-    bindings = timeouts or TimeoutConfig()
-    return (
-        bindings.timeout,
-        bindings.accept_timeout,
-        IPCHandlers(handler=handler, passthrough_handler=passthrough_handler),
-    )
-
-
 class _BaseIPCServer[BackendT](_ServerLifecycle[BackendT]):
     """Shared handler wiring for IPC transports."""
 
@@ -354,23 +303,33 @@ class _CallbackServerBase[BackendT](_BaseIPCServer[BackendT]):
     instead of being restated by each transport.
     """
 
-    def __init__(
+    # The two callbacks and two timeout keywords are the adapter's contract
+    # and are forwarded unchanged to the base constructor; grouping them into
+    # a parameter object would fragment every caller's construction site.
+    # @codescene(disable:"Excess Number of Function Arguments") 2026-12-11
+    def __init__(  # ruff: ignore[too-many-arguments] - the adapter mirrors the base server's surface: two callbacks plus its two timeout keywords
         self,
         socket_path: Path,
         handler: cabc.Callable[[Invocation], Response],
         passthrough_handler: cabc.Callable[[PassthroughResult], Response],
         *,
-        timeouts: TimeoutConfig | None = None,
+        timeout: float = 5.0,
+        accept_timeout: float | None = None,
     ) -> None:
-        """Initialise a callback-driven IPC server."""
-        timeout, accept_timeout, handlers = _callback_wiring(
-            handler, passthrough_handler, timeouts
-        )
+        """Initialise a callback-driven IPC server.
+
+        The timeouts are the base server's own keywords; validation happens
+        once in :meth:`_BaseIPCServer.__init__` after each transport has run
+        its platform guard.
+        """
         super().__init__(
             socket_path,
             timeout=timeout,
             accept_timeout=accept_timeout,
-            handlers=handlers,
+            handlers=IPCHandlers(
+                handler=handler,
+                passthrough_handler=passthrough_handler,
+            ),
         )
 
 

@@ -11,11 +11,10 @@ import typing as typ
 import pytest
 
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
-from cmd_mox.ipc import _client_events, _observability, wire
+from cmd_mox.ipc import Response, _client_events, _observability, wire
 from cmd_mox.ipc import client as ipc_client
 from cmd_mox.ipc._limits import MessageTooLargeError
 from cmd_mox.ipc.client import RetryConfig, _ConnectionContext
-from cmd_mox.ipc.models import Response
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -27,7 +26,7 @@ def _context(
     """Build a valid connection context for transport tests."""
     return _ConnectionContext(
         timeout=timeout,
-        retry_config=RetryConfig(retries=1, backoff=0.0, jitter=0.0),
+        retry_config=RetryConfig(attempts=1, backoff=0.0, jitter=0.0),
         correlation_id="corr-1",
         deadline=deadline,
     )

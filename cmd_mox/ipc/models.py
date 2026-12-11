@@ -1,9 +1,19 @@
-"""Compatibility re-exports for the former IPC model module.
+"""Deprecated compatibility re-exports for the former IPC model module.
 
-Existing imports from this module resolve to the values in
-:mod:`cmd_mox.domain`; new code may import those values there directly.
+Import the four domain values from :mod:`cmd_mox.ipc` instead. This module is
+retained only for existing callers and will be removed in 0.4.0.
 """
 
+import warnings
+
 from cmd_mox.domain import Invocation, PassthroughRequest, PassthroughResult, Response
+
+warnings.warn(
+    "cmd_mox.ipc.models is deprecated; import Invocation, PassthroughRequest, "
+    "PassthroughResult, and Response from cmd_mox.ipc instead. The module will "
+    "be removed in 0.4.0.",
+    DeprecationWarning,
+    stacklevel=2,
+)
 
 __all__ = ["Invocation", "PassthroughRequest", "PassthroughResult", "Response"]

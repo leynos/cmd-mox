@@ -24,9 +24,8 @@ from cmd_mox.environment import (
     CMOX_IPC_TIMEOUT_ENV,
     temporary_env,
 )
-from cmd_mox.ipc import _observability
-from cmd_mox.ipc._server_core import TimeoutConfig, _encode_response
-from cmd_mox.ipc.models import Invocation, PassthroughResult, Response
+from cmd_mox.ipc import Invocation, PassthroughResult, Response, _observability
+from cmd_mox.ipc._server_core import _encode_response
 from cmd_mox.ipc.server import CallbackIPCServer
 from cmd_mox.ipc.wire import response_from_payload
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
@@ -548,7 +547,7 @@ def test_shim_stdin_and_ipc_draw_on_the_same_budget(
             socket_path,
             handler,
             _reject_passthrough,
-            timeouts=TimeoutConfig(timeout=_SHARED_BUDGET_SECONDS),
+            timeout=_SHARED_BUDGET_SECONDS,
         ):
             assert env.shim_dir is not None, "Assertion failed"
             create_shims(env.shim_dir, ["shared-budget"])
@@ -595,7 +594,7 @@ def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() ->
             socket_path,
             handler,
             _reject_passthrough,
-            timeouts=TimeoutConfig(timeout=_STALLED_BUDGET_SECONDS),
+            timeout=_STALLED_BUDGET_SECONDS,
         ):
             create_shims(env.shim_dir, ["committed"])
             results = [
@@ -646,7 +645,8 @@ def test_idle_stop_latency_follows_the_configured_accept_interval(
         short_unix_socket_path,
         lambda _invocation: Response(),
         _reject_passthrough,
-        timeouts=TimeoutConfig(timeout=10.0, accept_timeout=1.0),
+        timeout=10.0,
+        accept_timeout=1.0,
     )
     server.start()
     time.sleep(0.2)

@@ -462,7 +462,10 @@ members = ["cmd_mox/verifiers.py", "cmd_mox/_diagnostic_format.py"]
 reason = "nose matches the import prelude the two modules must share: __future__ annotations, the collections.abc and typing aliases, defaultdict and indent, plus the private formatting names verifiers imports from _diagnostic_format. An import statement has no behaviour to share, and there is nowhere else to put it that does not move the dependency into a third module. Both fragments are reported unnamed, so the keys are path-only and also cover any future family contained entirely within these two files."
 [[tool.duplication_gate.allow]]
 members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/_named_pipe_reply.py"]
-reason = "The adapter from wait_with_budget to each transport is intentionally parallel: the request read raises PipeReadCancelled with a timed_out flag, while reply delivery cancels the overlapped write and raises TimeoutError. Extracting it would need injected cancel and error-factory callbacks that obscure both outcomes; the shared wait, recheck, and finite-cap policy already lives in _deadline.wait_with_budget."
+reason = "The adapter from wait_with_budget to each transport is intentionally parallel: the request read raises PipeReadCancelled with a timed_out flag, while reply delivery cancels the overlapped write and raises TimeoutError. Extracting it would need injected cancel and error-factory callbacks that obscure both outcomes; the shared wait, recheck, and finite-cap policy already lives in deadline.wait_with_budget."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/server.py"]
+reason = "Both callback transports must import the same four symbols from _server_core: IPCHandlers, _BaseIPCServer, _CallbackServerBase, and _request_pipeline. The matching text is a dictated import prelude, not duplicated logic, and moving it into a third module would only restate the imports both transports already require. The keys are path-only because nose reports the fragment unnamed."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"

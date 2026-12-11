@@ -15,7 +15,8 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.ipc import _deadline, client
+from cmd_mox.ipc import client
+from cmd_mox.ipc import deadline as deadline_module
 from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 from tests._ipc_client_fakes import (
     _SAFETY_TIMEOUT,
@@ -256,12 +257,12 @@ def test_run_blocking_io_accepts_a_result_only_while_the_budget_remains(
     monkeypatch.setattr(
         client,
         "remaining",
-        functools.partial(_deadline.remaining, clock=clock),
+        functools.partial(deadline_module.remaining, clock=clock),
     )
     monkeypatch.setattr(
         client,
         "remaining_or_none",
-        functools.partial(_deadline.remaining_or_none, clock=clock),
+        functools.partial(deadline_module.remaining_or_none, clock=clock),
     )
 
     def finish() -> None:
@@ -310,12 +311,12 @@ def test_run_blocking_io_cancels_a_worker_that_outlives_the_deadline(
     """
     clock = _FakeClock(time.monotonic())
     monkeypatch.setattr(
-        client, "remaining", functools.partial(_deadline.remaining, clock=clock)
+        client, "remaining", functools.partial(deadline_module.remaining, clock=clock)
     )
     monkeypatch.setattr(
         client,
         "remaining_or_none",
-        functools.partial(_deadline.remaining_or_none, clock=clock),
+        functools.partial(deadline_module.remaining_or_none, clock=clock),
     )
     monkeypatch.setattr(client, "IO_CANCEL_GRACE", 0.01)
     worker = _ControlledWorker(exits_on_cancel=True)
@@ -356,12 +357,12 @@ def test_run_blocking_io_joins_with_the_budget_left_after_startup(
     """
     clock = _FakeClock(time.monotonic())
     monkeypatch.setattr(
-        client, "remaining", functools.partial(_deadline.remaining, clock=clock)
+        client, "remaining", functools.partial(deadline_module.remaining, clock=clock)
     )
     monkeypatch.setattr(
         client,
         "remaining_or_none",
-        functools.partial(_deadline.remaining_or_none, clock=clock),
+        functools.partial(deadline_module.remaining_or_none, clock=clock),
     )
     monkeypatch.setattr(client, "IO_CANCEL_GRACE", 0.01)
     worker = _ControlledWorker(exits_on_cancel=True)

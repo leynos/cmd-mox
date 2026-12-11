@@ -901,20 +901,19 @@ JSON messages are dispatched by their `kind` field to `Invocation` or
 timeouts (default: 5.0s). Callers can pass an `IPCHandlers` dataclass to
 provide invocation and passthrough callbacks when constructing the server for
 simple composition. Subclassing remains supported when custom behaviour
-requires overriding the public handler hooks. The `CallbackIPCServer`
-compatibility wrapper forwards a `TimeoutConfig` dataclass, so callers can
-continue to customize the per-connection budget and the accept-loop poll
-interval without exceeding the four-argument limit. On Windows hosts the
-controller constructs a `NamedPipeServer`, which shares the same handler
-plumbing but uses `win32pipe`/ `win32file` (via `pywin32`) to host a duplex
-named pipe that mirrors the Unix socket behaviour. The named pipe name is
-derived from the logical socket path, so shims can keep filtering the shim
-directory out of ``PATH`` without needing Windows-specific logic. The server
-attaches the corresponding response data (`stdout`, `stderr`, `exit_code`) to
-the `Invocation` before appending it to the journal. On Unix systems the server
-cleans up the socket on shutdown to prevent stale sockets from interfering with
-subsequent tests, while the Windows transport simply closes the pipe handles.
-The timeout is configurable via :data:
+requires overriding the public handler hooks. The `CallbackIPCServer` wrapper
+takes keyword-only `timeout` and `accept_timeout` arguments, so callers can
+customize the per-connection budget and the accept-loop poll interval without
+exceeding the four-argument limit. On Windows hosts the controller constructs a
+`NamedPipeServer`, which shares the same handler plumbing but uses `win32pipe`/
+`win32file` (via `pywin32`) to host a duplex named pipe that mirrors the Unix
+socket behaviour. The named pipe name is derived from the logical socket path,
+so shims can keep filtering the shim directory out of ``PATH`` without needing
+Windows-specific logic. The server attaches the corresponding response data
+(`stdout`, `stderr`, `exit_code`) to the `Invocation` before appending it to
+the journal. On Unix systems the server cleans up the socket on shutdown to
+prevent stale sockets from interfering with subsequent tests, while the Windows
+transport simply closes the pipe handles. The timeout is configurable via :data:
 `cmd_mox.environment.CMOX_IPC_TIMEOUT_ENV` (seconds).
 
 The named-pipe server transport is split along a port and adapter boundary.
@@ -1170,10 +1169,10 @@ thread, the server polls for the socket path using an exponential backoff to
 ensure it appears before clients connect. On the client side, `invoke_server()`
 retries connection attempts with a linear backoff and small jitter to avoid
 retry storms and transparently switches to a Windows named pipe when
-``os.name == 'nt'``. Retry behaviour is configured via the `RetryConfig`
-dataclass, which groups the retry count, backoff, and jitter parameters. The
-Unix socket and named pipe clients both delegate to a shared
-`retry_with_backoff` helper so jitter bounds, logging, and retry calculations
+``os.name == 'nt'``. Retry behaviour is configured via the frozen `RetryConfig`
+dataclass, which groups the attempt count (`attempts`), backoff, and jitter
+parameters. The Unix socket and named pipe clients both delegate to a shared
+`_retry_with_backoff` helper so jitter bounds, logging, and retry calculations
 are tuned in one place rather than duplicated across transports. The client
 then validates that the server's reply is valid JSON, raising a `RuntimeError`
 if decoding fails. These safeguards make the IPC bus robust on slower or

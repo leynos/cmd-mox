@@ -1,4 +1,11 @@
 # serializer version: 1
+# name: test_importing_models_warns_with_the_removal_version
+  '''
+  DeprecationWarning
+  cmd_mox.ipc.models is deprecated; import Invocation, PassthroughRequest, PassthroughResult, and Response from cmd_mox.ipc instead. The module will be removed in 0.4.0.
+  
+  '''
+# ---
 # name: test_invocation_to_payload_round_trip
   dict({
     'args': list([

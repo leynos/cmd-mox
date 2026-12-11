@@ -175,22 +175,22 @@ def _validate_int_minimum(value: int, *, name: str, minimum: int) -> None:
         raise ValueError(msg)
 
 
-def validate_retry_attempts(retries: int) -> None:
+def validate_retry_attempts(attempts: int) -> None:
     """Ensure retry attempt counts are sensible.
 
     Parameters
     ----------
-    retries : int
+    attempts : int
         Number of connection attempts to permit.
 
     Raises
     ------
     TypeError
-        If *retries* is not an integer.
+        If *attempts* is not an integer.
     ValueError
-        If *retries* is less than one.
+        If *attempts* is less than one.
     """  # ruff: ignore[docstring-extraneous-exception] - _validate_int_minimum raises these caller-visible failures
-    _validate_int_minimum(retries, name="retries", minimum=1)
+    _validate_int_minimum(attempts, name="attempts", minimum=1)
 
 
 def validate_expectation_count(count: int) -> None:

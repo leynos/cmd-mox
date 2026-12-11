@@ -85,6 +85,33 @@ def compute_deadline(
     return _monotonic(clock)() + timeout
 
 
+def resolve_deadline(
+    timeout: float,
+    *,
+    deadline: float | None = None,
+    fallback: float | None = None,
+    compute: cabc.Callable[[float], float] = compute_deadline,
+) -> float:
+    """Return the absolute deadline an operation should share.
+
+    An explicit *deadline* wins, then *fallback* (typically a context's shared
+    deadline), then one computed *timeout* seconds from now. *compute* builds
+    the fresh deadline, so a caller can keep its own injectable clock seam.
+    The caller decides when to check the returned budget, because a transport
+    may still need to prepare work that the shared deadline should cover.
+
+    Returns
+    -------
+    float
+        The resolved deadline on the monotonic clock.
+    """
+    if deadline is not None:
+        return deadline
+    if fallback is not None:
+        return fallback
+    return compute(timeout)
+
+
 def remaining(
     deadline: float,
     *,
@@ -248,6 +275,7 @@ __all__ = [
     "remaining",
     "remaining_ms",
     "remaining_or_none",
+    "resolve_deadline",
     "timeout_ms",
     "wait_with_budget",
 ]

@@ -263,7 +263,7 @@ replaces. A symlinked parent directory is unaffected.
 On Windows, `os.replace` fails with `PermissionError` while another process
 holds the target open without delete sharing, which antivirus scanners,
 indexers, and parallel test workers commonly do. The helper retries only that
-error, with `RetryConfig(max_attempts=5, retry_delay=0.05)` from
+error, with `RemovalRetryPolicy(max_attempts=5, retry_delay=0.05)` from
 `cmd_mox.fs_retry`. POSIX has no such failure, so it does not retry.
 
 A hard kill after the temporary file is closed but before the rename leaves one

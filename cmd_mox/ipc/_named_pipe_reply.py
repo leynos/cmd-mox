@@ -23,7 +23,7 @@ import functools
 import time
 import typing as typ
 
-from ._deadline import TIMEOUT_MESSAGE, remaining, wait_with_budget
+from .deadline import TIMEOUT_MESSAGE, remaining, wait_with_budget
 from .windows import (
     ERROR_BROKEN_PIPE,
     ERROR_IO_PENDING,

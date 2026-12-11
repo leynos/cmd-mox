@@ -85,7 +85,7 @@ def test_retry_unlink_retries_then_succeeds(
     monkeypatch.setattr(fs_retry.time, "sleep", sleeps.append)
 
     fs_retry.retry_unlink(
-        target, config=fs_retry.RetryConfig(max_attempts=4, retry_delay=0.25)
+        target, config=fs_retry.RemovalRetryPolicy(max_attempts=4, retry_delay=0.25)
     )
 
     assert attempts["count"] == 3
@@ -114,7 +114,7 @@ def test_retry_unlink_raises_after_attempts(
     with pytest.raises(FileExistsError, match="Could not remove"):
         fs_retry.retry_unlink(
             target,
-            config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.01),
+            config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0.01),
             exc_factory=build_error,
         )
 
@@ -139,7 +139,7 @@ def test_retry_unlink_propagates_original_exception(
     with pytest.raises(PermissionError) as raised:
         fs_retry.retry_unlink(
             target,
-            config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0),
+            config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0),
         )
 
     assert len(produced) == 2, "both configured attempts should run"
@@ -150,7 +150,7 @@ def test_retry_unlink_removes_dangling_symlink(dangling_symlink: Path) -> None:
     """A dangling symlink is removed as a link, not treated as already gone."""
     fs_retry.retry_unlink(
         dangling_symlink,
-        config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0),
+        config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0),
     )
 
     assert not os.path.lexists(dangling_symlink), "dangling link should be removed"
@@ -185,7 +185,7 @@ def test_retry_unlink_missing_between_checks(
     monkeypatch.setattr(Path, "unlink", remove_then_raise)
 
     fs_retry.retry_unlink(
-        target, config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0)
+        target, config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0)
     )
 
     assert not target.exists(), "vanished file should not be recreated"
@@ -203,9 +203,9 @@ def test_retry_unlink_missing_between_checks(
 def test_retry_config_validation(
     max_attempts: int, retry_delay: float, error_msg: str
 ) -> None:
-    """RetryConfig should validate inputs to avoid silent misconfigurations."""
+    """RemovalRetryPolicy should validate inputs to avoid silent misconfigurations."""
     with pytest.raises(ValueError, match=error_msg):
-        fs_retry.RetryConfig(max_attempts=max_attempts, retry_delay=retry_delay)
+        fs_retry.RemovalRetryPolicy(max_attempts=max_attempts, retry_delay=retry_delay)
 
 
 def test_robust_rmtree_treats_missing_path_as_success(
@@ -227,7 +227,7 @@ def test_robust_rmtree_treats_missing_path_as_success(
     monkeypatch.setattr(fs_retry.shutil, "rmtree", remove_then_complain)
 
     fs_retry.robust_rmtree(
-        target, config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0)
+        target, config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0)
     )
     assert not target.exists()
 
@@ -251,7 +251,7 @@ def test_robust_rmtree_treats_vanished_path_as_success(
     monkeypatch.setattr(fs_retry.shutil, "rmtree", remove_then_deny)
 
     fs_retry.robust_rmtree(
-        target, config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0)
+        target, config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0)
     )
 
     assert not os.path.lexists(target), "vanished path should not be reported"
@@ -261,7 +261,7 @@ def test_robust_rmtree_removes_dangling_symlink(dangling_symlink: Path) -> None:
     """A dangling root symlink is unlinked instead of being treated as absent."""
     fs_retry.robust_rmtree(
         dangling_symlink,
-        config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0),
+        config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0),
     )
 
     assert not os.path.lexists(dangling_symlink), "dangling link should be removed"
@@ -277,7 +277,7 @@ def test_robust_rmtree_refuses_intact_directory_symlink(tmp_path: Path) -> None:
 
     with pytest.raises(fs_retry.RobustRmtreeError):
         fs_retry.robust_rmtree(
-            link, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+            link, config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0)
         )
 
     assert link.is_symlink(), "the root symlink should remain in place"
@@ -335,7 +335,7 @@ def test_windows_permission_error_repairs_and_removes_entry(
     monkeypatch.setattr(fs_retry.shutil, "rmtree", fake_rmtree)
 
     fs_retry.robust_rmtree(
-        target, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+        target, config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0)
     )
 
     assert events == [
@@ -451,7 +451,7 @@ def test_retry_unlink_reports_unsearchable_parent(tmp_path: Path) -> None:
         with pytest.raises(PermissionError):
             fs_retry.retry_unlink(
                 target,
-                config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0),
+                config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0),
             )
     finally:
         parent.chmod(0o700)
@@ -486,7 +486,7 @@ def test_robust_rmtree_retries_when_presence_is_denied(
 
     with pytest.raises(fs_retry.RobustRmtreeError):
         fs_retry.robust_rmtree(
-            target, config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0)
+            target, config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0)
         )
 
     assert len(attempts) == 2, "the failure must be retried, not treated as absence"
@@ -506,7 +506,7 @@ def test_robust_rmtree_refuses_link_to_unsearchable_target(tmp_path: Path) -> No
     try:
         with pytest.raises(fs_retry.RobustRmtreeError):
             fs_retry.robust_rmtree(
-                link, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+                link, config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0)
             )
     finally:
         sealed.chmod(0o700)
@@ -542,7 +542,7 @@ def test_rmtree_wraps_chmod_failure_as_last_exception(
 
     with pytest.raises(fs_retry.RobustRmtreeError) as raised:
         fs_retry.robust_rmtree(
-            target, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+            target, config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0)
         )
 
     assert raised.value.__cause__ is chmod_error, "the chmod failure is the cause"

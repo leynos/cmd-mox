@@ -10,12 +10,12 @@ import socket
 import time
 import typing as typ
 
-from ._deadline import remaining
 from ._limits import (
     DEFAULT_READ_CHUNK_SIZE,
     MessageTooLargeError,
     ReadBounds,
 )
+from .deadline import remaining
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

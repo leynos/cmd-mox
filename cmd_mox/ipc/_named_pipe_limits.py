@@ -5,7 +5,7 @@ worker transitions through the observability seam. The concurrency and
 message-size bounds themselves are transport-neutral and live in
 :mod:`cmd_mox.ipc._limits`; they are re-exported here so existing named-pipe
 imports keep working. Deadline arithmetic lives in
-:mod:`cmd_mox.ipc._deadline` so every transport shares one contract. This
+:mod:`cmd_mox.ipc.deadline` so every transport shares one contract. This
 module deliberately imports no ``pywin32`` module, so it is importable and
 testable on any platform.
 """
@@ -17,8 +17,8 @@ import logging
 import typing as typ
 
 from . import _observability
-from ._deadline import remaining_or_none
 from ._limits import MAX_ACTIVE_CLIENTS, ClientSlot, acquire_client_slot
+from .deadline import remaining_or_none
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

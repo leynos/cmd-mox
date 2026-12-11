@@ -1187,7 +1187,7 @@ write, and read, so the three cannot each renew the full budget.
 `_connect_pipe_with_retries` and `_wait_for_pipe_availability` re-read the
 remainder before every attempt and before the fallback sleep.
 
-Every deadline contract lives in `cmd_mox/ipc/_deadline.py`: `compute_deadline`,
+Every deadline contract lives in `cmd_mox/ipc/deadline.py`: `compute_deadline`,
 `remaining`, `remaining_or_none`, `remaining_ms`, `timeout_ms` and
 `wait_with_budget`. `remaining` raises once the budget is spent, a remainder of
 exactly `0.0` counts as expired, and callers that treat an absent deadline as
@@ -1207,19 +1207,24 @@ finishes just past the deadline is reported as expired and cancelled rather
 than handed on. The named-pipe read and reply waits both go through it.
 
 Connection retries live in `cmd_mox/ipc/_retry.py`, not in either transport.
-`RetryConfig` carries `retries` (total attempts, default 3), `backoff` (default
-0.05 s, the base of the linear delay `backoff * (attempt + 1)`) and `jitter`
-(default 0.2, scaling each delay by a uniform factor in
-`[1 - jitter, 1 + jitter]`). `calculate_retry_delay` floors every delay at
-`MIN_RETRY_SLEEP` (1 ms), so a zero or tiny backoff still yields a real wait.
-`RetryStrategy` supplies the per-attempt failure hook, the predicate that can
-narrow which failures are retried, and the sleep callable that tests replace.
-`retry_with_backoff` runs the attempt callable until it returns and re-raises
-the last exception unchanged once the attempt limit is reached, so callers can
-still catch the specific error. Exhaustion costs no extra delay: the final
-failure re-raises at once rather than sleeping once more, and the error is the
-operation's own exception rather than a wrapper. Neither client re-implements
-the retry loop.
+`RetryConfig` is frozen and carries `attempts` (total attempts, default 3),
+`backoff` (default 0.05 s, the base of the linear delay
+`backoff * (attempt + 1)`) and `jitter` (default 0.2, scaling each delay by a
+uniform factor in `[1 - jitter, 1 + jitter]`). The deprecated `retries` keyword
+and property warn and are removed in 0.4.0. Construction validates the fields
+once; there is no `validate()` method, and the client validates only the
+timeout, once per request. The retry helpers are private:
+`_calculate_retry_delay` floors every delay at `_MIN_RETRY_SLEEP` (1 ms), so a
+zero or tiny backoff still yields a real wait; `_RetryStrategy` supplies the
+per-attempt failure hook, the predicate that can narrow which failures are
+retried, and the sleep callable that tests replace; `_retry_with_backoff` runs
+the attempt callable until it returns. Once the attempt limit is reached, the
+final failure re-raises at once rather than sleeping once more, and it is the
+operation's own exception rather than a wrapper, so callers can still catch the
+specific error. The client binds `cmd_mox.ipc.client.random.uniform` into those
+helpers, so tests replace that module attribute rather than the process-wide
+`random` module. The Unix socket client and the named-pipe client both call
+this helper rather than re-implementing the retry loop.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader
@@ -1254,17 +1259,17 @@ written as a single message even past `PIPE_CHUNK_SIZE`, because a client stops
 reading at the first status that is not `ERROR_MORE_DATA`.
 
 `accept_timeout` is the accept loop's poll interval on both transports.
-`TimeoutConfig` and `_BaseIPCServer` validate it with
-`validate_accept_timeout()`, which delegates the positive-finite check and
-rejects any value above `MAX_ACCEPT_TIMEOUT` (`0x7FFF_FFFF` ms, about 24.8
-days): that is the longest wait a Unix selector can represent, and the limit is
-enforced for both transports rather than leaving a value only the clamping
-Windows accept wait could take. Unix passes the interval to `serve_forever`,
-and the Windows connect wait is sliced at it and re-waits on the same pending
-`ConnectNamedPipe`. It never limits how long a client may take to connect. On
-Unix the interval also bounds how long an idle `stop()` takes to be noticed; on
-Windows `stop()` signals the accept wait's stop event, which wakes it
-immediately, so the interval does not delay shutdown there.
+`_BaseIPCServer` validates it with `validate_accept_timeout()`, which delegates
+the positive-finite check and rejects any value above `MAX_ACCEPT_TIMEOUT`
+(`0x7FFF_FFFF` ms, about 24.8 days): that is the longest wait a Unix selector
+can represent, and the limit is enforced for both transports rather than
+leaving a value only the clamping Windows accept wait could take. Unix passes
+the interval to `serve_forever`, and the Windows connect wait is sliced at it
+and re-waits on the same pending `ConnectNamedPipe`. It never limits how long a
+client may take to connect. On Unix the interval also bounds how long an idle
+`stop()` takes to be noticed; on Windows `stop()` signals the accept wait's
+stop event, which wakes it immediately, so the interval does not delay shutdown
+there.
 
 Stdin capture is bounded by `CMOX_IPC_TIMEOUT` on every platform and for every
 stream kind, and all of that logic lives in `cmd_mox._stdin_capture`. Limiting
@@ -1442,16 +1447,16 @@ they never include socket paths or exception messages.
 
 `_CallbackServerBase` in `cmd_mox/ipc/_server_core.py` owns the constructor
 signature shared by the two callback-driven transports: positional
-`socket_path`, `handler` and `passthrough_handler`, plus a keyword-only
-`timeouts`. `CallbackIPCServer` (`cmd_mox/ipc/server.py`) and
+`socket_path`, `handler` and `passthrough_handler`, plus keyword-only `timeout`
+and `accept_timeout`. `CallbackIPCServer` (`cmd_mox/ipc/server.py`) and
 `CallbackNamedPipeServer` (`cmd_mox/ipc/named_pipe.py`) each inherit from it
 and add nothing of their own; neither class defines `__init__`, so both resolve
 to `_CallbackServerBase.__init__`.
 
-`_callback_wiring`, in the same module, pairs the two callbacks into an
-`IPCHandlers` and flattens a `TimeoutConfig` into the `timeout` and
-`accept_timeout` arguments, defaulting to `TimeoutConfig()` when no
-configuration is supplied.
+The constructor pairs the two callbacks into an `IPCHandlers` and forwards the
+two timeout keywords to the base constructor. There is no separate
+`TimeoutConfig` or wiring adapter, and validation happens once in
+`_BaseIPCServer.__init__` after each transport has run its platform guard.
 
 The inherited constructor calls `super().__init__(...)`, so the next class in
 each transport's method resolution order receives the base-server arguments. For
@@ -1461,7 +1466,7 @@ defines no `__init__` of its own. For `CallbackNamedPipeServer` it is
 the pipe name before delegating. This is observable: constructing
 `CallbackNamedPipeServer` on Linux raises
 `NamedPipeServer is only available on Windows` from the `super()` call inside
-`_CallbackServerBase.__init__`.
+`_CallbackServerBase.__init__`, before the timeouts are validated.
 
 The `_stop_backend` hook takes a non-optional backend.
 `_ServerLifecycle.stop()` calls the hook only when a backend instance exists,

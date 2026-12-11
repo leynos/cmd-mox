@@ -355,7 +355,7 @@ def test_connect_retry_events_carry_correlation_and_category(
     monkeypatch.setattr(socket, "socket", _AlwaysRefusedSocket)
     context = _ConnectionContext(
         timeout=0.1,
-        retry_config=RetryConfig(retries=2, backoff=0.0, jitter=0.0),
+        retry_config=RetryConfig(attempts=2, backoff=0.0, jitter=0.0),
         correlation_id="corr-retry",
     )
 
@@ -406,7 +406,7 @@ def test_client_failure_event_records_error_category(
     """A failed request should emit an error event with a bounded category."""
     monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(tmp_path / "missing.sock"))
     invocation = Invocation(command="git", args=[], stdin="", env={})
-    retry_config = RetryConfig(retries=1, backoff=0.0, jitter=0.0)
+    retry_config = RetryConfig(attempts=1, backoff=0.0, jitter=0.0)
 
     with (
         _observability.capture_events() as events,
@@ -431,7 +431,7 @@ def test_passthrough_report_failure_emits_correlated_client_event(
         stderr="secret-stderr",
         exit_code=2,
     )
-    retry_config = RetryConfig(retries=1, backoff=0.0, jitter=0.0)
+    retry_config = RetryConfig(attempts=1, backoff=0.0, jitter=0.0)
     counters_before = _observability.counter_snapshot()
 
     with (

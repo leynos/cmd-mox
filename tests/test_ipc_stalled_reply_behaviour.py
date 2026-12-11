@@ -13,9 +13,7 @@ if typ.TYPE_CHECKING:
 
 import pytest
 
-from cmd_mox.ipc import _observability, wire
-from cmd_mox.ipc._server_core import TimeoutConfig
-from cmd_mox.ipc.models import Invocation, PassthroughResult, Response
+from cmd_mox.ipc import Invocation, PassthroughResult, Response, _observability, wire
 from cmd_mox.ipc.server import CallbackIPCServer
 
 pytestmark = [pytest.mark.requires_unix_sockets]
@@ -99,7 +97,7 @@ def test_unix_server_drops_a_reply_the_client_never_reads(
             short_unix_socket_path,
             handler,
             _reject_passthrough,
-            timeouts=TimeoutConfig(timeout=_STALLED_BUDGET_SECONDS),
+            timeout=_STALLED_BUDGET_SECONDS,
         ),
         socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client,
     ):

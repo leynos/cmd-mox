@@ -21,7 +21,6 @@ from cmd_mox.environment import (
     EnvironmentManager,
 )
 from cmd_mox.ipc import (
-    DEFAULT_CONNECT_JITTER,
     Invocation,
     IPCHandlers,
     IPCServer,
@@ -34,6 +33,7 @@ from cmd_mox.ipc import (
 )
 from cmd_mox.ipc import client as ipc_client_module
 from cmd_mox.ipc import server as _ipc_server
+from cmd_mox.ipc._retry import _DEFAULT_CONNECT_JITTER
 
 pytestmark = pytest.mark.requires_unix_sockets
 
@@ -248,9 +248,9 @@ def test_invoke_server_retries_connection_parametrized(
     try:
         # Leave room for the delayed server thread to be scheduled under xdist.
         if jitter is None:
-            retry_config = RetryConfig(retries=20, backoff=0.01)
+            retry_config = RetryConfig(attempts=20, backoff=0.01)
         else:
-            retry_config = RetryConfig(retries=20, backoff=0.01, jitter=jitter)
+            retry_config = RetryConfig(attempts=20, backoff=0.01, jitter=jitter)
         response = invoke_server(invocation, timeout=1.0, retry_config=retry_config)
         assert response.stdout == "ls"
     finally:
@@ -268,14 +268,14 @@ def test_invoke_server_exhausts_retries(
         invoke_server(
             invocation,
             timeout=0.1,
-            retry_config=RetryConfig(retries=1, backoff=0.01),
+            retry_config=RetryConfig(attempts=1, backoff=0.01),
         )
 
 
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
-        ({"retries": 0}, "retries must"),
+        ({"attempts": 0}, "attempts must"),
         ({"timeout": 0.0}, "timeout must"),
         ({"timeout": float("inf")}, "timeout must"),
         ({"backoff": -0.1}, "backoff must"),
@@ -296,15 +296,15 @@ def test_invoke_server_validates_params(
     monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(socket_path))
     invocation = Invocation(command="ls", args=[], stdin="", env={})
     timeout = kwargs.get("timeout", 1.0)
-    retries = kwargs.get("retries", 1)
+    attempts = kwargs.get("attempts", 1)
     backoff = kwargs.get("backoff", 0.0)
-    jitter = kwargs.get("jitter", DEFAULT_CONNECT_JITTER)
+    jitter = kwargs.get("jitter", _DEFAULT_CONNECT_JITTER)
     with pytest.raises(ValueError, match=match):
         invoke_server(
             invocation,
             timeout=timeout,
             retry_config=RetryConfig(
-                retries=retries,
+                attempts=attempts,
                 backoff=backoff,
                 jitter=jitter,
             ),
