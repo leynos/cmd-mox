@@ -2745,13 +2745,21 @@ compatibility with the established invocation-field schema.
 | `recordings[].exit_code`        | int     | Process exit code                           |
 | `recordings[].timestamp`        | ISO8601 | When invocation occurred                    |
 | `recordings[].duration_ms`      | int     | Real execution time                         |
-| `scrubbing_rules`               | list    | Applied sanitization rules                  |
+| `scrubbing_rules`               | list    | Rules a reporting scrubber attributed       |
 | `scrubbing_rules[].pattern`     | string  | Regex pattern to redact                     |
 | `scrubbing_rules[].replacement` | string  | Replacement text for matches                |
 | `scrubbing_rules[].applied_to`  | list    | Recording fields the rule applies to        |
 | `scrubbing_rules[].description` | string  | Optional: human-readable rule description   |
 
 _Table: Fixture schema field definitions._
+
+The `scrubbing_rules` list is populated only by a scrubber that implements
+`RuleReportingScrubber` and reports rules for a recording the session accepts.
+A plain scrubber, no scrubber, or a reporting scrubber that applied no rules
+leaves the list empty. Rules are deduplicated by value in first-seen order, and
+replay ignores the list because it describes sanitization rather than matching.
+The recorded fixture therefore states which rules were applied instead of
+merely reserving a field.
 
 #### 9.3.3 Environment Variable Subset Strategy
 
@@ -3042,13 +3050,22 @@ for the persistence contract.
 
 #### 9.5.4 Scrubber
 
-**Status:** The `Scrubber` protocol and the `ScrubbingRule` dataclass are
-implemented. The concrete rule-based `Scrubber`, its `add_rule()` method, and
-the default secret patterns are planned (roadmap §12.3.1).
+**Status:** The `Scrubber` protocol, the optional `RuleReportingScrubber`
+protocol, and the `ScrubbingRule` dataclass are implemented. A session persists
+the rules a reporting scrubber attributes to accepted recordings. The concrete
+default-pattern `Scrubber`, its `add_rule()` method, and the default secret
+patterns remain planned (roadmap §12.3.1).
 
-The `Scrubber` protocol defines the interface for sanitizing sensitive data
-from recordings before persistence. The class diagram below shows the planned
-concrete implementation:
+A scrubber that implements only `scrub()` is unchanged: the session calls it
+and the fixture's `scrubbing_rules` list stays empty. A scrubber that also
+implements `scrub_with_rules()` satisfies `RuleReportingScrubber`; it returns
+the sanitized recording and the rules it applied. The session copies each rule
+and its `applied_to` list, merges them under the lock in the same critical
+section that appends the recording, and deduplicates by value in first-seen
+order. Rules attributed to a recording that a scrubber error or a concurrent
+`finalize()` rejects are never stored. Reporting is optional, so the protocol
+extension does not change existing scrubbers. The class diagram below shows the
+planned concrete default-pattern implementation:
 
 ```mermaid
 classDiagram
@@ -3846,17 +3863,26 @@ other controller tests, so the Windows `.cmd` variant is located by the same
 classification that generates it, and both can be patched through the seams
 described in [§8.13](#813-design-decisions-for-the-platform-override).
 
-#### 9.10.6 Scrubber as Protocol
+#### 9.10.6 Scrubber as Protocol and Optional Rule Reporting
 
 **Decision:** Define `Scrubber` as a `typing.Protocol` with a single `scrub()`
-method
+method, and define `RuleReportingScrubber` as an optional protocol that extends
+it with `scrub_with_rules()`.
 
 **Rationale:**
 
 - Protocols enable structural subtyping without requiring inheritance
-- Any object with a matching `scrub()` method satisfies the type constraint
-- Keeps the 12.1 recording MVP independent of the roadmap item 12.3.1
-  scrubbing implementation
+- Any object with a matching `scrub()` method satisfies the `Scrubber` type
+  constraint, so existing scrubbers keep working
+- Rule reporting is a separate capability: only a scrubber implementing both
+  methods is treated as a `RuleReportingScrubber`, and the fixture's
+  `scrubbing_rules` list stays empty otherwise
+- Reported rules make a persisted fixture self-describing. The session copies
+  and deduplicates them in first-seen order, so later mutation of the reported
+  objects cannot change the saved metadata
+- The concrete default-pattern scrubber remains roadmap item 12.3.1; these
+  protocols only define how a caller-supplied scrubber plugs in and reports
+  what it did
 
 #### 9.10.7 Version Detection via importlib.metadata
 

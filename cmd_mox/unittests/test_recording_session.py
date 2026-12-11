@@ -11,6 +11,7 @@ import pytest
 from cmd_mox.errors import LifecycleError
 from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import FixtureFile, RecordedInvocation
+from cmd_mox.record.scrubber import RuleReportingScrubber, ScrubbingRule
 from cmd_mox.record.session import RecordingSession
 
 if typ.TYPE_CHECKING:
@@ -38,6 +39,24 @@ def _make_response(
 ) -> Response:
     """Build a ``Response`` with the given output streams and exit code."""
     return Response(stdout=stdout, stderr=stderr, exit_code=exit_code)
+
+
+class _ReportingScrubber:
+    """Scrubber double that reports the rules it applied to each recording."""
+
+    def __init__(self, *rules: ScrubbingRule) -> None:
+        """Report *rules* for every recording and redact stdout."""
+        self.rules = list(rules)
+
+    def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+        """Return the scrubbed recording without exposing the rules."""
+        return self.scrub_with_rules(recording)[0]
+
+    def scrub_with_rules(
+        self, recording: RecordedInvocation
+    ) -> tuple[RecordedInvocation, tuple[ScrubbingRule, ...]]:
+        """Redact stdout and return the snapshot of rules considered applied."""
+        return dc.replace(recording, stdout="<redacted>\n"), tuple(self.rules)
 
 
 class TestRecordingSessionLifecycle:
@@ -455,6 +474,147 @@ class TestRecordingSessionScrubber:
         assert scrubber.seen[0].env_subset == {"API_TOKEN": "tok123"}
         loaded = FixtureFile.load(path)
         assert loaded.recordings[0].env_subset == {"API_TOKEN": "<redacted>"}
+
+
+class TestRecordingSessionRuleReporting:
+    """Tests for rules reported through ``RuleReportingScrubber``."""
+
+    def test_reporting_scrubber_rules_are_persisted_and_reload(
+        self, tmp_path: Path
+    ) -> None:
+        """Reported rules survive finalize() and a load from disk."""
+        rule = ScrubbingRule(
+            pattern=r"token=\S+",
+            replacement="token=<REDACTED>",
+            applied_to=["args"],
+            description="Command-line token",
+        )
+        path = tmp_path / "fixture.json"
+        session = RecordingSession(path, scrubber=_ReportingScrubber(rule))
+        session.start()
+        session.record(_make_invocation(), _make_response())
+
+        fixture = session.finalize()
+
+        assert fixture.scrubbing_rules == [rule]
+        assert FixtureFile.load(path).scrubbing_rules == [rule]
+
+    def test_reported_rules_are_deduplicated_in_first_seen_order(
+        self, tmp_path: Path
+    ) -> None:
+        """Equal rules appear once, in the order first reported."""
+        first = ScrubbingRule(pattern="first", replacement="1")
+        second = ScrubbingRule(pattern="second", replacement="2")
+        third = ScrubbingRule(pattern="third", replacement="3")
+        scrubber = _ReportingScrubber(first, second)
+        session = RecordingSession(tmp_path / "fixture.json", scrubber=scrubber)
+        session.start()
+
+        session.record(_make_invocation(), _make_response())
+        scrubber.rules = [third, second, first]
+        session.record(_make_invocation(), _make_response())
+
+        fixture = session.finalize()
+
+        assert fixture.scrubbing_rules == [first, second, third]
+
+    def test_plain_scrubber_persists_empty_rules(self, tmp_path: Path) -> None:
+        """A scrubber without reporting leaves the rule list empty."""
+
+        class _RedactStdout:
+            """Scrubber double that redacts stdout and reports no rules."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return a copy of the recording with stdout redacted."""
+                return dc.replace(recording, stdout="<redacted>")
+
+        path = tmp_path / "fixture.json"
+        session = RecordingSession(path, scrubber=_RedactStdout())
+        session.start()
+        session.record(_make_invocation(), _make_response())
+
+        fixture = session.finalize()
+
+        assert fixture.recordings[0].stdout == "<redacted>"
+        assert fixture.scrubbing_rules == []
+        assert FixtureFile.load(path).scrubbing_rules == []
+
+    def test_failing_reporting_scrubber_discards_recording_and_rules(
+        self, tmp_path: Path
+    ) -> None:
+        """A reporting scrubber that raises stores no rule or recording."""
+
+        class _FailingScrubber:
+            """Scrubber double that fails before reporting any rules."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Raise instead of returning a scrubbed recording."""
+                msg = "scrub failed"
+                raise RuntimeError(msg)
+
+            def scrub_with_rules(
+                self, recording: RecordedInvocation
+            ) -> tuple[RecordedInvocation, tuple[ScrubbingRule, ...]]:
+                """Raise instead of returning a scrubbed recording and rules."""
+                msg = "scrub failed"
+                raise RuntimeError(msg)
+
+        session = RecordingSession(
+            tmp_path / "fixture.json", scrubber=_FailingScrubber()
+        )
+        session.start()
+
+        with pytest.raises(RuntimeError, match="scrub failed"):
+            session.record(_make_invocation(), _make_response())
+
+        fixture = session.finalize()
+
+        assert fixture.recordings == []
+        assert fixture.scrubbing_rules == []
+
+    def test_mutating_reported_rule_after_recording_does_not_change_fixture(
+        self, tmp_path: Path
+    ) -> None:
+        """The session keeps its own copy of every reported rule."""
+        rule = ScrubbingRule(
+            pattern="secret",
+            replacement="[redacted]",
+            applied_to=["stdout"],
+        )
+        scrubber = _ReportingScrubber(rule)
+        session = RecordingSession(tmp_path / "fixture.json", scrubber=scrubber)
+        session.start()
+        session.record(_make_invocation(), _make_response())
+
+        rule.pattern = "changed"
+        rule.applied_to.append("stderr")
+        scrubber.rules.clear()
+
+        fixture = session.finalize()
+
+        assert fixture.scrubbing_rules == [
+            ScrubbingRule(
+                pattern="secret",
+                replacement="[redacted]",
+                applied_to=["stdout"],
+            )
+        ]
+
+    def test_rule_reporting_protocol_matches_reporting_scrubbers(self) -> None:
+        """A scrubber offering both methods satisfies the reporting protocol."""
+        assert isinstance(_ReportingScrubber(), RuleReportingScrubber)
+
+    def test_rule_reporting_protocol_rejects_plain_scrubbers(self) -> None:
+        """A scrubber with only ``scrub()`` does not satisfy the reporting protocol."""
+
+        class _PlainScrubber:
+            """Scrubber double with no rule-reporting method."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return the recording unchanged."""
+                return recording
+
+        assert not isinstance(_PlainScrubber(), RuleReportingScrubber)
 
 
 class TestRecordingSessionDurationValidation:

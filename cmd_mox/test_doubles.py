@@ -332,6 +332,10 @@ class CommandDouble:
             Destination path for the fixture JSON file.
         scrubber:
             Optional scrubber for sanitizing recordings before persistence.
+            A scrubber that also satisfies
+            :class:`~cmd_mox.record.scrubber.RuleReportingScrubber` reports
+            the rules it applied, and those rules are saved in the fixture
+            alongside the recordings.
         env_allowlist:
             Environment variable keys to include in recordings when present.
 

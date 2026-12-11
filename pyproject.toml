@@ -462,6 +462,9 @@ reason = "nose matches the import prelude the two modules must share: __future__
 [[tool.duplication_gate.allow]]
 members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/_named_pipe_reply.py"]
 reason = "The adapter from wait_with_budget to each transport is intentionally parallel: the request read raises PipeReadCancelled with a timed_out flag, while reply delivery cancels the overlapped write and raises TimeoutError. Extracting it would need injected cancel and error-factory callbacks that obscure both outcomes; the shared wait, recheck, and finite-cap policy already lives in _deadline.wait_with_budget."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/test_doubles.py", "cmd_mox/record/session.py"]
+reason = "nose matches the typing-only import prelude both modules share: __future__ annotations, the collections.abc and typing aliases, and private names imported only for annotations. An import block has no behaviour to share, and moving it to a third module would add indirection without removing a dependency. Both fragments are reported unnamed, so the keys are path-only and also cover any future family contained entirely within these two files."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"

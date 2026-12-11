@@ -21,10 +21,34 @@ from cmd_mox.record.fixture import (
     FixtureMetadata,
     RecordedInvocation,
 )
+from cmd_mox.record.scrubber import ScrubbingRule
 from cmd_mox.record.session import RecordingSession
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
+
+
+class _ReportingScrubber:
+    """Scrubber double that reports one applied rule per recording."""
+
+    def __init__(self) -> None:
+        """Configure the rule the scenario expects to see persisted."""
+        self.rule = ScrubbingRule(
+            pattern=r"token=\S+",
+            replacement="token=<REDACTED>",
+            applied_to=["stdout"],
+            description="Command-line token",
+        )
+
+    def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+        """Return the scrubbed recording without exposing the rule."""
+        return self.scrub_with_rules(recording)[0]
+
+    def scrub_with_rules(
+        self, recording: RecordedInvocation
+    ) -> tuple[RecordedInvocation, tuple[ScrubbingRule, ...]]:
+        """Redact stdout and report the configured rule."""
+        return dc.replace(recording, stdout="token=<REDACTED>\n"), (self.rule,)
 
 
 @given(
@@ -76,6 +100,24 @@ def recording_session_with_command_filter(
         A session configured with *value* as its command filter.
     """
     return RecordingSession(tmp_path / "fixture.json", command_filter=value)
+
+
+@given(
+    "a recording session with a reporting scrubber",
+    target_fixture="session",
+)
+def recording_session_with_reporting_scrubber(tmp_path: Path) -> RecordingSession:
+    """Create a session whose scrubber reports the rule it applied.
+
+    Returns
+    -------
+    RecordingSession
+        A session targeting a temporary fixture and reporting scrubber.
+    """
+    return RecordingSession(
+        tmp_path / "fixture.json",
+        scrubber=_ReportingScrubber(),
+    )
 
 
 @when("the session is started")
@@ -166,6 +208,24 @@ def lifecycle_error_was_raised(lifecycle_error: LifecycleError) -> None:
 def fixture_has_n_recordings(fixture: FixtureFile, count: str) -> None:
     """Assert the fixture contains exactly *count* recordings."""
     assert len(fixture.recordings) == int(count), "Assertion failed"
+
+
+@then(parsers.re(r"the fixture contains (?P<count>\d+) scrubbing rules?"))
+def fixture_has_n_scrubbing_rules(fixture: FixtureFile, count: str) -> None:
+    """Assert the fixture contains exactly *count* scrubbing rules."""
+    assert len(fixture.scrubbing_rules) == int(count), "Assertion failed"
+
+
+@then(parsers.parse('the scrubbing rule pattern is "{pattern}"'))
+def scrubbing_rule_pattern_is(fixture: FixtureFile, pattern: str) -> None:
+    """Assert the first persisted rule has *pattern*."""
+    assert fixture.scrubbing_rules[0].pattern == pattern, "Assertion failed"
+
+
+@then(parsers.parse('the scrubbing rule applied_to includes "{field}"'))
+def scrubbing_rule_applied_to_includes(fixture: FixtureFile, field: str) -> None:
+    """Assert the first persisted rule targets *field*."""
+    assert field in fixture.scrubbing_rules[0].applied_to, "Assertion failed"
 
 
 @then(parsers.parse('the recording command is "{cmd}"'))

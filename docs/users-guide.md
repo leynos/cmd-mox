@@ -1018,6 +1018,71 @@ assert recording.env_subset == {"LANG": "C.UTF-8"}  # only the allowlisted varia
 assert recording.stdout == "****1234\n"
 ```
 
+A scrubber may also report the rules it applied. Add `scrub_with_rules()` beside
+`scrub()`, and the object satisfies `RuleReportingScrubber`: the session
+copies each reported rule, removes duplicates by value while keeping the first
+occurrence, and saves the result in the fixture's `scrubbing_rules` list.
+
+<!-- tested-example: guide-rule-reporting -->
+
+```python
+import dataclasses as dc
+import tempfile
+from pathlib import Path
+
+from cmd_mox.ipc import Invocation, Response
+from cmd_mox.record import (
+    FixtureFile,
+    RecordedInvocation,
+    RecordingSession,
+    RuleReportingScrubber,
+    ScrubbingRule,
+)
+
+
+class MaskTokens:
+    """Redact token arguments and report the rule that did it."""
+
+    rule = ScrubbingRule(
+        pattern=r"token=\S+",
+        replacement="token=<REDACTED>",
+        applied_to=["args"],
+        description="Command-line token",
+    )
+
+    def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+        return self.scrub_with_rules(recording)[0]
+
+    def scrub_with_rules(
+        self, recording: RecordedInvocation
+    ) -> tuple[RecordedInvocation, list[ScrubbingRule]]:
+        args = [
+            self.rule.replacement if arg.startswith("token=") else arg
+            for arg in recording.args
+        ]
+        return dc.replace(recording, args=args), [self.rule]
+
+
+assert isinstance(MaskTokens(), RuleReportingScrubber)
+
+fixture_path = Path(tempfile.mkdtemp()) / "tool.json"
+session = RecordingSession(fixture_path, scrubber=MaskTokens())
+session.start()
+session.record(
+    Invocation(command="tool", args=["token=s3cret"], stdin="", env={}),
+    Response(stdout="", stderr="", exit_code=0),
+)
+fixture = session.finalize()
+
+assert FixtureFile.load(fixture_path).recordings[0].args == ["token=<REDACTED>"]
+assert fixture.scrubbing_rules == [MaskTokens.rule]
+```
+
+A plain scrubber that implements only `scrub()` keeps working and leaves
+`scrubbing_rules` empty. An empty list is the normal outcome when no reporting
+scrubber is in use, or when the one in use applied no rules; it does not mean
+the recording failed.
+
 Strict replay (below) expects every saved `env_subset` pair to be present
 again, so keeping the subset small is also what lets a fixture recorded on one
 machine replay on another or in CI.
@@ -1226,9 +1291,11 @@ replayer.verify_all_consumed()  # passes: allow_unmatched tolerates the unused "
   matched case-insensitively. `None` and `[]` both record everything.
 - A session may be shared between threads. Concurrent `finalize()` calls write
   one fixture and return the same object. Scrubbers run outside the session's
-  lock, so a scrubber may call back into the session, but it must be
-  thread-safe when the session is shared. A scrubber that raises discards that
-  recording.
+  lock and must be thread-safe when the session is shared. A scrubber that
+  raises discards that recording. A rule-reporting scrubber must not call back
+  into the same session: re-entering `record()` recurses through the scrubber.
+  Rules it reports are saved in `scrubbing_rules`, deduplicated by value in
+  first-seen order.
 - `ReplaySession(fixture_path, *, strict_matching=True, allow_unmatched=False)`
   needs `load()` before `match()` or `verify_all_consumed()`, and `load()` may
   be called once; both misuses raise `LifecycleError`. `match()` returns a

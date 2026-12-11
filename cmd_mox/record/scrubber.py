@@ -1,8 +1,18 @@
-"""Scrubbing rule dataclass and Scrubber protocol for fixture sanitization.
+"""Scrubbing contracts and rule metadata for fixture sanitization.
 
-The ``Scrubber`` protocol defines the interface for sanitizing recorded
-invocations before persistence.  A concrete implementation is deferred to
-roadmap item 12.3.1; this module provides the stable type contract.
+The module defines three contracts:
+
+``ScrubbingRule``
+    The serialized description of one pattern-replacement rule and the
+    recording fields it targets.  Rules are metadata: this module does not
+    apply them, and no default redaction patterns ship here.
+``Scrubber``
+    The minimal protocol for sanitizing a recording before persistence.
+``RuleReportingScrubber``
+    An optional extension for scrubbers that also report the rules they
+    applied, so a recording session can persist them with the fixture.
+
+The concrete default-pattern scrubber remains roadmap item 12.3.1.
 """
 
 from __future__ import annotations
@@ -17,6 +27,11 @@ if typ.TYPE_CHECKING:
 
     from .fixture import RecordedInvocation
 
+#: Recording fields a rule targets when the caller names none.  The tuple is
+#: immutable so no caller can change the default seen by later rules; each
+#: rule receives its own mutable copy.
+DEFAULT_APPLIED_TO: typ.Final[tuple[str, ...]] = ("env", "stdout", "stderr")
+
 
 class ScrubbingRuleDict(typ.TypedDict):
     """Typed dictionary shape for serialized scrubbing rules."""
@@ -29,12 +44,25 @@ class ScrubbingRuleDict(typ.TypedDict):
 
 @dc.dataclass(slots=True)
 class ScrubbingRule:
-    """A single pattern-replacement rule applied during scrubbing."""
+    """A single pattern-replacement rule applied during scrubbing.
+
+    Attributes
+    ----------
+    pattern : str
+        Regular-expression pattern matched against the recorded fields.
+    replacement : str
+        Replacement text substituted for each match.
+    applied_to : list[str]
+        Recording fields the rule targets.  Defaults to a fresh copy of
+        :data:`DEFAULT_APPLIED_TO`.
+    description : str
+        Human-readable explanation, reserialized as ``None`` when empty.
+    """
 
     pattern: str
     replacement: str
     applied_to: list[str] = dc.field(
-        default_factory=lambda: ["env", "stdout", "stderr"],
+        default_factory=lambda: list(DEFAULT_APPLIED_TO),
     )
     description: str = ""
 
@@ -135,4 +163,63 @@ class Scrubber(typ.Protocol):
         ------
         Exception
             Propagated to the ``record()`` caller and discards the recording.
+        """
+
+
+@typ.runtime_checkable
+class RuleReportingScrubber(Scrubber, typ.Protocol):
+    """Protocol for a scrubber that also reports the rules it applied.
+
+    A recording session dispatches to :meth:`scrub_with_rules` when its
+    scrubber satisfies this protocol, and to :meth:`Scrubber.scrub` otherwise.
+    Reporting is optional: a scrubber that implements only ``scrub()`` keeps
+    working and simply leaves the fixture's rule list empty.
+
+    Notes
+    -----
+    The session calls the method outside its state lock, exactly as it calls
+    :meth:`Scrubber.scrub`.  Implementations must be thread-safe when one
+    session is shared across threads and must not assume that any session lock
+    is held.
+
+    The returned recording follows the same contract as
+    :meth:`Scrubber.scrub`: treat the argument as read-only, return a new
+    value, and raise to reject the recording.  A reported rule is attributed
+    only when the session accepts the recording.  If the method raises, or a
+    concurrent ``finalize()`` rejects the pending recording, neither the
+    recording nor its rules are stored.
+
+    Rules are merged in report order and deduplicated by value equality,
+    keeping the first occurrence.  The session copies each rule and its
+    ``applied_to`` list before storing it, so mutating the reported objects
+    afterwards cannot change the persisted fixture.
+
+    Do not call back into the same session from this method.  A call to
+    ``record()`` re-enters this method and can recurse without bound, and a
+    call to ``finalize()`` rejects the pending recording.
+    """
+
+    def scrub_with_rules(
+        self, recording: RecordedInvocation
+    ) -> tuple[RecordedInvocation, cabc.Sequence[ScrubbingRule]]:
+        """Return the sanitized recording and the rules it applied.
+
+        Parameters
+        ----------
+        recording : RecordedInvocation
+            The provisional recording, which must be treated as read-only.
+            Its ``sequence`` is a placeholder that the session replaces after
+            this method returns.
+
+        Returns
+        -------
+        tuple[RecordedInvocation, collections.abc.Sequence[ScrubbingRule]]
+            The sanitized recording to append, and the rules considered
+            applied to it.  Return an empty sequence when no rule applies.
+
+        Raises
+        ------
+        Exception
+            Propagated to the ``record()`` caller.  The recording and its
+            reported rules are both discarded.
         """
