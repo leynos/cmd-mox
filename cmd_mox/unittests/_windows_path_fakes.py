@@ -31,6 +31,11 @@ if typ.TYPE_CHECKING:
 _ERROR_INVALID_PARAMETER = 87
 
 
+def _utf16_length(text: str) -> int:
+    """Return *text*'s length in UTF-16 code units, as Win32 counts it."""
+    return len(text.encode("utf-16-le")) // 2
+
+
 class UnicodeBuffer(typ.Protocol):
     """Mutable wide-character buffer with a string ``value``."""
 
@@ -184,7 +189,7 @@ class FakeWindowsPathApi:
         """
         if self.required_sizes:
             return self.required_sizes.pop(0)
-        return None if self.alias is None else len(self.alias) + 1
+        return None if self.alias is None else _utf16_length(self.alias) + 1
 
     def record_failure(self) -> None:
         """Capture :attr:`error_code` when the caller requested last-error tracking."""
@@ -330,4 +335,4 @@ class _FakeGetShortPathNameW:
             msg = "required_sizes were configured without an alias to copy"
             raise AssertionError(msg)
         buffer.value = alias
-        return len(alias)
+        return _utf16_length(alias)

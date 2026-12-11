@@ -7,7 +7,11 @@ import os
 
 import pytest
 
-from cmd_mox.environment import CMOX_IPC_TIMEOUT_ENV, EnvironmentManager
+from cmd_mox.environment import (
+    CMOX_IPC_SOCKET_ENV,
+    CMOX_IPC_TIMEOUT_ENV,
+    EnvironmentManager,
+)
 
 
 def test_export_removes_an_inherited_timeout_when_none_is_stored(
@@ -62,6 +66,9 @@ def test_invalid_override_leaves_the_stored_timeout_unchanged() -> None:
         )
         assert os.environ[CMOX_IPC_TIMEOUT_ENV] == "2.5", (
             "a rejected override must not change the exported timeout"
+        )
+        assert os.environ[CMOX_IPC_SOCKET_ENV] == str(env.socket_path), (
+            "a rejected override must not disturb the socket export"
         )
 
 

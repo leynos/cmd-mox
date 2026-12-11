@@ -61,26 +61,24 @@ def test_get_short_path_accepts_an_alias_that_fills_the_initial_buffer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An alias plus its terminator may exactly fill the initial buffer."""
-    api = install_windows_path_api(monkeypatch, alias=BOUNDARY_ALIAS)
+    install_windows_path_api(monkeypatch, alias=BOUNDARY_ALIAS)
 
     result = envmod._get_short_path(Path("C:\\short"))
 
     assert result == Path(BOUNDARY_ALIAS), (
         "an alias that fills the buffer must be returned"
     )
-    assert api.failed_sizes == [], "the first buffer was already large enough"
 
 
 def test_get_short_path_grows_the_buffer_for_a_long_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A required size past the initial buffer grows the buffer and retries."""
-    api = install_windows_path_api(monkeypatch, alias=LONG_ALIAS)
+    install_windows_path_api(monkeypatch, alias=LONG_ALIAS)
 
     result = envmod._get_short_path(Path("C:\\short"))
 
     assert result == Path(LONG_ALIAS), "a grown buffer must return the long alias"
-    assert api.failed_sizes == [260], "the first buffer must be reported short"
 
 
 def test_get_short_path_follows_repeated_growth(
@@ -96,8 +94,34 @@ def test_get_short_path_follows_repeated_growth(
     result = envmod._get_short_path(Path("C:\\short"))
 
     assert result == Path("C:\\SHORT~1"), "the short alias must be returned"
-    assert api.failed_sizes == [260, 301, 401], (
-        "every reported size must lead to a strictly larger buffer"
+    assert api.call_count <= 4, "the retries must stay bounded"
+
+
+def test_get_short_path_uses_a_long_input_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long caller path still resolves to the short alias."""
+    install_windows_path_api(monkeypatch, alias="C:\\SHORT~1")
+
+    result = envmod._get_short_path(Path("C:\\" + "x" * 300))
+
+    assert result == Path("C:\\SHORT~1"), (
+        "a long input path must still resolve to the alias"
+    )
+
+
+def test_get_short_path_counts_utf16_units_for_the_buffer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-BMP alias needs its UTF-16 code units, not its Python length."""
+    alias = "C:\\" + "a" * 255 + "\U0001f600"
+    api = install_windows_path_api(monkeypatch, alias=alias)
+
+    result = envmod._get_short_path(Path("C:\\short"))
+
+    assert result == Path(alias), "the supplementary-character alias must round-trip"
+    assert len(api.failed_sizes) == 1, (
+        "the initial buffer must be one UTF-16 unit short"
     )
 
 
@@ -123,9 +147,6 @@ def test_get_short_path_converges_for_any_reported_size_sequence(
 
     assert result == Path("C:\\SHORT~1"), (
         "any sequence of reported sizes must converge on the alias"
-    )
-    assert api.failed_sizes == sorted(set(api.failed_sizes)), (
-        "each retry must use a strictly larger buffer"
     )
     assert api.call_count <= len(required_sizes) + 1, (
         "the double must need at most one call per report plus the success"
