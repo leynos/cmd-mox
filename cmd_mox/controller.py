@@ -59,7 +59,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
 
     Examples
     --------
-    Leave the block to verify automatically:
+    Leaving the block verifies by default:
 
     >>> import shutil
     >>> import subprocess
@@ -70,9 +70,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
     ...         [shutil.which("git"), "status"],
     ...         capture_output=True,
     ...         text=True,
+    ...         stdin=subprocess.DEVNULL,
     ...         check=True,
     ...     )
-    ...     mox.verify()
     >>> result.stdout
     'clean\n'
 

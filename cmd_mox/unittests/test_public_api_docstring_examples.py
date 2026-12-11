@@ -31,7 +31,6 @@ def test_cmdmox_class_example_verifies_a_mocked_call() -> None:
             stdin=subprocess.DEVNULL,
             check=True,
         )
-        mox.verify()
 
     assert result.stdout == "clean\n"
 
