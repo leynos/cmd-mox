@@ -193,12 +193,14 @@ class RuleReportingScrubber(Scrubber, typ.Protocol):
     keeping the first occurrence.  The session copies each rule and its
     ``applied_to`` list before storing it, so mutating the reported objects
     afterwards cannot change the persisted fixture.  The sequence is
-    materialized before the recording is committed, so an iterator that
-    raises part-way discards both the recording and every rule.
+    materialized and copied before the session acquires its state lock, so
+    iteration may call back into the session without deadlocking; an iterator
+    that raises part-way discards both the recording and every rule.
 
-    Do not call back into the same session from this method.  A call to
-    ``record()`` re-enters this method and can recurse without bound, and a
-    call to ``finalize()`` rejects the pending recording.
+    Do not call ``record()`` on the same session from this method or while
+    iterating the returned sequence: it re-enters the scrubber and can recurse
+    without bound.  A call to ``finalize()`` from either place rejects the
+    pending recording.
     """
 
     def scrub_with_rules(
