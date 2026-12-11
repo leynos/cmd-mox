@@ -198,6 +198,12 @@ class RuleReportingScrubber(Scrubber, typ.Protocol):
     lock, so iteration may call back into the session without deadlocking; an
     iterator that raises part-way discards both the recording and every rule.
 
+    Rule metadata is persisted verbatim.  ``pattern``, ``replacement`` and
+    ``description`` are written to the fixture unchanged, so report generic
+    patterns and never embed the secret values a rule redacts, for example by
+    escaping a literal token into ``pattern``.  A fixture carrying such a
+    value defeats the scrubbing it was meant to perform.
+
     Do not call ``record()`` on the same session from this method or while
     iterating the returned sequence: it re-enters the scrubber and can recurse
     without bound.  A call to ``finalize()`` from either place rejects the
