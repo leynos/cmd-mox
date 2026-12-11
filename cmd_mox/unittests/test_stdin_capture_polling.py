@@ -7,6 +7,7 @@ deadlines, and the polled strategy's newline and encoding rules.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import types
 import typing as typ
@@ -339,38 +340,53 @@ def test_wait_for_readiness_uses_the_remaining_deadline() -> None:
     assert poller.timeouts == [500], "the readiness wait ignored the time already spent"
 
 
-def test_wait_for_readiness_expires_after_the_deadline() -> None:
-    """Readiness observed at the deadline is an expiry, not a success."""
-    clock = _Clock()
-    poller = _NeverReadyPoller(clock, advance=1.0)
+@pytest.mark.parametrize(
+    ("poller_kind", "clock_now", "timeout", "expected_waits"),
+    [
+        pytest.param(
+            "never-ready",
+            0.0,
+            0.25,
+            [1_000],
+            id="readiness-at-the-deadline",
+        ),
+        pytest.param(
+            "ready",
+            1.0,
+            0.5,
+            [],
+            id="deadline-already-reached",
+        ),
+    ],
+)
+def test_wait_for_readiness_expires(
+    poller_kind: str,
+    clock_now: float,
+    timeout: float,
+    expected_waits: list[int],
+) -> None:
+    """An expired deadline raises instead of accepting readiness."""
+    clock = _Clock(now=clock_now)
+    poller: _ScriptedPoller | _NeverReadyPoller
+    if poller_kind == "never-ready":
+        poller = _NeverReadyPoller(clock, advance=1.0)
+    else:
+        poller = _ScriptedPoller(events=[(9, _READY_EVENT)])
 
     with pytest.raises(StdinTimeoutError) as excinfo:
-        capture._wait_for_readiness(capture._PollContext(9, poller, 0.25, 1.0, clock))
+        capture._wait_for_readiness(
+            capture._PollContext(9, poller, timeout, 1.0, clock)
+        )
 
-    assert excinfo.value.timeout == pytest.approx(0.25), (
+    assert excinfo.value.timeout == pytest.approx(timeout), (
         "the configured timeout was not recorded"
     )
     assert excinfo.value.worker_alive is False, (
         "a polled timeout cannot leave a reader worker behind"
     )
-    assert poller.timeouts == [1_000], "the deadline was not awaited once"
-
-
-def test_wait_for_readiness_expires_without_polling_at_the_deadline() -> None:
-    """A deadline already reached raises before the poller is consulted."""
-    clock = _Clock(now=1.0)
-    poller = _ScriptedPoller(events=[(9, _READY_EVENT)])
-
-    with pytest.raises(StdinTimeoutError) as excinfo:
-        capture._wait_for_readiness(capture._PollContext(9, poller, 0.5, 1.0, clock))
-
-    assert excinfo.value.timeout == pytest.approx(0.5), (
-        "the configured timeout was not recorded"
+    assert poller.timeouts == expected_waits, (
+        "the expired deadline did not follow its polling contract"
     )
-    assert excinfo.value.worker_alive is False, (
-        "a polled timeout cannot leave a reader worker behind"
-    )
-    assert poller.timeouts == [], "an expired deadline still waited for readiness"
 
 
 def test_wait_for_readiness_keeps_a_one_millisecond_remainder() -> None:
@@ -419,52 +435,61 @@ def test_pollable_stream_reports_the_polled_strategy() -> None:
     assert selected == ["poll"], "a pollable stream must report the polled strategy"
 
 
-@pytest.mark.parametrize("strategy", ["buffered", "raw"])
-def test_polled_decode_translates_newlines_on_windows(strategy: str) -> None:
-    """Polled decoding follows the injected Windows newline rule."""
-    payload = b"first\r\nsecond\rthird"
-    system = _SystemDouble(
-        windows=_WindowsSystemDouble(windows_flag=True),
-        read_override=_ScriptedChunks([payload, b""]),
-    )
-    plan = capture._Plan(
-        "poll", descriptor=0, poller=_ScriptedPoller(events=list(_READY))
-    )
-    stream: object
-    if strategy == "buffered":
-        stream = _DescriptorStdin(0, buffer=_ScriptedBufferedInput([payload, b""]))
-    else:
-        stream = _DescriptorStream(0)
+@dataclasses.dataclass(frozen=True, slots=True)
+class _DecodeCase:
+    """One polled-decoding scenario."""
 
-    result = capture._read_polled(
-        _polled_capture(stream, plan=plan, clock=_Clock(), system=system)
-    )
-
-    assert result == "first\nsecond\nthird", (
-        "polled decoding did not apply the Windows newline translation"
-    )
+    windows_flag: bool
+    payload: bytes
+    encoding: str | None
+    expected: str
 
 
 @pytest.mark.parametrize("strategy", ["buffered", "raw"])
-def test_polled_decode_uses_the_stream_encoding(strategy: str) -> None:
-    """Polled decoding uses the stream's declared encoding."""
-    payload = "café".encode("latin-1")
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _DecodeCase(
+                windows_flag=True,
+                payload=b"first\r\nsecond\rthird",
+                encoding=None,
+                expected="first\nsecond\nthird",
+            ),
+            id="windows-newlines",
+        ),
+        pytest.param(
+            _DecodeCase(
+                windows_flag=False,
+                payload="café".encode("latin-1"),
+                encoding="latin-1",
+                expected="café",
+            ),
+            id="latin-1-encoding",
+        ),
+    ],
+)
+def test_polled_decode_follows_stream_and_platform_settings(
+    strategy: str, case: _DecodeCase
+) -> None:
+    """Polled decoding follows the stream encoding and injected platform."""
     system = _SystemDouble(
-        windows=_WindowsSystemDouble(windows_flag=False),
-        read_override=_ScriptedChunks([payload, b""]),
+        windows=_WindowsSystemDouble(windows_flag=case.windows_flag),
+        read_override=_ScriptedChunks([case.payload, b""]),
     )
     plan = capture._Plan(
         "poll", descriptor=0, poller=_ScriptedPoller(events=list(_READY))
     )
     stream: _DescriptorStdin | _DescriptorStream
     if strategy == "buffered":
-        stream = _DescriptorStdin(0, buffer=_ScriptedBufferedInput([payload, b""]))
+        stream = _DescriptorStdin(0, buffer=_ScriptedBufferedInput([case.payload, b""]))
     else:
         stream = _DescriptorStream(0)
-    stream.encoding = "latin-1"
+    if case.encoding is not None:
+        stream.encoding = case.encoding
 
     result = capture._read_polled(
         _polled_capture(stream, plan=plan, clock=_Clock(), system=system)
     )
 
-    assert result == "café", "polled decoding ignored the stream encoding"
+    assert result == case.expected, "polled decoding ignored a text setting"
