@@ -514,21 +514,23 @@ def test_windows_cancel_grace_uses_the_capture_clock(
     the loop alive and issues the request again, which is what this test
     distinguishes.
     """
+    release = threading.Event()
+    started = threading.Event()
 
     class _SteppingClock:
-        """Clock advancing one second on every read."""
+        """Clock that waits for the read, then advances a second per read."""
 
         def __init__(self) -> None:
             """Start before the fake epoch."""
             self.now = 0.0
 
         def __call__(self) -> float:
-            """Advance the clock and return the new time."""
+            """Wait for the read to start, advance, and return the new time."""
+            # Waiting here keeps the deadline from expiring before the reader
+            # reaches ReadFile, so the cancellation genuinely targets a read.
+            started.wait(5.0)
             self.now += 1.0
             return self.now
-
-    release = threading.Event()
-    started = threading.Event()
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Signal the read started, then block until released."""
@@ -537,6 +539,14 @@ def test_windows_cancel_grace_uses_the_capture_clock(
         return 0, b""
 
     harness = _Win32Harness(read_file)
+    read_started_at_cancel: list[bool] = []
+
+    def cancel(handle: object) -> None:
+        """Record the cancellation and whether the read had started."""
+        harness.cancelled.append(handle)
+        read_started_at_cancel.append(started.is_set())
+
+    harness.win32file.CancelSynchronousIo = cancel
     system = _windows_system(harness)
     monkeypatch.setattr(capture, "_CANCEL_GRACE", 0.01)
     clock = _SteppingClock()
@@ -556,7 +566,9 @@ def test_windows_cancel_grace_uses_the_capture_clock(
         release.set()
         _join_workers(*capture.outstanding_workers())
 
-    assert started.is_set(), "the stalled handle read never began"
+    assert read_started_at_cancel == [True], (
+        "cancellation was requested before the handle read began"
+    )
     assert excinfo.value.timeout == pytest.approx(0.5), (
         "the configured timeout was not recorded"
     )
