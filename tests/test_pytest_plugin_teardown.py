@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses as dc
 import logging
 import typing as typ
 
@@ -83,25 +84,30 @@ def test_exit_cmd_mox_fails_on_verify_error_when_body_passes(
     )
 
 
-def test_exit_cmd_mox_reports_both_verify_and_cleanup_errors(
+@pytest.mark.parametrize(
+    "body_failed",
+    [pytest.param(False, id="body-passed"), pytest.param(True, id="body-failed")],
+)
+def test_both_teardown_errors_report_in_order(
     make_manager: cabc.Callable[..., _CmdMoxManager],
+    *,
+    body_failed: bool,
 ) -> None:
-    """Combined teardown failures report both verification and cleanup issues."""
+    """Combined failures always report verification before cleanup."""
     request = StubRequest(config=StubConfig())
     node = request.node
     manager = make_manager(request, raise_on_exit=True, raise_on_verify=True)
-
     manager.enter()
 
     with pytest.raises(pytest.fail.Exception) as excinfo:
-        manager.exit(body_failed=False)
+        manager.exit(body_failed=body_failed)
 
     expected = (
         f"cmd_mox teardown failure for {node.nodeid}: "
         "verification RuntimeError: verify boom; "
         f"cleanup for {node.nodeid} OSError: exit boom"
     )
-    assert str(excinfo.value) == expected, "combined message must be exact"
+    assert str(excinfo.value) == expected, "the combined message must be exact"
     assert_teardown_sections(
         node,
         ("teardown", "cmd_mox verification", "RuntimeError: verify boom"),
@@ -109,15 +115,45 @@ def test_exit_cmd_mox_reports_both_verify_and_cleanup_errors(
     )
 
 
-def test_exit_cmd_mox_logs_verification_context(
+@dc.dataclass(slots=True, frozen=True)
+class _LogCase:
+    """One teardown stage whose failure must be logged."""
+
+    stub_kwargs: dict[str, bool]
+    message: str
+    exception_type: type[BaseException]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _LogCase(
+                stub_kwargs={"raise_on_verify": True},
+                message="cmd_mox verification failed for {nodeid}",
+                exception_type=RuntimeError,
+            ),
+            id="verification",
+        ),
+        pytest.param(
+            _LogCase(
+                stub_kwargs={"raise_on_exit": True},
+                message="Error during cmd_mox fixture cleanup for {nodeid}",
+                exception_type=OSError,
+            ),
+            id="cleanup",
+        ),
+    ],
+)
+def test_teardown_failures_log_context(
     make_manager: cabc.Callable[..., _CmdMoxManager],
     caplog: pytest.LogCaptureFixture,
+    case: _LogCase,
 ) -> None:
-    """Verification failures log the traceback with node context."""
+    """Failures log one ERROR record with the traceback and node context."""
     caplog.set_level(logging.ERROR, logger=pytest_plugin.__name__)
     request = StubRequest(config=StubConfig())
-    manager = make_manager(request, raise_on_verify=True)
-
+    manager = make_manager(request, **case.stub_kwargs)
     manager.enter()
 
     with pytest.raises(pytest.fail.Exception):
@@ -127,36 +163,11 @@ def test_exit_cmd_mox_logs_verification_context(
     assert len(records) == 1, f"expected one log record, got {records!r}"
     record = records[0]
     assert record.levelno == logging.ERROR, "failure must log at ERROR"
-    assert record.getMessage() == (
-        f"cmd_mox verification failed for {request.node.nodeid}"
-    ), "the log message must name the failing node"
-    assert record.exc_info is not None, "the verification traceback must be logged"
-    assert isinstance(record.exc_info[1], RuntimeError), record.exc_info
-
-
-def test_exit_cmd_mox_logs_cleanup_context(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Cleanup failures log the traceback with node context."""
-    caplog.set_level(logging.ERROR, logger=pytest_plugin.__name__)
-    request = StubRequest(config=StubConfig())
-    manager = make_manager(request, raise_on_exit=True)
-
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception):
-        manager.exit(body_failed=False)
-
-    records = [r for r in caplog.records if r.name == pytest_plugin.__name__]
-    assert len(records) == 1, f"expected one log record, got {records!r}"
-    record = records[0]
-    assert record.levelno == logging.ERROR, "failure must log at ERROR"
-    assert record.getMessage() == (
-        f"Error during cmd_mox fixture cleanup for {request.node.nodeid}"
-    ), "the log message must name the failing node"
-    assert record.exc_info is not None, "the cleanup traceback must be logged"
-    assert isinstance(record.exc_info[1], OSError), record.exc_info
+    assert record.getMessage() == case.message.format(nodeid=request.node.nodeid), (
+        "the log message must name the failing node"
+    )
+    assert record.exc_info is not None, "the failure traceback must be logged"
+    assert isinstance(record.exc_info[1], case.exception_type), record.exc_info
 
 
 def test_stashed_false_is_consumed_and_does_not_suppress_verification(
@@ -213,31 +224,6 @@ def test_node_without_report_section_attribute_still_fails_the_test(
 
     expected = f"cmd_mox verification for {node.nodeid} RuntimeError: verify boom"
     assert str(excinfo.value) == expected, "the teardown failure must be exact"
-
-
-def test_both_teardown_errors_after_body_failure_report_in_order(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """A body failure never hides cleanup, and verification comes first."""
-    request = StubRequest(config=StubConfig())
-    node = request.node
-    manager = make_manager(request, raise_on_exit=True, raise_on_verify=True)
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception) as excinfo:
-        manager.exit(body_failed=True)
-
-    expected = (
-        f"cmd_mox teardown failure for {node.nodeid}: "
-        "verification RuntimeError: verify boom; "
-        f"cleanup for {node.nodeid} OSError: exit boom"
-    )
-    assert str(excinfo.value) == expected, "the combined message must be exact"
-    assert_teardown_sections(
-        node,
-        ("teardown", "cmd_mox verification", "RuntimeError: verify boom"),
-        ("teardown", "cmd_mox cleanup", "OSError: exit boom"),
-    )
 
 
 def test_exit_is_idempotent_after_failing_teardown(

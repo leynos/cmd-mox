@@ -397,55 +397,71 @@ def test_fail_fast_resolution_precedence(
     assert stub.fail_fast is case.expected, "fail_fast must follow the precedence order"
 
 
-def test_non_boolean_marker_value_is_rejected(
+_NO_PARAM: typ.Final[object] = object()
+
+
+@dc.dataclass(slots=True, frozen=True)
+class _RejectedOverrideCase:
+    """One invalid override source and its expected error message."""
+
+    marker_kwargs: dict[str, object]
+    param: object
+    expected: str
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _RejectedOverrideCase(
+                marker_kwargs={"auto_lifecycle": "yes"},
+                param=_NO_PARAM,
+                expected=(
+                    "cmd_mox marker keyword 'auto_lifecycle' must be a bool, got str"
+                ),
+            ),
+            id="marker-string",
+        ),
+        pytest.param(
+            _RejectedOverrideCase(
+                marker_kwargs={"auto_lifecycle": None},
+                param=_NO_PARAM,
+                expected=(
+                    "cmd_mox marker keyword 'auto_lifecycle' must be a bool, "
+                    "got NoneType"
+                ),
+            ),
+            id="marker-none",
+        ),
+        pytest.param(
+            _RejectedOverrideCase(
+                marker_kwargs={},
+                param={"fail_fast": "False"},
+                expected=(
+                    "cmd_mox fixture parameter 'fail_fast' must be a bool, got str"
+                ),
+            ),
+            id="parameter-string",
+        ),
+    ],
+)
+def test_invalid_override_values_are_rejected(
     make_manager: cabc.Callable[..., _CmdMoxManager],
+    case: _RejectedOverrideCase,
 ) -> None:
-    """A marker value that only looks boolean must not be coerced."""
-    request = StubRequest(
-        config=StubConfig(),
-        node=StubNode(marker=StubMarker(auto_lifecycle="yes")),
-    )
+    """Values that only look boolean must not be coerced."""
+    node = StubNode(marker=StubMarker(**case.marker_kwargs))
+    if case.param is _NO_PARAM:
+        request = StubRequest(config=StubConfig(), node=node)
+    else:
+        request = StubRequest(config=StubConfig(), node=node, param=case.param)
 
     with pytest.raises(TypeError) as excinfo:
         make_manager(request)
 
-    assert str(excinfo.value) == (
-        "cmd_mox marker keyword 'auto_lifecycle' must be a bool, got str"
-    ), "the message must name the marker keyword and its type"
-
-
-def test_non_boolean_parameter_value_is_rejected(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """A parameter value of ``"False"`` must not enable the setting."""
-    request = StubRequest(
-        config=StubConfig(),
-        param={"fail_fast": "False"},
+    assert str(excinfo.value) == case.expected, (
+        "the message must name the rejected source and its type"
     )
-
-    with pytest.raises(TypeError) as excinfo:
-        make_manager(request)
-
-    assert str(excinfo.value) == (
-        "cmd_mox fixture parameter 'fail_fast' must be a bool, got str"
-    ), "the message must name the fixture parameter and its type"
-
-
-def test_marker_none_value_is_rejected(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """An explicit ``None`` marker argument is present but not a bool."""
-    request = StubRequest(
-        config=StubConfig(),
-        node=StubNode(marker=StubMarker(auto_lifecycle=None)),
-    )
-
-    with pytest.raises(TypeError) as excinfo:
-        make_manager(request)
-
-    assert str(excinfo.value) == (
-        "cmd_mox marker keyword 'auto_lifecycle' must be a bool, got NoneType"
-    ), "an explicit None marker argument must be rejected"
 
 
 @pytest.mark.parametrize(
