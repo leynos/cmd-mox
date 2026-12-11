@@ -45,9 +45,11 @@ def _suppress_mutmut_hypothesis_executor_check() -> None:
     instance that first ran each wrapped method; the second session builds a
     new instance, which its ``differing_executors`` health check reports as
     the method being called from several executors. The sessions are serial,
-    not concurrent, so the warning does not describe this run. Loading the
-    profile before collection lets class-level ``@settings`` decorators
-    inherit the suppression.
+    not concurrent, so the warning does not describe this run. The profile
+    also disables Hypothesis's deadline: mutmut's forked, heavily loaded runs
+    make the 200 ms bound noise rather than a signal, and one deadline trip
+    aborts the whole mutation baseline. Loading the profile before collection
+    lets class-level ``@settings`` decorators inherit both settings.
     """
     if "MUTANT_UNDER_TEST" not in os.environ:
         return
@@ -61,6 +63,7 @@ def _suppress_mutmut_hypothesis_executor_check() -> None:
     )
     settings.register_profile(
         profile,
+        deadline=None,
         suppress_health_check=[*inherited, HealthCheck.differing_executors],
     )
     settings.load_profile(profile)

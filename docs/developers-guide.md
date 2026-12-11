@@ -2004,7 +2004,9 @@ writes nothing outside a mutation run. Mutmut also runs its statistics suite
 and clean suite as two `pytest.main` sessions in one process; Hypothesis's
 `differing_executors` check reads the second session's fresh test instance as a
 different executor, so the compatibility module loads a profile that disables
-just that check while `MUTANT_UNDER_TEST` is set.
+just that check and the Hypothesis deadline while `MUTANT_UNDER_TEST` is set.
+The deadline is a timing bound, not a behavioural one; one trip in a heavily
+loaded fork aborts the whole mutation baseline.
 
 `cmd_mox/unittests/_windows_path_fakes.py` supplies the `ctypes` and
 `kernel32.GetShortPathNameW` double used by the Windows environment tests. It
