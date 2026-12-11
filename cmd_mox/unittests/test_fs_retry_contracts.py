@@ -33,10 +33,35 @@ def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return recorded
 
 
+class LoggingHarness(typ.NamedTuple):
+    """Captured retry records and sleep calls for one test."""
+
+    caplog: pytest.LogCaptureFixture
+    logger: logging.Logger
+    sleeps: list[float]
+
+    def messages(self) -> list[str]:
+        """Return the records rendered for the harness logger."""
+        return _messages(self.caplog, self.logger.name)
+
+    def records(self) -> list[logging.LogRecord]:
+        """Return the captured records emitted by the harness logger."""
+        return _records(self.caplog, self.logger.name)
+
+
 @pytest.fixture
-def record_logger() -> logging.Logger:
-    """Provide a named logger so records cannot be confused with the module."""
-    return logging.getLogger(TEST_LOGGER_NAME)
+def harness(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> LoggingHarness:
+    """Capture retry log records and sleep calls for one test."""
+    sleeps: list[float] = []
+    monkeypatch.setattr(fs_retry.time, "sleep", sleeps.append)
+    caplog.set_level(logging.DEBUG, logger=TEST_LOGGER_NAME)
+    return LoggingHarness(
+        caplog=caplog,
+        logger=logging.getLogger(TEST_LOGGER_NAME),
+        sleeps=sleeps,
+    )
 
 
 @pytest.fixture
@@ -90,9 +115,7 @@ def _messages(caplog: pytest.LogCaptureFixture, logger_name: str) -> list[str]:
 def test_retry_unlink_logs_each_failed_attempt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-    sleeps: list[float],
-    record_logger: logging.Logger,
+    harness: LoggingHarness,
 ) -> None:
     """Each failure logs its attempt number and the configured delay."""
     target = tmp_path / "locked.txt"
@@ -110,49 +133,47 @@ def test_retry_unlink_logs_each_failed_attempt(
 
     monkeypatch.setattr(Path, "unlink", flaky_unlink)
 
-    with caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME):
-        fs_retry.retry_unlink(
-            target,
-            config=fs_retry.RetryConfig(max_attempts=3, retry_delay=0.5),
-            logger=record_logger,
-        )
+    fs_retry.retry_unlink(
+        target,
+        config=fs_retry.RetryConfig(max_attempts=3, retry_delay=0.5),
+        logger=harness.logger,
+    )
 
-    assert _messages(caplog, TEST_LOGGER_NAME) == [
+    assert harness.messages() == [
         f"Attempt 1 to remove {target} failed. Retrying in 0.5s...",
         f"Attempt 2 to remove {target} failed. Retrying in 0.5s...",
     ], "the retry records should name every failed attempt and its delay"
-    assert [record.levelno for record in _records(caplog, TEST_LOGGER_NAME)] == [
+    assert [record.levelno for record in harness.records()] == [
         logging.DEBUG,
         logging.DEBUG,
     ], "retry records belong at DEBUG level"
-    assert sleeps == [0.5, 0.5], "each retry should sleep for the configured delay"
+    assert harness.sleeps == [0.5, 0.5], (
+        "each retry should sleep for the configured delay"
+    )
 
 
 def test_robust_rmtree_logs_retry_then_success(
     tmp_path: Path,
     scripted_rmtree: cabc.Callable[[cabc.Sequence[OSError | None]], list[Path]],
-    caplog: pytest.LogCaptureFixture,
-    sleeps: list[float],
-    record_logger: logging.Logger,
+    harness: LoggingHarness,
 ) -> None:
     """A recovered removal logs the retry and then the success."""
     target = tmp_path / "tree"
     target.mkdir()
     scripted_rmtree([PermissionError("locked"), None])
 
-    with caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME):
-        fs_retry.robust_rmtree(
-            target,
-            config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5),
-            logger=record_logger,
-        )
+    fs_retry.robust_rmtree(
+        target,
+        config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5),
+        logger=harness.logger,
+    )
 
-    assert _messages(caplog, TEST_LOGGER_NAME) == [
+    assert harness.messages() == [
         f"Attempt 1 to remove {target} failed. Retrying in 0.5s...",
         f"Successfully removed temporary directory: {target}",
     ], "the supplied logger should receive both outcome records"
     assert not target.exists(), "the retried removal should succeed"
-    assert sleeps == [0.5]
+    assert harness.sleeps == [0.5]
 
 
 def test_retry_unlink_uses_module_logger_by_default(
@@ -234,9 +255,7 @@ def test_robust_rmtree_uses_default_retry_policy(
 def test_robust_rmtree_exhaustion_reports_fields_and_cause(
     tmp_path: Path,
     scripted_rmtree: cabc.Callable[[cabc.Sequence[OSError | None]], list[Path]],
-    caplog: pytest.LogCaptureFixture,
-    sleeps: list[float],
-    record_logger: logging.Logger,
+    harness: LoggingHarness,
 ) -> None:
     """Exhaustion logs once and raises an error carrying the final failure."""
     target = tmp_path / "tree"
@@ -244,14 +263,11 @@ def test_robust_rmtree_exhaustion_reports_fields_and_cause(
     failures = [PermissionError(f"attempt {index}") for index in range(1, 4)]
     scripted_rmtree(failures)
 
-    with (
-        caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME),
-        pytest.raises(fs_retry.RobustRmtreeError) as raised,
-    ):
+    with pytest.raises(fs_retry.RobustRmtreeError) as raised:
         fs_retry.robust_rmtree(
             target,
             config=fs_retry.RetryConfig(max_attempts=3, retry_delay=0.5),
-            logger=record_logger,
+            logger=harness.logger,
         )
 
     error = raised.value
@@ -260,13 +276,13 @@ def test_robust_rmtree_exhaustion_reports_fields_and_cause(
     assert error.attempts == 3
     assert error.last_exception is failures[-1], "the last failure should be stored"
     assert error.__cause__ is failures[-1], "the last failure should be the cause"
-    assert _messages(caplog, TEST_LOGGER_NAME) == [
+    assert harness.messages() == [
         f"Attempt 1 to remove {target} failed. Retrying in 0.5s...",
         f"Attempt 2 to remove {target} failed. Retrying in 0.5s...",
         f"Failed to remove temporary directory {target} after 3 attempts",
     ], "two retries then a warning should be logged"
-    assert _records(caplog, TEST_LOGGER_NAME)[-1].levelno == logging.WARNING
-    assert sleeps == [0.5, 0.5], "the final attempt must not sleep"
+    assert harness.records()[-1].levelno == logging.WARNING
+    assert harness.sleeps == [0.5, 0.5], "the final attempt must not sleep"
 
 
 def test_retry_unlink_factory_receives_the_final_failure(
@@ -313,26 +329,23 @@ def test_retry_unlink_factory_receives_the_final_failure(
 def test_robust_rmtree_treats_missing_child_as_success_when_root_remains(
     tmp_path: Path,
     scripted_rmtree: cabc.Callable[[cabc.Sequence[OSError | None]], list[Path]],
-    caplog: pytest.LogCaptureFixture,
-    sleeps: list[float],
-    record_logger: logging.Logger,
+    harness: LoggingHarness,
 ) -> None:
     """A FileNotFoundError report ends the loop even if the root survives."""
     target = tmp_path / "tree"
     target.mkdir()
     calls = scripted_rmtree([FileNotFoundError("child vanished")])
 
-    with caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME):
-        fs_retry.robust_rmtree(
-            target,
-            config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5),
-            logger=record_logger,
-        )
+    fs_retry.robust_rmtree(
+        target,
+        config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5),
+        logger=harness.logger,
+    )
 
     assert calls == [target], "a missing file should not be retried"
     assert target.is_dir(), "the root itself was not removed, so it must remain"
-    assert sleeps == [], "no retry should follow a vanished-file report"
-    assert _messages(caplog, TEST_LOGGER_NAME) == [], (
+    assert harness.sleeps == [], "no retry should follow a vanished-file report"
+    assert harness.messages() == [], (
         "absence is not success, so nothing should be logged"
     )
 
@@ -340,20 +353,16 @@ def test_robust_rmtree_treats_missing_child_as_success_when_root_remains(
 def test_robust_rmtree_missing_root_reports_nothing(
     tmp_path: Path,
     scripted_rmtree: cabc.Callable[[cabc.Sequence[OSError | None]], list[Path]],
-    caplog: pytest.LogCaptureFixture,
-    record_logger: logging.Logger,
+    harness: LoggingHarness,
 ) -> None:
     """An already-absent root is neither attempted nor reported as success."""
     missing = tmp_path / "absent"
     calls = scripted_rmtree([None])
 
-    with caplog.at_level(logging.DEBUG, logger=TEST_LOGGER_NAME):
-        fs_retry.robust_rmtree(missing, logger=record_logger)
+    fs_retry.robust_rmtree(missing, logger=harness.logger)
 
     assert calls == [], "an absent root needs no removal attempt"
-    assert _messages(caplog, TEST_LOGGER_NAME) == [], (
-        "an absent root is not a successful removal"
-    )
+    assert harness.messages() == [], "an absent root is not a successful removal"
 
 
 def test_robust_rmtree_unlinks_link_whose_target_is_not_a_directory(
