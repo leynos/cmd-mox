@@ -774,6 +774,22 @@ Hypothesis complements the snapshot tests above rather than replacing them:
 snapshots pin exact serialized output, while properties assert relations that
 should hold for every generated input.
 
+### Replay matching and consumption
+
+`InvocationMatcher` is a stateless selector: `matches()` is a pure predicate,
+and `find_match()` ranks only the `(original_index, recording)` candidates its
+caller supplies. `ReplaySession.match()` owns consumption. Under its lock it
+filters out recorded indices already in `_consumed`, passes the remaining
+candidates in fixture order, and marks the returned original index as consumed
+before building the response. The matcher therefore never reads or mutates
+consumption state, and the session keeps fixture-list indices for response
+lookup and verification.
+
+The ranking key is `(stdin_match, matching_env_pairs, env_subset_size)`, then
+the lower `sequence` value, then the first candidate encountered. Because the
+session supplies candidates in fixture order, its exact ties resolve to the
+earlier remaining fixture-list position.
+
 ### Replay properties, oracles, and mutants
 
 The replay layer carries four kinds of generated test, all built on
@@ -830,8 +846,10 @@ from the Skylos and mutation scans. It exports:
 - `recorded_invocations()`, `fixture_metadata()`, `scrubbing_rules()`,
   `fixture_files()`, and `replay_scenarios()` — Hypothesis strategies.
 - `oracle_find_match()`, `classify_scenario()`, and `check_find_match()` — the
-  independent oracle, its coverage classifier, and the shared assertion helper
-  that also checks the matcher mutates neither input.
+  independent oracle, its coverage classifier, and the shared assertion helper.
+  `check_find_match()` supplies the real matcher the same unconsumed indexed
+  candidates that `ReplaySession` does, and it also checks that the matcher
+  mutates neither input.
 
 Because the module is not a `test_*.py` file, it does not receive the test
 per-file ignores: keep functions within `max-args = 4`, avoid bare `assert`,

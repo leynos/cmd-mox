@@ -7,7 +7,10 @@ It supports both strict mode (all criteria must match) and fuzzy mode
 
 The matcher uses a lexicographic scoring tuple to deterministically select
 the most appropriate recording when multiple candidates qualify.  When two
-candidates score equally, the one with the lower ``sequence`` value wins.
+candidates score equally, the one with the lower ``sequence`` value wins; an
+exact tie keeps the candidate encountered first.  Callers supply the candidate
+pool: ``ReplaySession`` filters consumed indices and passes the remaining
+``(original_index, recording)`` pairs in fixture order.
 """
 
 from __future__ import annotations
