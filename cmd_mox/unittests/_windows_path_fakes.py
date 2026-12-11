@@ -244,7 +244,7 @@ class _FakeGetShortPathNameW:
             raise AssertionError(msg)
 
         for argtype, value in zip(self.argtypes, (path, buffer, size), strict=False):
-            typ.cast("ArgumentType", argtype).from_param(value)
+            typ.cast(ArgumentType, argtype).from_param(value)
 
         if self.restype is None:
             return None
