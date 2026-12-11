@@ -710,8 +710,6 @@ def test_handle_passthrough_handler_exception_propagates_unchanged(
 )
 def test_callback_ipcserver_timeout_keywords(
     tmp_path: Path,
-    echo_handler: cabc.Callable[[Invocation], Response],
-    passthrough_handler: cabc.Callable[[PassthroughResult], Response],
     timeout: float,
     accept_timeout: float | None,
     expected_accept_timeout: float,
@@ -719,8 +717,8 @@ def test_callback_ipcserver_timeout_keywords(
     """CallbackIPCServer forwards scalar timeout keywords to the base server."""
     server = CallbackIPCServer(
         tmp_path / "ipc.sock",
-        echo_handler,
-        passthrough_handler,
+        lambda _invocation: Response(),
+        lambda _result: Response(),
         timeout=timeout,
         accept_timeout=accept_timeout,
     )

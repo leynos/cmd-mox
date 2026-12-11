@@ -1,0 +1,12 @@
+{
+  "usage": "Repository-local CodeScene overrides for CmdMox.",
+  "rule_sets": [
+    {
+      "matching_content_path": "tests/**",
+      "matching_content_path_doc": "Test modules collect independent scenarios for one transport, command, or lifecycle concern. Their functions intentionally share little state, so LCOM4 cohesion is not a useful quality signal at this scope.",
+      "rules": [
+        { "name": "Low Cohesion", "weight": 0.0 }
+      ]
+    }
+  ]
+}

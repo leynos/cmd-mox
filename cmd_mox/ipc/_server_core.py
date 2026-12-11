@@ -303,6 +303,10 @@ class _CallbackServerBase[BackendT](_BaseIPCServer[BackendT]):
     instead of being restated by each transport.
     """
 
+    # The two callbacks and two timeout keywords are the adapter's contract
+    # and are forwarded unchanged to the base constructor; grouping them into
+    # a parameter object would fragment every caller's construction site.
+    # @codescene(disable:"Excess Number of Function Arguments") 2026-12-11
     def __init__(  # ruff: ignore[too-many-arguments] - the adapter mirrors the base server's surface: two callbacks plus its two timeout keywords
         self,
         socket_path: Path,
