@@ -8,22 +8,23 @@ import typing as typ
 from collections import deque
 from pathlib import Path
 
-from . import _path_utils
+from . import _lifecycle_checks, _path_utils
 from ._controller_dispatch import Phase, _DispatchRuntime
 from ._controller_verification import _VerificationRuntime
 from ._mock_rejection import RejectionLedger
 from .command_runner import CommandRunner
 from .environment import EnvironmentManager
-from .errors import ExpectationConfigurationError
+from .errors import ExpectationConfigurationError, MissingEnvironmentError
+from .ipc import CallbackIPCServer, CallbackNamedPipeServer
 from .passthrough import PassthroughCoordinator
-from .shimgen import ensure_shim, validate_command_uniqueness
+from .shimgen import create_shims, ensure_shim, validate_command_uniqueness
 from .test_doubles import CommandDouble, DoubleKind
 
 if typ.TYPE_CHECKING:
     import types
 
     from .expectations import Expectation
-    from .ipc import CallbackIPCServer, CallbackNamedPipeServer, Invocation
+    from .ipc import Invocation
 
 logger = logging.getLogger(__name__)
 
@@ -299,10 +300,18 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         ------
         ValueError
             If *name* differs only by case from an already registered command
-            on Windows.
+            on Windows, or if late registration during replay supplies a name
+            that is not a safe command filename.
+        OSError
+            If late registration during replay cannot create the shim, for
+            example because the shim template is missing, permission is
+            denied, an unreadable launcher is found, or a foreign entry
+            occupies the shim path. This includes :class:`FileExistsError` and
+            :class:`cmd_mox.shim_health.ShimInspectionError`.
         FileExistsError
-            If late registration during replay finds an entry at the launcher
-            path that is not a cmd-mox shim.
+            If late registration during replay finds a foreign entry at the
+            shim path. It is listed separately from :class:`OSError` for
+            callers that distinguish the collision.
         """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator and ensure_shim raise these caller-visible failures
         self._validate_command_registration(name)
         was_registered = name in self._commands
@@ -329,6 +338,41 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         if self._phase is not Phase.REPLAY or shim_dir is None:
             return
         ensure_shim(Path(shim_dir), name)
+
+    def _start_ipc_server(self) -> None:
+        """Prepare shims and launch the IPC server.
+
+        Raises
+        ------
+        MissingEnvironmentError
+            If the environment manager has not been initialised.
+        """
+        with self._history_lock:
+            self.journal.clear()
+            self._verification_log.clear()
+            self._verification_doubles.clear()
+            self._discarded_stub_calls.clear()
+        self._rejections.clear()
+        self._passthrough_coordinator.reset()
+        self._commands = self._registered_commands() | self._commands
+        if not self._entered and not _lifecycle_checks.is_environment_initialized(
+            self.environment
+        ):
+            msg = "Environment manager not initialised"
+            raise MissingEnvironmentError(msg)
+        shim_dir, socket_path = _lifecycle_checks.validate_replay_environment(
+            self.environment
+        )
+        create_shims(shim_dir, self._commands)
+        server_factory = (
+            CallbackNamedPipeServer if _path_utils.IS_WINDOWS else CallbackIPCServer
+        )
+        self._server = server_factory(
+            socket_path,
+            self._handle_invocation,
+            self._handle_passthrough_result,
+        )
+        self._server.start()
 
     def _get_double(self, command_name: str, kind: DoubleKind) -> CommandDouble:
         """Return or create the double for *command_name*, rejecting kind changes."""
@@ -368,6 +412,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             If *command_name* is already registered as a different kind.
             Registration failures from :meth:`register_command`, such as a
             case-insensitive name collision on Windows, propagate unchanged.
+        OSError
+            If late registration during :class:`Phase.REPLAY` cannot create
+            the shim. See :meth:`register_command`.
         FileExistsError
             If late registration during :class:`Phase.REPLAY` finds a foreign
             entry at the shim path. See :meth:`register_command`.
@@ -388,6 +435,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             If *command_name* is already registered as a different kind.
             Registration failures from :meth:`register_command`, such as a
             case-insensitive name collision on Windows, propagate unchanged.
+        OSError
+            If late registration during :class:`Phase.REPLAY` cannot create
+            the shim. See :meth:`register_command`.
         FileExistsError
             If late registration during :class:`Phase.REPLAY` finds a foreign
             entry at the shim path. See :meth:`register_command`.
@@ -408,6 +458,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             If *command_name* is already registered as a different kind.
             Registration failures from :meth:`register_command`, such as a
             case-insensitive name collision on Windows, propagate unchanged.
+        OSError
+            If late registration during :class:`Phase.REPLAY` cannot create
+            the shim. See :meth:`register_command`.
         FileExistsError
             If late registration during :class:`Phase.REPLAY` finds a foreign
             entry at the shim path. See :meth:`register_command`.
@@ -478,6 +531,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         VerificationError
             If a spy's attached replay fixture still holds a recording that no
             call consumed.
+        OSError
+            If a recording session cannot persist its fixture. The atomic
+            writer raises ``AtomicWriteError``, an ``OSError`` subclass.
         ExpectationConfigurationError
             If an ordered stub was marked ``in_order()`` only after a bounded
             journal discarded its calls.
@@ -490,13 +546,14 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
 
         Teardown always follows the checks, even when one fails. The IPC
         server stops first, the environment is restored next, and recording
-        sessions then attempt to persist their fixtures. Both finalizer
-        helpers are attempted even when the first raises; the first finalizer
-        error is re-raised in place of a check failure, as Python raises the
-        exception from the ``finally`` block. If ``self._server.stop()``
-        raises, the server reference is cleared but environment restoration
-        is skipped, because that call never returns. Precondition failures
-        happen before any teardown.
+        sessions then persist their fixtures in creation order; the first
+        session that fails stops later sessions from saving. Both finalizer
+        helpers are attempted even when the first raises, and the first
+        finalizer error is re-raised in place of a check failure, as Python
+        raises the exception from the ``finally`` block. If
+        ``self._server.stop()`` raises, the server reference is cleared but
+        environment restoration is skipped, because that call never returns.
+        Precondition failures happen before any teardown.
 
         Mocks are always count-checked. A spy is count-checked only after an
         explicit :meth:`CommandDouble.times_called` call, and an ordered stub

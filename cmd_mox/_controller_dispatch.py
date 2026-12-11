@@ -12,15 +12,9 @@ import enum
 import os
 import typing as typ
 
-from . import _diagnostic_format, _lifecycle_checks, _path_utils
+from . import _diagnostic_format
 from ._mock_rejection import rejection_response
-from .errors import MissingEnvironmentError, UnexpectedCommandError
-from .ipc import (
-    CallbackIPCServer,
-    CallbackNamedPipeServer,
-    PassthroughResult,
-    Response,
-)
+from .errors import UnexpectedCommandError
 from .passthrough import PassthroughConfig
 from .response_policy import (
     ResponseStrategy,
@@ -32,7 +26,6 @@ from .response_strategy import (
     execute_handler,
     finalize_response_env,
 )
-from .shimgen import create_shims
 from .test_doubles import DoubleKind
 
 if typ.TYPE_CHECKING:
@@ -42,7 +35,7 @@ if typ.TYPE_CHECKING:
     from ._mock_rejection import RejectionLedger
     from .command_runner import CommandRunner
     from .environment import EnvironmentManager
-    from .ipc import Invocation
+    from .ipc import Invocation, PassthroughResult, Response
     from .passthrough import PassthroughCoordinator
     from .test_doubles import CommandDouble
 
@@ -73,7 +66,6 @@ class _DispatchRuntime:
     environment: EnvironmentManager
     journal: deque[Invocation]
     _runner: CommandRunner
-    _entered: bool
     _fail_fast: bool
     _max_journal_entries: int | None
     _doubles: dict[str, CommandDouble]
@@ -82,9 +74,7 @@ class _DispatchRuntime:
     _history_lock: threading.Lock
     _rejections: RejectionLedger
     _passthrough_coordinator: PassthroughCoordinator
-    _commands: set[str]
     _discarded_stub_calls: set[str]
-    _server: CallbackIPCServer | CallbackNamedPipeServer | None
 
     def _registered_commands(self) -> set[str]:
         """Return the names of every registered double."""
@@ -290,38 +280,3 @@ class _DispatchRuntime:
         self._record_completed_invocation(invocation, double)
         self._passthrough_coordinator.mark_recorded(invocation.invocation_id)
         return resp
-
-    def _start_ipc_server(self) -> None:
-        """Prepare shims and launch the IPC server.
-
-        Raises
-        ------
-        MissingEnvironmentError
-            If the environment manager has not been initialised.
-        """
-        with self._history_lock:
-            self.journal.clear()
-            self._verification_log.clear()
-            self._verification_doubles.clear()
-            self._discarded_stub_calls.clear()
-        self._rejections.clear()
-        self._passthrough_coordinator.reset()
-        self._commands = self._registered_commands() | self._commands
-        if not self._entered and not _lifecycle_checks.is_environment_initialized(
-            self.environment
-        ):
-            msg = "Environment manager not initialised"
-            raise MissingEnvironmentError(msg)
-        shim_dir, socket_path = _lifecycle_checks.validate_replay_environment(
-            self.environment
-        )
-        create_shims(shim_dir, self._commands)
-        server_factory = (
-            CallbackNamedPipeServer if _path_utils.IS_WINDOWS else CallbackIPCServer
-        )
-        self._server = server_factory(
-            socket_path,
-            self._handle_invocation,
-            self._handle_passthrough_result,
-        )
-        self._server.start()
