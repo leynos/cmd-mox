@@ -169,9 +169,27 @@ def test_three_doubles(cmd_mox):
     notify.assert_called_with("Tagged on 2026-11-18")
 ```
 
-Each factory returns a `CommandDouble`. `StubCommand`, `MockCommand`, and
-`SpyCommand` are aliases of that class, kept for type annotations that read
-well.
+Each factory returns a `CommandDouble`, whose `kind` attribute records whether
+it is a stub, mock, or spy; the `mox.stubs`, `mox.mocks`, and `mox.spies`
+mappings group the registered doubles the same way. Compare `kind` with
+`DoubleKind` from `cmd_mox.test_doubles`:
+
+<!-- tested-example: guide-double-kind -->
+
+```python
+from cmd_mox.test_doubles import DoubleKind
+
+
+def test_double_kind(cmd_mox):
+    double = cmd_mox.stub("date")
+    assert double.kind is DoubleKind.STUB
+```
+
+`StubCommand`, `MockCommand`, and `SpyCommand` remain as deprecated aliases of
+`CommandDouble`, retained for one release and eligible for removal in the
+following release. Accessing them through either `cmd_mox` or
+`cmd_mox.test_doubles` emits a `DeprecationWarning`; they are not exported from
+`cmd_mox.__all__`. See the [changelog](../CHANGELOG.md) for the migration.
 
 ## Describe the calls you expect
 
@@ -1595,14 +1613,19 @@ rationale.
 <!-- api-reference:start -->
 
 These symbols are exported from the `cmd_mox` package itself, mirroring
-`cmd_mox.__all__`.
+`cmd_mox.__all__`. The deprecated aliases below are listed for completeness but
+are no longer exported.
 
 ### Controller and test doubles
 
 - `CmdMox` – controller implementing record → replay → verify.
 - `CommandDouble` – the fluent test double returned by the factory methods.
-- `StubCommand`, `MockCommand`, `SpyCommand` – aliases of `CommandDouble` for
-  annotations.
+- `StubCommand`, `MockCommand`, `SpyCommand` – deprecated aliases of
+  `CommandDouble`, retained for one release and eligible for removal in the
+  following release. Access through either `cmd_mox` or `cmd_mox.test_doubles`
+  emits a `DeprecationWarning`, and a star import does not bind them. Use
+  `CommandDouble` and compare `double.kind` with `DoubleKind` instead; see the
+  [changelog](../CHANGELOG.md).
 - `Expectation` – the argument, stdin, and environment expectation behind a
   double.
 - `Invocation` – a captured call: command, args, stdin, env, and results.
