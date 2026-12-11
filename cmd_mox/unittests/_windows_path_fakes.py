@@ -123,6 +123,13 @@ class FakeWindowsPathApi:
     def win_dll(self, name: str, *, use_last_error: bool = False) -> _FakeKernel32:
         """Load the fake ``kernel32`` and record how the caller asked for it.
 
+        Parameters
+        ----------
+        name : str
+            DLL name the production code requested.
+        use_last_error : bool, optional
+            Whether the caller asked ctypes to capture the last error.
+
         Returns
         -------
         _FakeKernel32
@@ -154,6 +161,11 @@ class FakeWindowsPathApi:
     def format_error(code: int) -> str:
         """Return a stable message for a Win32 *code*.
 
+        Parameters
+        ----------
+        code : int
+            Win32 error code to describe.
+
         Returns
         -------
         str
@@ -179,11 +191,22 @@ class FakeWindowsPathApi:
         self.capture_error(self.error_code)
 
     def capture_error(self, code: int) -> None:
-        """Store *code* only when the caller requested last-error tracking."""
+        """Store *code* only when the caller requested last-error tracking.
+
+        Parameters
+        ----------
+        code : int
+            Error code reported by the failing call.
+        """
         self.last_error = code if self.use_last_error else 0
 
     def record_too_small(self, size: int) -> None:
         """Record a failed buffer size, rejecting a retry that did not grow.
+
+        Parameters
+        ----------
+        size : int
+            Buffer size the successful call reported as too small.
 
         Raises
         ------
@@ -254,8 +277,20 @@ class _FakeGetShortPathNameW:
             raise AssertionError(msg)
 
     def _validate_arguments(self, path: str, buffer: UnicodeBuffer, size: int) -> None:
-        """Validate the declared argtypes as ctypes would before the call."""
-        for argtype, value in zip(self.argtypes, (path, buffer, size), strict=False):
+        """Validate the declared argtypes as ctypes would before the call.
+
+        Raises
+        ------
+        TypeError
+            If more argtypes are declared than arguments were supplied.
+        """
+        arguments = (path, buffer, size)
+        if len(self.argtypes) > len(arguments):
+            msg = (
+                "GetShortPathNameW received fewer arguments than its argtypes declares"
+            )
+            raise TypeError(msg)
+        for argtype, value in zip(self.argtypes, arguments, strict=False):
             typ.cast("ArgumentType", argtype).from_param(value)
 
     def _resolve(self, path: str, buffer: UnicodeBuffer, size: int) -> int:

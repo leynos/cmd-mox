@@ -15,7 +15,13 @@ def write_mutmut_pytester_config(directory: Path) -> None:
     process working directory when the module is imported. A pytester
     subprocess runs from its temporary project, where no pyproject.toml
     exists, so name the mutable source beside it. Pytest ignores the
-    ``[mutmut]`` section, and the file is written only during a mutation run.
+    ``[mutmut]`` section, and nothing is written unless ``MUTANT_UNDER_TEST``
+    is set.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Temporary project directory that receives the configuration file.
     """
     if "MUTANT_UNDER_TEST" not in os.environ:
         return
