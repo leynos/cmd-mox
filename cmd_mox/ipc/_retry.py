@@ -12,7 +12,6 @@ import dataclasses as dc
 import random
 import time
 import typing as typ
-import warnings
 
 from cmd_mox._validators import (
     validate_retry_attempts,
@@ -29,16 +28,7 @@ _DEFAULT_CONNECT_JITTER: typ.Final[float] = 0.2
 _MIN_RETRY_SLEEP: typ.Final[float] = 0.001
 
 
-class _Unset:
-    """Sentinel type distinguishing an omitted argument from a supplied one."""
-
-    __slots__ = ()
-
-
-_UNSET: typ.Final[_Unset] = _Unset()
-
-
-@dc.dataclass(frozen=True, slots=True, init=False)
+@dc.dataclass(frozen=True, slots=True)
 class RetryConfig:
     """Immutable configuration for one bounded retry sequence.
 
@@ -62,85 +52,19 @@ class RetryConfig:
     backoff: float = _DEFAULT_CONNECT_BACKOFF
     jitter: float = _DEFAULT_CONNECT_JITTER
 
-    def __init__(
-        self,
-        attempts: int | _Unset = _UNSET,
-        backoff: float = _DEFAULT_CONNECT_BACKOFF,
-        jitter: float = _DEFAULT_CONNECT_JITTER,
-        *,
-        retries: int | _Unset = _UNSET,
-    ) -> None:
-        """Build a validated retry configuration.
-
-        Parameters
-        ----------
-        attempts:
-            Total number of attempts permitted, defaulting to three.
-        backoff:
-            Base delay between attempts in seconds, defaulting to 0.05.
-        jitter:
-            Fractional randomisation of each delay, defaulting to 0.2.
-        retries:
-            Deprecated alias for *attempts*, removed in 0.4.0.
+    def __post_init__(self) -> None:
+        """Validate the retry fields as soon as the value is built.
 
         Raises
         ------
         TypeError
-            If *attempts* and *retries* are both supplied, or a field has the
-            wrong type.
+            If a field has the wrong type.
         ValueError
             If a field is outside its documented range.
         """  # ruff: ignore[docstring-extraneous-exception] - the validators raise these caller-visible failures
-        if attempts is not _UNSET and retries is not _UNSET:
-            msg = (
-                "RetryConfig() accepts either 'attempts' or the deprecated "
-                "'retries', not both"
-            )
-            raise TypeError(msg)
-        if retries is not _UNSET:
-            warnings.warn(
-                "RetryConfig(retries=...) is deprecated; use "
-                "RetryConfig(attempts=...) instead. The keyword will be "
-                "removed in 0.4.0.",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            attempts = retries
-        if isinstance(attempts, _Unset):
-            resolved_attempts = _DEFAULT_CONNECT_RETRIES
-        else:
-            resolved_attempts = attempts
-        # Assign before validating so the final object is built once, with the
-        # frozen dataclass contract intact even if a validator raises.
-        object.__setattr__(self, "attempts", resolved_attempts)
-        object.__setattr__(self, "backoff", backoff)
-        object.__setattr__(self, "jitter", jitter)
-        validate_retry_attempts(resolved_attempts)
-        validate_retry_backoff(backoff)
-        validate_retry_jitter(jitter)
-
-    @property
-    def retries(self) -> int:
-        """The deprecated alias for :attr:`attempts`.
-
-        Returns
-        -------
-        int
-            The configured attempt limit.
-
-        Warns
-        -----
-        DeprecationWarning
-            Always; use :attr:`attempts` instead. The alias is removed in
-            0.4.0.
-        """
-        warnings.warn(
-            "RetryConfig.retries is deprecated; use RetryConfig.attempts "
-            "instead. The property will be removed in 0.4.0.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self.attempts
+        validate_retry_attempts(self.attempts)
+        validate_retry_backoff(self.backoff)
+        validate_retry_jitter(self.jitter)
 
 
 @dc.dataclass(slots=True)

@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
-import textwrap
 import typing as typ
-from pathlib import Path
 
 import pytest
 
@@ -28,102 +24,22 @@ from cmd_mox.ipc.wire import (
 if typ.TYPE_CHECKING:
     from syrupy.assertion import SnapshotAssertion
 
-_REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
+def test_ipc_exports_the_domain_classes() -> None:
+    """cmd_mox and cmd_mox.ipc share the domain class identities."""
+    import cmd_mox
+    from cmd_mox import ipc
 
-def _run_python(
-    code: str, *, warnings_as_errors: bool = False
-) -> subprocess.CompletedProcess[str]:
-    """Run *code* in a fresh interpreter rooted at the repository.
-
-    Returns
-    -------
-    subprocess.CompletedProcess[str]
-        The finished process, with captured standard output and error.
-    """
-    command = [sys.executable]
-    if warnings_as_errors:
-        command.extend(["-W", "error::DeprecationWarning"])
-    command.extend(["-c", code])
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv
-        command,
-        cwd=_REPOSITORY_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
+    assert cmd_mox.Invocation is ipc.Invocation is Invocation, (
+        "Invocation re-export changed"
     )
-
-
-_WARNING_RECORD_CODE = textwrap.dedent(
-    """
-    import warnings
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        import cmd_mox.ipc.models
-
-    [warning] = caught
-    print(type(warning.message).__name__)
-    print(warning.message)
-    """
-)
-
-
-def test_importing_models_warns_with_the_removal_version(
-    snapshot: SnapshotAssertion,
-) -> None:
-    """Importing the compatibility module names its replacement and removal."""
-    result = _run_python(_WARNING_RECORD_CODE)
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout == snapshot, "the deprecation message changed"
-
-
-def test_importing_models_fails_under_warnings_as_errors() -> None:
-    """The deprecated import is an error when deprecations are errors."""
-    result = _run_python("import cmd_mox.ipc.models\n", warnings_as_errors=True)
-
-    assert result.returncode != 0, "the deprecated import did not warn"
-
-
-def test_importing_the_ipc_package_does_not_warn() -> None:
-    """The supported import path stays warning-free under warnings-as-errors."""
-    code = "import cmd_mox.ipc\n"
-
-    result = _run_python(code, warnings_as_errors=True)
-
-    assert result.returncode == 0, result.stderr
-
-
-def test_models_reexports_the_domain_classes() -> None:
-    """The compatibility module preserves the four domain class identities."""
-    code = textwrap.dedent(
-        """
-        import warnings
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            import cmd_mox.ipc.models as models
-
-        import cmd_mox
-        import cmd_mox.ipc as ipc
-        from cmd_mox.domain import (
-            Invocation,
-            PassthroughRequest,
-            PassthroughResult,
-            Response,
-        )
-
-        assert cmd_mox.Invocation is ipc.Invocation is models.Invocation is Invocation
-        assert cmd_mox.Response is ipc.Response is models.Response is Response
-        assert ipc.PassthroughRequest is models.PassthroughRequest is PassthroughRequest
-        assert ipc.PassthroughResult is models.PassthroughResult is PassthroughResult
-        """
+    assert cmd_mox.Response is ipc.Response is Response, "Response re-export changed"
+    assert ipc.PassthroughRequest is PassthroughRequest, (
+        "PassthroughRequest re-export changed"
     )
-
-    result = _run_python(code)
-
-    assert result.returncode == 0, result.stderr
+    assert ipc.PassthroughResult is PassthroughResult, (
+        "PassthroughResult re-export changed"
+    )
 
 
 def test_invocation_to_payload_round_trip(snapshot: SnapshotAssertion) -> None:

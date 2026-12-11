@@ -8,17 +8,17 @@
 
 Read this note when you import from `cmd_mox.ipc`, configure `RetryConfig`,
 construct `CallbackIPCServer` or `CallbackNamedPipeServer`, or use
-`cmd_mox.fs_retry` directly. It covers the IPC surface changes that follow
-0.3.0; the deprecated compatibility shims are removed in 0.4.0. Most test
-suites are unaffected: the supported record, replay, and controller API does
-not change.
+`cmd_mox.fs_retry` directly. It covers the IPC surface changes for 0.3.0-beta2.
+The beta 1 compatibility shims are removed directly, without a deprecation
+window. Most test suites are unaffected: the supported record, replay, and
+controller API does not change.
 
 ## Impact at a glance
 
 | Priority           | Area                            | What to do                                                                                                                             |
 | ------------------ | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Required if called | `cmd_mox.ipc.models`            | Import the four classes from `cmd_mox.ipc`; the module warns and is removed in 0.4.0.                                                  |
-| Required if called | `RetryConfig(retries=...)`      | Pass `attempts=`; the `retries` keyword and property warn and are removed in 0.4.0.                                                    |
+| Required if called | `cmd_mox.ipc.models`            | Import the four classes from `cmd_mox.ipc`; the module is removed.                                                                     |
+| Required if called | `RetryConfig(retries=...)`      | Pass `attempts=`; the `retries` keyword and property are removed.                                                                      |
 | Required if called | `RetryConfig.validate()`        | Stop calling it; construction validates, and the client checks the timeout once per request.                                           |
 | Required if called | Retry helpers and constants     | Stop importing `retry_with_backoff`, `RetryStrategy`, `calculate_retry_delay`, or the `DEFAULT_CONNECT_*` and `MIN_RETRY_SLEEP` names. |
 | Required if called | `TimeoutConfig` and `timeouts=` | Pass `timeout=` and `accept_timeout=` keyword arguments to every server constructor.                                                   |
@@ -43,8 +43,8 @@ from cmd_mox.ipc.models import Invocation, Response
 from cmd_mox.ipc import Invocation, Response
 ```
 
-Importing `cmd_mox.ipc.models` raises a `DeprecationWarning` that names this
-replacement and its removal in 0.4.0.
+The compatibility module is removed: importing `cmd_mox.ipc.models` raises
+`ModuleNotFoundError`.
 
 ## 2. Rename RetryConfig's retries keyword to attempts
 
@@ -68,8 +68,9 @@ assert config.attempts == 4
 
 `attempts` keeps the old meaning: the total number of calls, not the number of
 retries after the first failure. Positional construction is unchanged:
-`RetryConfig(4, 0.1, 0.2)`. The configuration is frozen, so build a new value
-instead of assigning to a field.
+`RetryConfig(4, 0.1, 0.2)`. The removed keyword is rejected with `TypeError`,
+and reading `.retries` raises `AttributeError`. The configuration is frozen, so
+build a new value instead of assigning to a field.
 
 ## 3. Configure callback servers with scalar timeouts
 
@@ -176,20 +177,15 @@ The retry loop is an implementation detail of the client.
 
 ## Common errors and fixes
 
-- **Error:**
-
-  ```text
-  DeprecationWarning: cmd_mox.ipc.models is deprecated; import Invocation,
-  PassthroughRequest, PassthroughResult, and Response from cmd_mox.ipc
-  instead. The module will be removed in 0.4.0.
-  ```
-
+- **Error:** `ModuleNotFoundError: No module named 'cmd_mox.ipc.models'`
   - **Fix:** Import the classes from `cmd_mox.ipc`.
 - **Error:** `dataclasses.FrozenInstanceError`
   - **Fix:** Construct a new `RetryConfig` instead of assigning to it.
-- **Error:** `TypeError: RetryConfig() accepts either 'attempts' or the
-  deprecated 'retries', not both`
-  - **Fix:** Pass only `attempts`.
+- **Error:** `TypeError: RetryConfig.__init__() got an unexpected keyword
+  argument 'retries'`
+  - **Fix:** Pass `attempts=` instead.
+- **Error:** `AttributeError: 'RetryConfig' object has no attribute 'retries'`
+  - **Fix:** Read `.attempts` instead.
 - **Error:** `TypeError: __init__() got an unexpected keyword argument
   'timeouts'`
   - **Fix:** Pass `timeout=` and `accept_timeout=` instead.

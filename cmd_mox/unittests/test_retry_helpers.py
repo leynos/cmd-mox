@@ -51,26 +51,18 @@ def test_retry_config_is_frozen() -> None:
         config.attempts = 5  # type: ignore[misc, ty:invalid-assignment] - the test proves the frozen contract
 
 
-def test_retry_config_accepts_the_deprecated_retries_keyword() -> None:
-    """The old keyword still sets attempts, with a deprecation warning."""
-    with pytest.warns(DeprecationWarning, match="attempts"):
-        config = RetryConfig(retries=4)
-
-    assert config.attempts == 4, "the deprecated keyword did not set attempts"
+def test_retry_config_rejects_the_removed_retries_keyword() -> None:
+    """The removed retries keyword is rejected as an unknown keyword."""
+    with pytest.raises(TypeError, match="unexpected keyword argument 'retries'"):
+        RetryConfig(retries=4)  # type: ignore[call-arg, ty:unknown-argument] - the test proves the removed keyword stays removed
 
 
-def test_retry_config_deprecated_retries_property_warns() -> None:
-    """The old read-only property still returns attempts and warns."""
+def test_retry_config_has_no_retries_attribute() -> None:
+    """The removed retries property is not retained as an alias."""
     config = RetryConfig(attempts=2)
 
-    with pytest.warns(DeprecationWarning, match="attempts"):
-        assert config.retries == 2, "the deprecated property changed the value"
-
-
-def test_retry_config_rejects_attempts_and_retries_together() -> None:
-    """Supplying both spellings is ambiguous and must fail."""
-    with pytest.raises(TypeError, match="not both"):
-        RetryConfig(attempts=2, retries=2)
+    with pytest.raises(AttributeError):
+        assert config.retries == 2  # type: ignore[attr-defined, ty:unresolved-attribute] - the test proves the removed property stays removed
 
 
 def test_retry_config_accepts_positional_fields() -> None:
