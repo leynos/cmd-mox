@@ -1,0 +1,257 @@
+"""Behavioural tests for the Windows-only environment path helpers.
+
+The helpers can run on any host once the platform flag and the Win32
+short-path API are substituted, so these tests describe the buffer contract,
+the error policy, and the ``PATHEXT`` rules without a Windows runner.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import os
+from pathlib import Path
+
+import pytest
+
+import cmd_mox.environment as envmod
+from cmd_mox import _path_utils as path_utils
+from cmd_mox.unittests._windows_path_fakes import install_windows_path_api
+
+DEFAULT_PATHEXT = os.pathsep.join([".COM", ".EXE", ".BAT", ".CMD"])
+# Carry the extra byte needed for the terminator.
+BOUNDARY_ALIAS = "C:\\" + "a" * 256
+LONG_ALIAS = "C:\\" + "b" * 257
+
+
+def test_get_short_path_returns_none_off_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off Windows the helper declines before it imports any Win32 surface."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
+    calls: list[object] = []
+
+    def unexpected_win_dll(*args: object, **kwargs: object) -> None:
+        """Fail the test if Windows-only code reaches the DLL loader."""
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(ctypes, "WinDLL", unexpected_win_dll, raising=False)
+
+    assert envmod._get_short_path(Path("C:/Projects/Example")) is None
+    assert calls == [], "the DLL loader must not run off Windows"
+
+
+def test_get_short_path_returns_the_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A successful call returns the short path the API copied."""
+    api = install_windows_path_api(monkeypatch, alias="C:\\SHORT~1")
+
+    result = envmod._get_short_path(Path("C:\\Projects\\Example"))
+
+    assert result == Path("C:\\SHORT~1")
+    assert api.dll_names == ["kernel32"], "only kernel32 may be loaded"
+    assert api.use_last_error is True, "error codes require last-error tracking"
+
+
+def test_get_short_path_accepts_an_alias_that_fills_the_initial_buffer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An alias plus its terminator may exactly fill the initial buffer."""
+    api = install_windows_path_api(monkeypatch, alias=BOUNDARY_ALIAS)
+
+    result = envmod._get_short_path(Path("C:\\short"))
+
+    assert result == Path(BOUNDARY_ALIAS)
+    assert api.failed_sizes == [], "the first buffer was already large enough"
+
+
+def test_get_short_path_grows_the_buffer_for_a_long_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A required size past the initial buffer grows the buffer and retries."""
+    api = install_windows_path_api(monkeypatch, alias=LONG_ALIAS)
+
+    result = envmod._get_short_path(Path("C:\\short"))
+
+    assert result == Path(LONG_ALIAS)
+    assert api.failed_sizes == [260], "the first buffer must be reported short"
+
+
+def test_get_short_path_follows_repeated_growth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each reported size above the current buffer drives another retry."""
+    api = install_windows_path_api(
+        monkeypatch,
+        alias="C:\\SHORT~1",
+        required_sizes=[300, 400, 500],
+    )
+
+    result = envmod._get_short_path(Path("C:\\short"))
+
+    assert result == Path("C:\\SHORT~1")
+    assert api.failed_sizes == [260, 301, 401], (
+        "every reported size must lead to a strictly larger buffer"
+    )
+
+
+@pytest.mark.parametrize("error_code", [0, 2, 3])
+def test_get_short_path_treats_absent_aliases_as_unavailable(
+    monkeypatch: pytest.MonkeyPatch, error_code: int
+) -> None:
+    """The documented non-fatal error codes fall back to the original path."""
+    api = install_windows_path_api(monkeypatch, alias=None, error_code=error_code)
+
+    assert envmod._get_short_path(Path("C:\\Projects\\Example")) is None
+    assert api.use_last_error is True, "the error code must be captured"
+
+
+def test_get_short_path_raises_for_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unexpected Win32 failures surface the system message as ``OSError``."""
+    install_windows_path_api(monkeypatch, alias=None, error_code=5)
+
+    with pytest.raises(OSError, match=r"^Win32 error 5$") as excinfo:
+        envmod._get_short_path(Path("C:\\Projects\\Example"))
+
+    assert str(excinfo.value) == "Win32 error 5"
+
+
+def test_maybe_shorten_windows_path_selects_the_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long Windows path is replaced by the API-provided short alias."""
+    install_windows_path_api(monkeypatch, alias="C:\\SHORT~1")
+    monkeypatch.setattr(envmod, "_MAX_PATH_THRESHOLD", 1)
+    original = Path("C:\\long-directory-name")
+
+    assert envmod._maybe_shorten_windows_path(original) == Path("C:\\SHORT~1")
+
+
+def test_maybe_shorten_windows_path_falls_back_on_error_two(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing short alias keeps the caller's original path."""
+    install_windows_path_api(monkeypatch, alias=None, error_code=2)
+    monkeypatch.setattr(envmod, "_MAX_PATH_THRESHOLD", 1)
+    original = Path("C:\\long-directory-name")
+
+    assert envmod._maybe_shorten_windows_path(original) == original
+
+
+def test_maybe_shorten_windows_path_propagates_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failures outside the absent-alias policy are not swallowed."""
+    install_windows_path_api(monkeypatch, alias=None, error_code=5)
+    monkeypatch.setattr(envmod, "_MAX_PATH_THRESHOLD", 1)
+
+    with pytest.raises(OSError, match="Win32 error 5"):
+        envmod._maybe_shorten_windows_path(Path("C:\\long-directory-name"))
+
+
+def _pathext_after_ensure(
+    monkeypatch: pytest.MonkeyPatch, snapshot: dict[str, str]
+) -> str:
+    """Run the helper and return the resulting live ``PATHEXT`` value."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    original_snapshot = dict(snapshot)
+
+    envmod._ensure_windows_pathext(snapshot)
+
+    assert snapshot == original_snapshot, "the snapshot must not be mutated"
+    return os.environ["PATHEXT"]
+
+
+@pytest.mark.parametrize(
+    ("snapshot", "expected"),
+    [
+        pytest.param({}, DEFAULT_PATHEXT, id="missing"),
+        pytest.param({"PATHEXT": ""}, DEFAULT_PATHEXT, id="empty"),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join([".COM", ".EXE"])},
+            os.pathsep.join([".COM", ".EXE", ".CMD"]),
+            id="existing-without-cmd",
+        ),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join([".com", " .exe "])},
+            os.pathsep.join([".com", ".exe", ".CMD"]),
+            id="lowercase-and-whitespace",
+        ),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join([".COM", ".CMD", ".EXE"])},
+            os.pathsep.join([".COM", ".CMD", ".EXE"]),
+            id="existing-uppercase-cmd",
+        ),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join([".com", ".cmd"])},
+            os.pathsep.join([".com", ".cmd"]),
+            id="existing-lowercase-cmd",
+        ),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join(["", ""])},
+            ".CMD",
+            id="separator-only",
+        ),
+        pytest.param({"PATHEXT": "   "}, ".CMD", id="whitespace-only"),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join([".CMD", ".CMD"])},
+            os.pathsep.join([".CMD", ".CMD"]),
+            id="duplicate-cmd",
+        ),
+        pytest.param(
+            {"PATHEXT": os.pathsep.join([" .COM ", " "])},
+            os.pathsep.join([".COM", ".CMD"]),
+            id="empty-segment",
+        ),
+    ],
+)
+def test_ensure_windows_pathext_adds_cmd_with_exact_ordering(
+    monkeypatch: pytest.MonkeyPatch,
+    snapshot: dict[str, str],
+    expected: str,
+) -> None:
+    """``.CMD`` is present without reordering or duplicating existing entries."""
+    assert _pathext_after_ensure(monkeypatch, snapshot) == expected
+
+
+def test_ensure_windows_pathext_uses_the_snapshot_not_the_live_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The entry snapshot decides the result even when the live value differs."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
+    monkeypatch.setenv("PATHEXT", ".LIVE")
+    snapshot = {"PATHEXT": ".OLD"}
+    expected = os.pathsep.join([".OLD", ".CMD"])
+
+    envmod._ensure_windows_pathext(snapshot)
+
+    assert os.environ["PATHEXT"] == expected
+    assert snapshot == {"PATHEXT": ".OLD"}
+
+
+def test_ensure_windows_pathext_is_idempotent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Repeating the call against one snapshot leaves the same value."""
+    snapshot = {"PATHEXT": ".COM"}
+    first = _pathext_after_ensure(monkeypatch, snapshot)
+    second = _pathext_after_ensure(monkeypatch, snapshot)
+
+    assert first == second == os.pathsep.join([".COM", ".CMD"])
+
+
+def test_ensure_windows_pathext_is_a_noop_off_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Off Windows neither an existing nor an absent variable is touched."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
+    monkeypatch.setenv("PATHEXT", ".KEEP")
+
+    envmod._ensure_windows_pathext({"PATHEXT": ".SNAP"})
+
+    assert os.environ["PATHEXT"] == ".KEEP"
+    monkeypatch.delenv("PATHEXT")
+    envmod._ensure_windows_pathext({})
+    assert "PATHEXT" not in os.environ
