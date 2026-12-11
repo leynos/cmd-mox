@@ -160,3 +160,24 @@ def test_extra_invocation_reports_count(
         "Observed calls:\n  2",
         "Last call:\n  echo()",
     )
+
+
+def test_unused_ordered_stub_fails_verification() -> None:
+    """An ordered stub still occupies its place even when never called."""
+    mox = CmdMox()
+    mox.stub("orphan").returns(stdout="unused").in_order()
+    mox.__enter__()
+    mox.replay()
+
+    with pytest.raises(UnfulfilledExpectationError):
+        mox.verify()
+
+
+def test_unused_ordinary_stub_passes_verification() -> None:
+    """Ordinary stubs answer calls but are never count-verified."""
+    mox = CmdMox()
+    mox.stub("orphan").returns(stdout="unused")
+    mox.__enter__()
+    mox.replay()
+
+    mox.verify()

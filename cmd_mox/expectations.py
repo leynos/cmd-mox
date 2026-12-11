@@ -35,7 +35,52 @@ ArgMatcher = str | cabc.Callable[[str], bool]
 
 @dc.dataclass(slots=True)
 class Expectation:
-    """Expectation details for a command invocation."""
+    r"""Expectation details for a command invocation.
+
+    Attributes
+    ----------
+    name : str
+        Command name this expectation applies to.
+    args : list of str or None
+        Exact positional arguments, or ``None`` when not configured.
+    match_args : list of ArgMatcher or None
+        One literal or predicate per argument, or ``None`` when not
+        configured.
+    stdin : str or collections.abc.Callable or None
+        Literal stdin text, predicate, or ``None`` when unconstrained.
+    env : dict[str, str]
+        Environment variables the invocation must contain. The expected
+        mapping is a subset: the invocation may carry other variables.
+    count : int
+        Required number of calls. Mocks enforce it; spies enforce it only
+        when :attr:`count_explicit` is true.
+    ordered : bool
+        Whether the expectation takes part in ordered verification.
+    count_explicit : bool
+        Whether a fluent count setter configured :attr:`count`, which makes a
+        spy enforce the count.
+
+    Notes
+    -----
+    :meth:`with_args` and :meth:`with_matching_args` are mutually exclusive;
+    a second argument expectation raises
+    :class:`ExpectationConfigurationError` rather than replacing the first.
+    :meth:`times` is an alias for :meth:`times_called` and marks the count
+    explicit. :meth:`in_order` sets the ordering flag directly; use
+    :meth:`CommandDouble.in_order` when a bounded journal is in play, because
+    only the double form applies the discarded-history guard immediately.
+
+    Examples
+    --------
+    >>> from cmd_mox import Expectation, Invocation
+    >>> invocation = Invocation("sort", [], "pear\napple\n", {})
+    >>> Expectation("sort").with_stdin("pear\napple\n").matches(invocation)
+    True
+    >>> Expectation("sort").with_stdin(lambda text: "apple" in text).matches(
+    ...     invocation
+    ... )
+    True
+    """
 
     name: str
     args: list[str] | None = None

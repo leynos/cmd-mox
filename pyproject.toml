@@ -466,6 +466,9 @@ reason = "The adapter from wait_with_budget to each transport is intentionally p
 [[tool.duplication_gate.allow]]
 members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/server.py"]
 reason = "Both callback transports must import the same four symbols from _server_core: IPCHandlers, _BaseIPCServer, _CallbackServerBase, and _request_pipeline. The matching text is a dictated import prelude, not duplicated logic, and moving it into a third module would only restate the imports both transports already require. The keys are path-only because nose reports the fragment unnamed."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/test_doubles.py", "cmd_mox/_controller_verification.py"]
+reason = "Both modules declare independent TYPE_CHECKING-only import blocks; sharing them would create a module that exists only to re-export unrelated type names."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"
@@ -580,6 +583,26 @@ reason = "_create_backend instantiates the cached class; Skylos misses the dynam
 type = "method"
 full_name = ["cmd_mox.controller.CmdMox._register_order"]
 reason = "CommandDouble.in_order calls this controller registration; Skylos misses it."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["cmd_mox._mock_rejection.RejectionLedger.record"]
+reason = "_DispatchRuntime._reject_mock_invocation records fail-fast rejections through the inherited mixin state; Skylos cannot follow the call."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["cmd_mox._mock_rejection.RejectionLedger.first"]
+reason = "_VerificationRuntime._raise_first_rejected_mock_call reads the earliest rejection through the inherited mixin state; Skylos cannot follow the call."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["cmd_mox.passthrough.PassthroughCoordinator.mark_recorded"]
+reason = "_DispatchRuntime._handle_passthrough_result marks the completed passthrough call through the inherited mixin state; Skylos cannot follow the call."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["cmd_mox.passthrough.PassthroughCoordinator.reset"]
+reason = "_DispatchRuntime._start_ipc_server resets passthrough state for the new replay run through the inherited mixin state; Skylos cannot follow the call."
 
 [tool.skylos.whitelist]
 names = ["bootstrap_shim_path"]

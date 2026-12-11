@@ -11,7 +11,8 @@ if typ.TYPE_CHECKING:  # pragma: no cover - typing only
 
 import pytest
 
-from cmd_mox import CmdMox, controller
+from cmd_mox import CmdMox
+from cmd_mox import _controller_dispatch as controller_dispatch
 
 pytestmark = [pytest.mark.requires_unix_sockets]
 
@@ -48,7 +49,7 @@ def test_replay_cleanup_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
         stack.enter_context(mox)
 
         monkeypatch.setattr(CmdMox, "__exit__", fake_exit)
-        monkeypatch.setattr(controller, "create_shims", boom)
+        monkeypatch.setattr(controller_dispatch, "create_shims", boom)
 
         with pytest.raises(RuntimeError):
             mox.replay()

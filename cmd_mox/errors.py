@@ -41,7 +41,12 @@ class UnexpectedCommandError(VerificationError):
 
 
 class UnfulfilledExpectationError(VerificationError):
-    """A stub or expectation was not called during replay."""
+    """Raised when verification finds fewer calls than a requirement demands.
+
+    Specifically, verification may find fewer relevant calls than an ordered
+    sequence requires, or fewer recorded calls than an expectation's required
+    count.
+    """
 
 
 class StdinTimeoutError(TimeoutError):

@@ -35,7 +35,47 @@ class DoubleKind(enum.StrEnum):
 # R0904 is the same finding, so it carries the same rationale.
 # pylint: disable-next=too-many-public-methods
 class CommandDouble:
-    """Configuration for a stub, mock, or spy command."""
+    r"""Configuration for a stub, mock, or spy command.
+
+    Doubles come from :meth:`CmdMox.stub`, :meth:`CmdMox.mock`, and
+    :meth:`CmdMox.spy`. Configure them with the fluent methods, which return
+    the double so calls chain.
+
+    Attributes
+    ----------
+    name : str
+        Command name represented by this double.
+    kind : DoubleKind
+        Whether this is a stub, mock, or spy.
+    controller : CmdMox
+        Controller that owns the double and its shim registration.
+    expectation : Expectation
+        Matching state for arguments, stdin, environment, count, and order.
+        Prefer the fluent methods over assigning its fields.
+    response : Response
+        Static response configured by :meth:`returns`.
+    handler : collections.abc.Callable or None
+        Response generator configured by :meth:`runs`; ``None`` when the
+        double answers with :attr:`response`.
+    invocations : list of Invocation
+        Calls recorded by mocks and spies, in order. Stubs leave it empty.
+    passthrough_mode : bool
+        Whether :meth:`passthrough` made this spy run the real command.
+
+    Examples
+    --------
+    >>> from cmd_mox import CmdMox
+    >>> mox = CmdMox()
+    >>> date = mox.stub("date").with_args("+%F").returns(stdout="2026-11-18\n")
+    >>> date.expectation.args
+    ['+%F']
+    >>> ping = mox.spy("ping")
+    >>> ping.assert_not_called()
+
+    Call :meth:`in_order` on the double, not on ``double.expectation``, when
+    the controller manages the sequence: it applies the bounded-journal guard
+    before changing the flag. Ordered stubs take part in ordered verification.
+    """
 
     __slots__ = (
         "_recording_session",

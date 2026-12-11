@@ -2,72 +2,83 @@
 
 from __future__ import annotations
 
-import dataclasses as dc
-import enum
 import logging
-import os
 import threading
 import typing as typ
 from collections import deque
 from pathlib import Path
 
-from . import _diagnostic_format, _lifecycle_checks, _path_utils, verifiers
-from ._mock_rejection import RejectionLedger, rejection_response
+from . import _path_utils
+from ._controller_dispatch import Phase, _DispatchRuntime
+from ._controller_verification import _VerificationRuntime
+from ._mock_rejection import RejectionLedger
 from .command_runner import CommandRunner
 from .environment import EnvironmentManager
-from .errors import (
-    ExpectationConfigurationError,
-    LifecycleError,
-    MissingEnvironmentError,
-    UnexpectedCommandError,
-)
-from .ipc import (
-    CallbackIPCServer,
-    CallbackNamedPipeServer,
-    Invocation,
-    PassthroughResult,
-    Response,
-)
-from .passthrough import PassthroughConfig, PassthroughCoordinator
-from .response_policy import (
-    ResponseStrategy,
-    apply_expectation_env,
-    select_response_strategy,
-)
-from .response_strategy import (
-    default_response,
-    execute_handler,
-    finalize_response_env,
-)
-from .shimgen import create_shims, ensure_shim, validate_command_uniqueness
+from .errors import ExpectationConfigurationError
+from .passthrough import PassthroughCoordinator
+from .shimgen import ensure_shim, validate_command_uniqueness
 from .test_doubles import CommandDouble, DoubleKind
-from .verifiers import CountVerifier, OrderVerifier, UnexpectedCommandVerifier
 
 if typ.TYPE_CHECKING:
     import types
 
     from .expectations import Expectation
+    from .ipc import CallbackIPCServer, CallbackNamedPipeServer, Invocation
 
 logger = logging.getLogger(__name__)
 
 
-class _Unset:
-    """Sentinel marking an omitted dispatch double."""
+class CmdMox(_DispatchRuntime, _VerificationRuntime):
+    r"""Central orchestrator implementing the record-replay-verify lifecycle.
 
+    Declare doubles with :meth:`stub`, :meth:`mock`, and :meth:`spy`, start
+    answering calls with :meth:`replay`, then check what ran with
+    :meth:`verify`. Constructor options are documented on :meth:`__init__`.
 
-_UNSET = _Unset()
+    Attributes
+    ----------
+    environment : EnvironmentManager
+        Manager that prepares the shim directory, ``PATH``, and IPC
+        environment variables.
+    journal : collections.deque of Invocation
+        Live diagnostic record of completed calls, oldest first. It is cleared
+        when :meth:`replay` starts and bounded when ``max_journal_entries`` is
+        set. Verification keeps its own record, so the bound never weakens a
+        check.
+    phase : Phase
+        Current lifecycle phase: record, replay, or verify.
+    stubs : dict[str, CommandDouble]
+        Registered stubs keyed by command name. Each access returns a new
+        dictionary.
+    mocks : dict[str, CommandDouble]
+        Registered mocks keyed by command name. Each access returns a new
+        dictionary.
+    spies : dict[str, CommandDouble]
+        Registered spies keyed by command name. Each access returns a new
+        dictionary.
 
+    Examples
+    --------
+    Leave the block to verify automatically:
 
-class Phase(enum.StrEnum):
-    """Lifecycle phases for :class:`CmdMox`."""
+    >>> import shutil
+    >>> import subprocess
+    >>> with CmdMox() as mox:
+    ...     mox.mock("git").with_args("status").returns(stdout="clean\n")
+    ...     mox.replay()
+    ...     result = subprocess.run(
+    ...         [shutil.which("git"), "status"],
+    ...         capture_output=True,
+    ...         text=True,
+    ...         check=True,
+    ...     )
+    ...     mox.verify()
+    >>> result.stdout
+    'clean\n'
 
-    RECORD = "RECORD"
-    REPLAY = "REPLAY"
-    VERIFY = "VERIFY"
-
-
-class CmdMox:
-    """Central orchestrator implementing the record-replay-verify lifecycle."""
+    Construct with ``verify_on_exit=False`` and call :meth:`verify` yourself
+    when the test needs to inspect a failure instead.
+    """
 
     # These keyword-only options form one cohesive public API; grouping them
     # into an options object would fragment every caller's construction site.
@@ -197,13 +208,6 @@ class CmdMox:
         return self._phase
 
     # ------------------------------------------------------------------
-    # Internal helper accessors
-    # ------------------------------------------------------------------
-    def _registered_commands(self) -> set[str]:
-        """Return the names of every registered double."""
-        return set(self._doubles)
-
-    # ------------------------------------------------------------------
     # Context manager protocol
     # ------------------------------------------------------------------
     def __enter__(self) -> CmdMox:
@@ -296,7 +300,10 @@ class CmdMox:
         ValueError
             If *name* differs only by case from an already registered command
             on Windows.
-        """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator raises this caller-visible failure
+        FileExistsError
+            If late registration during replay finds an entry at the launcher
+            path that is not a cmd-mox shim.
+        """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator and ensure_shim raise these caller-visible failures
         self._validate_command_registration(name)
         was_registered = name in self._commands
         self._commands.add(name)
@@ -350,7 +357,17 @@ class CmdMox:
         -------
         CommandDouble
             The registered stub double.
-        """
+
+        Raises
+        ------
+        ValueError
+            If *command_name* is already registered as a different kind.
+            Registration failures from :meth:`register_command`, such as a
+            case-insensitive name collision on Windows, propagate unchanged.
+        FileExistsError
+            If late registration during :class:`Phase.REPLAY` finds a foreign
+            entry at the shim path. See :meth:`register_command`.
+        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
         return self._get_double(command_name, DoubleKind.STUB)
 
     def mock(self, command_name: str) -> CommandDouble:
@@ -360,7 +377,17 @@ class CmdMox:
         -------
         CommandDouble
             The registered mock double.
-        """
+
+        Raises
+        ------
+        ValueError
+            If *command_name* is already registered as a different kind.
+            Registration failures from :meth:`register_command`, such as a
+            case-insensitive name collision on Windows, propagate unchanged.
+        FileExistsError
+            If late registration during :class:`Phase.REPLAY` finds a foreign
+            entry at the shim path. See :meth:`register_command`.
+        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
         return self._get_double(command_name, DoubleKind.MOCK)
 
     def spy(self, command_name: str) -> CommandDouble:
@@ -370,7 +397,17 @@ class CmdMox:
         -------
         CommandDouble
             The registered spy double.
-        """
+
+        Raises
+        ------
+        ValueError
+            If *command_name* is already registered as a different kind.
+            Registration failures from :meth:`register_command`, such as a
+            case-insensitive name collision on Windows, propagate unchanged.
+        FileExistsError
+            If late registration during :class:`Phase.REPLAY` finds a foreign
+            entry at the shim path. See :meth:`register_command`.
+        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
         return self._get_double(command_name, DoubleKind.SPY)
 
     def replay(self) -> None:
@@ -382,7 +419,20 @@ class CmdMox:
         checks.  If the context has been exited (e.g. via
         ``verify_on_exit=False``) the call falls through to the normal
         precondition checks and raises :class:`LifecycleError`.
-        """
+
+        Raises
+        ------
+        LifecycleError
+            If the controller is not in :class:`Phase.RECORD` or the context
+            has not been entered.
+        MissingEnvironmentError
+            If the shim directory or socket path is unavailable.
+        ValueError
+            If a command name is invalid or two names collide by case on
+            Windows while shims are created.
+        OSError
+            If shim creation or binding the IPC endpoint fails.
+        """  # ruff: ignore[docstring-extraneous-exception] - _check_replay_preconditions and _start_ipc_server raise these caller-visible failures
         if self._phase is Phase.REPLAY and self._entered:
             logger.debug("replay() called while already in REPLAY phase; ignoring")
             return
@@ -396,7 +446,54 @@ class CmdMox:
         self._phase = Phase.REPLAY
 
     def verify(self) -> None:
-        """Stop the server and finalise the verification phase."""
+        """Stop the server, check recorded calls, and leave replay mode.
+
+        Verification is valid only while the controller is in
+        :class:`Phase.REPLAY` with an entered environment. It compares the
+        calls reported by the shims with the registered doubles, then stops
+        the IPC server, finalises recording sessions, restores the
+        environment, and, when teardown succeeds, moves the controller to
+        :class:`Phase.VERIFY`.
+
+        Raises
+        ------
+        LifecycleError
+            If the controller is not in :class:`Phase.REPLAY`, including a
+            second call after a successful verification.
+        MissingEnvironmentError
+            If the shim directory or socket path is no longer available.
+        UnexpectedCommandError
+            If a call has no registered double, does not match its double's
+            expectation, exceeds a mock's required count, breaks the ordered
+            sequence, or was rejected by fail-fast mode.
+        UnfulfilledExpectationError
+            If an ordered sequence received fewer calls than it requires, or
+            a count-checked double received fewer calls than its configured
+            count.
+        VerificationError
+            If a spy's attached replay fixture still holds a recording that no
+            call consumed.
+        ExpectationConfigurationError
+            If an ordered stub was marked ``in_order()`` only after a bounded
+            journal discarded its calls.
+
+        Notes
+        -----
+        Checks run in a fixed order: unexpected or mismatched calls, the
+        ordered sequence, mock counts, then replay-fixture consumption. The
+        first failure wins and later checks do not run.
+
+        Teardown always follows the checks, even when one fails: the IPC
+        server stops, recording sessions persist their fixtures, and the
+        environment is restored. Both finalizers run before either error is
+        re-raised. If a finalizer also raises, its exception propagates in
+        place of the check failure, as Python raises the exception from the
+        ``finally`` block. Precondition failures happen before any teardown.
+
+        Mocks are always count-checked. A spy is count-checked only after an
+        explicit :meth:`CommandDouble.times_called` call, and an ordered stub
+        takes part in ordered verification without being count-checked.
+        """  # ruff: ignore[docstring-extraneous-exception] - every check delegates its raise to a verifier or finalizer helper
         self._check_verify_preconditions()
         try:
             self._run_verifiers()
@@ -420,158 +517,6 @@ class CmdMox:
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
-    @staticmethod
-    def _invoke_handler_with_overrides(
-        double: CommandDouble,
-        invocation: Invocation,
-        overrides: dict[str, str],
-    ) -> Response:
-        """Run ``double``'s handler with prevalidated expectation overrides.
-
-        Returns
-        -------
-        Response
-            The handler response with *overrides* merged into its environment.
-        """
-        resp = execute_handler(double, invocation)
-        finalize_response_env(resp, overrides)
-        return resp
-
-    def _response_for_regular(
-        self,
-        double: CommandDouble,
-        invocation: Invocation,
-        overrides: dict[str, str] | None = None,
-    ) -> Response:
-        """Handle a non-passthrough invocation, honouring fail-fast rejection.
-
-        Returns
-        -------
-        Response
-            The handler response, or a failure response for a rejected call.
-        """
-        if self._fail_fast and double.kind is DoubleKind.MOCK:
-            reason = double.expectation.definite_mismatch_reason(invocation)
-            if reason is not None:
-                return self._reject_mock_invocation(double, invocation, reason)
-        applied_overrides = (
-            apply_expectation_env(double, invocation)
-            if overrides is None
-            else overrides
-        )
-        resp = self._invoke_handler_with_overrides(
-            double, invocation, applied_overrides
-        )
-        double.record_invocation(invocation)
-        return resp
-
-    def _reject_mock_invocation(
-        self, double: CommandDouble, invocation: Invocation, reason: str
-    ) -> Response:
-        """Answer a mismatched mock call with a redacted failure response.
-
-        The call is recorded for verification, but the handler is not run.
-
-        Returns
-        -------
-        Response
-            The failure response sent to the caller.
-        """
-        double.record_invocation(invocation)
-        self._rejections.record(double, invocation, reason)
-        safe_args = double.expectation.redacted_arguments(invocation.args)
-        return rejection_response(invocation, reason, safe_args=safe_args)
-
-    def _response_for_replay(
-        self, double: CommandDouble, invocation: Invocation
-    ) -> Response:
-        """Handle a replay-backed invocation before normal spy behaviour.
-
-        Returns
-        -------
-        Response
-            The matched fixture response, or the regular spy response when
-            strict matching is disabled.
-
-        Raises
-        ------
-        RuntimeError
-            If the double has no attached replay session.
-        UnexpectedCommandError
-            If strict matching is enabled and no recording matches.
-        """
-        replay_session = double.replay_session
-        if replay_session is None:
-            msg = "Replay response requested without an attached replay session"
-            raise RuntimeError(msg)
-
-        overrides = apply_expectation_env(double, invocation)
-
-        if matched := replay_session.match(invocation):
-            finalize_response_env(matched, overrides)
-            double.record_invocation(invocation)
-            return matched
-
-        if replay_session.strict_matching:
-            invocation_text = _diagnostic_format.format_invocation_text(invocation)
-            msg = f"No fixture recording matches: {invocation_text}"
-            raise UnexpectedCommandError(msg)
-
-        return self._response_for_regular(double, invocation, overrides)
-
-    def _resolve_response(
-        self, double: CommandDouble | None, invocation: Invocation
-    ) -> Response:
-        """Resolve the response for non-replay invocation paths.
-
-        Returns
-        -------
-        Response
-            The response produced by the selected strategy.
-
-        Raises
-        ------
-        RuntimeError
-            If the selected strategy has no dispatch branch.
-        """
-        if double is None:
-            return default_response(invocation)
-
-        strategy = select_response_strategy(double)
-        match strategy:
-            case ResponseStrategy.PASSTHROUGH:
-                return self._prepare_passthrough(double, invocation)
-            case ResponseStrategy.REGULAR:
-                return self._response_for_regular(double, invocation)
-            case _:
-                msg = f"Unhandled response strategy: {strategy}"
-                raise RuntimeError(msg)
-
-    def _make_response(
-        self,
-        invocation: Invocation,
-        double: CommandDouble | _Unset | None = _UNSET,
-    ) -> Response:
-        """Build the response for an invocation using the appropriate strategy."""
-        if isinstance(double, _Unset):
-            double = self._doubles.get(invocation.command)
-
-        if double is not None and double.replay_session is not None:
-            resp = self._response_for_replay(double, invocation)
-        else:
-            resp = self._resolve_response(double, invocation)
-
-        invocation.apply(resp)
-        return resp
-
-    def _needs_verification_record(self, double: CommandDouble | None) -> bool:
-        """Return whether verification must retain a completed call."""
-        if self._max_journal_entries is None:
-            return True
-        if double is None or double.kind is not DoubleKind.STUB:
-            return True
-        return double.expectation.ordered
-
     def _register_order(self, expectation: Expectation) -> None:
         """Mark *expectation* ordered, rejecting unrecoverable late ordering.
 
@@ -593,197 +538,9 @@ class CmdMox:
                 raise ExpectationConfigurationError(msg)
             expectation.in_order()
 
-    def _record_completed_invocation(
-        self, invocation: Invocation, double: CommandDouble | None
-    ) -> None:
-        """Append a completed invocation to both records under one lock."""
-        snapshot = dc.replace(
-            invocation, args=list(invocation.args), env=dict(invocation.env)
-        )
-        with self._history_lock:
-            self.journal.append(invocation)
-            if self._needs_verification_record(double):
-                self._verification_log.append(snapshot)
-                self._verification_doubles.append(double)
-            else:
-                self._discarded_stub_calls.add(invocation.command)
-
-    def _handle_invocation(self, invocation: Invocation) -> Response:
-        """Record *invocation* and return the configured response."""
-        double = self._doubles.get(invocation.command)
-        resp = self._make_response(invocation, double)
-        if resp.passthrough is None:
-            self._record_completed_invocation(invocation, double)
-        return resp
-
-    def _prepare_passthrough(
-        self, double: CommandDouble, invocation: Invocation
-    ) -> Response:
-        """Record passthrough intent and return instructions for the shim."""
-        overrides = apply_expectation_env(double, invocation)
-        lookup_path = self.environment.original_environment.get(
-            "PATH", os.environ.get("PATH", "")
-        )
-        # Keep overrides and lookup_path separate; the shim merges them.
-        config = PassthroughConfig(
-            lookup_path=lookup_path,
-            timeout=self._runner.timeout,
-            extra_env=overrides or None,
-        )
-        return self._passthrough_coordinator.prepare_request(
-            double, invocation, config, expectation_env=overrides
-        )
-
-    def _handle_passthrough_result(self, result: PassthroughResult) -> Response:
-        """Finalize a passthrough invocation once the shim reports results."""
-        double, invocation, resp = self._passthrough_coordinator.finalize_result(result)
-        double.record_invocation(invocation)
-        self._record_completed_invocation(invocation, double)
-        self._passthrough_coordinator.mark_recorded(invocation.invocation_id)
-        return resp
-
-    def _require_phase(self, expected: Phase, action: str) -> None:
-        """Ensure we're in ``expected`` phase before executing ``action``.
-
-        Raises
-        ------
-        LifecycleError
-            If the controller is not in the *expected* phase.
-        """
-        if self._phase != expected:
-            msg = (
-                f"Cannot call {action}(): not in '{expected.name.lower()}' phase "
-                f"(current phase: {self._phase.name.lower()})"
-            )
-            raise LifecycleError(
-                _lifecycle_checks.append_lifecycle_hint(self._lifecycle_hint, msg)
-            )
-
-    def _require_replay_environment(self) -> None:
-        """Ensure the replay environment attributes the run depends on exist."""
-        _lifecycle_checks.require_env_attrs(self.environment, "shim_dir", "socket_path")
-
-    def _check_replay_preconditions(self) -> None:
-        """Validate state and environment before starting replay.
-
-        Raises
-        ------
-        LifecycleError
-            If the controller is not in the record phase or the context has not
-            been entered.
-        MissingEnvironmentError
-            If the shim directory or socket path is unavailable.
-        """  # ruff: ignore[docstring-extraneous-exception] - _require_replay_environment propagates this caller-visible failure.
-        self._require_phase(Phase.RECORD, "replay")
-        if not self._entered:
-            msg = (
-                "replay() called without entering context "
-                f"(current phase: {self._phase.name.lower()})"
-            )
-            raise LifecycleError(
-                _lifecycle_checks.append_lifecycle_hint(self._lifecycle_hint, msg)
-            )
-        self._require_replay_environment()
-
-    def _start_ipc_server(self) -> None:
-        """Prepare shims and launch the IPC server.
-
-        Raises
-        ------
-        MissingEnvironmentError
-            If the environment manager has not been initialised.
-        """
-        with self._history_lock:
-            self.journal.clear()
-            self._verification_log.clear()
-            self._verification_doubles.clear()
-            self._discarded_stub_calls.clear()
-        self._rejections.clear()
-        self._passthrough_coordinator.reset()
-        self._commands = self._registered_commands() | self._commands
-        if not self._entered and not _lifecycle_checks.is_environment_initialized(
-            self.environment
-        ):
-            msg = "Environment manager not initialised"
-            raise MissingEnvironmentError(msg)
-        shim_dir, socket_path = _lifecycle_checks.validate_replay_environment(
-            self.environment
-        )
-        create_shims(shim_dir, self._commands)
-        server_factory = (
-            CallbackNamedPipeServer if _path_utils.IS_WINDOWS else CallbackIPCServer
-        )
-        self._server = server_factory(
-            socket_path,
-            self._handle_invocation,
-            self._handle_passthrough_result,
-        )
-        self._server.start()
-
     def _cleanup_after_replay_error(self) -> None:
         """Stop the server and restore the environment after failure."""
         self.__exit__(None, None, None)
-
-    def _check_verify_preconditions(self) -> None:
-        """Ensure verify() is called in the correct phase."""
-        self._require_phase(Phase.REPLAY, "verify")
-        self._require_replay_environment()
-
-    def _raise_first_rejected_mock_call(self) -> None:
-        """Raise for the earliest call fail-fast rejected, if any."""
-        if (entry := self._rejections.first()) is not None:
-            verifiers.raise_rejected_mock_error(
-                entry.double.expectation, entry.invocation, entry.reason
-            )
-
-    def _run_verifiers(self) -> None:
-        """Execute the ordered verification checks."""
-        # Mocks always count; spies join only when a setter marked it explicit.
-        expectations = {
-            name: double.expectation
-            for name, double in self._doubles.items()
-            if double.kind is DoubleKind.MOCK
-            or (double.kind is DoubleKind.SPY and double.expectation.count_explicit)
-        }
-        # Snapshot unrecorded calls before reading the log so none are missed.
-        unrecorded = self._passthrough_coordinator.unrecorded_invocations()
-        with self._history_lock:
-            verification_log = list(self._verification_log)
-            dispatch_doubles = list(self._verification_doubles)
-            discarded = set(self._discarded_stub_calls)
-
-        # Read the rejection ledger only after the snapshot: a rejection is
-        # recorded before its call enters the verification log, so anything in
-        # the snapshot is visible here and gets the stdin-free fail-fast
-        # diagnostic instead of the ordinary mismatch formatter.
-        self._raise_first_rejected_mock_call()
-
-        dispatched = list(zip(verification_log, dispatch_doubles, strict=True))
-        inv_map = verifiers.build_count_map(
-            expectations, self._doubles, dispatched, unrecorded
-        )
-        # Creation order is authoritative; OrderVerifier filters on the flag.
-        registered_expectations = [d.expectation for d in self._doubles.values()]
-
-        UnexpectedCommandVerifier().verify(
-            verification_log, self._doubles, dispatch_doubles
-        )
-        OrderVerifier(registered_expectations, discarded).verify(verification_log)
-        CountVerifier().verify(expectations, inv_map)
-        self._verify_replay_sessions_consumed()
-
-    def _verify_replay_sessions_consumed(self) -> None:
-        """Verify attached replay sessions did not leave fixture entries unused."""
-        for double in self._doubles.values():
-            replay_session = double.replay_session
-            if replay_session is not None:
-                replay_session.verify_all_consumed()
-
-    def _finalize_recording_sessions(self) -> None:
-        """Finalize all active recording sessions and persist fixtures."""
-        for double in self._doubles.values():
-            if double._recording_session is not None:
-                double._recording_session.finalize()
 
     def _finalize_verification(self) -> None:
         """Stop the server, clean up the environment, and update phase."""
