@@ -52,13 +52,16 @@ class Expectation:
         Environment variables the invocation must contain. The expected
         mapping is a subset: the invocation may carry other variables.
     count : int
-        Required number of calls. Mocks enforce it; spies enforce it only
-        when :attr:`count_explicit` is true.
+        Number of calls this expectation represents. Mocks always enforce it;
+        an ordered expectation occupies this many places in the ordered
+        sequence, including an ordered spy that never set a count. For a spy,
+        the separate count check applies only when :attr:`count_explicit` is
+        true.
     ordered : bool
         Whether the expectation takes part in ordered verification.
     count_explicit : bool
         Whether a fluent count setter configured :attr:`count`, which makes a
-        spy enforce the count.
+        spy enforce the separate count check.
 
     Notes
     -----

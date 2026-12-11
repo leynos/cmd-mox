@@ -59,13 +59,35 @@ def test_expectation_class_example_matches_stdin() -> None:
     )
 
 
-def test_class_docstring_examples_execute_as_doctests() -> None:
-    """The public class examples run unchanged under doctest."""
-    modules = (cmd_mox.controller, cmd_mox.test_doubles, cmd_mox.expectations)
-    failures = {
-        module.__name__: doctest.testmod(
-            module, globs=dict(vars(module)), verbose=False
-        ).failed
-        for module in modules
-    }
-    assert not any(failures.values()), f"doctest failures: {failures}"
+_CLASS_EXAMPLES = [
+    pytest.param(cmd_mox.controller, cmd_mox.controller.CmdMox, id="CmdMox"),
+    pytest.param(
+        cmd_mox.test_doubles, cmd_mox.test_doubles.CommandDouble, id="CommandDouble"
+    ),
+    pytest.param(
+        cmd_mox.expectations, cmd_mox.expectations.Expectation, id="Expectation"
+    ),
+]
+
+
+def _class_doctest_results(module: object, owner: type) -> tuple[int, int]:
+    """Return attempted and failed doctests for *owner*'s docstring."""
+    finder = doctest.DocTestFinder()
+    runner = doctest.DocTestRunner(verbose=False)
+    attempted = 0
+    failed = 0
+    for test in finder.find(owner, name=owner.__qualname__, globs=dict(vars(module))):
+        result = runner.run(test)
+        attempted += result.attempted
+        failed += result.failed
+    return attempted, failed
+
+
+@pytest.mark.parametrize(("module", "owner"), _CLASS_EXAMPLES)
+def test_class_docstring_examples_execute_as_doctests(
+    module: object, owner: type
+) -> None:
+    """Each public class example runs and attempts at least one case."""
+    attempted, failed = _class_doctest_results(module, owner)
+    assert attempted > 0, f"{owner.__qualname__} has no executable doctest"
+    assert failed == 0, f"{owner.__qualname__}: {failed} doctest(s) failed"

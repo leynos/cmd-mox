@@ -453,11 +453,11 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         """Stop the server, check recorded calls, and leave replay mode.
 
         Verification is valid only while the controller is in
-        :class:`Phase.REPLAY` with an entered environment. It compares the
-        calls reported by the shims with the registered doubles, then stops
-        the IPC server, finalises recording sessions, restores the
-        environment, and, when teardown succeeds, moves the controller to
-        :class:`Phase.VERIFY`.
+        :class:`Phase.REPLAY` and the replay environment is available. It
+        compares the calls reported by the shims with the registered doubles,
+        then stops the IPC server, restores the environment, persists
+        recording fixtures, and moves the controller to
+        :class:`Phase.VERIFY` when teardown succeeds.
 
         Raises
         ------
@@ -468,8 +468,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             If the shim directory or socket path is no longer available.
         UnexpectedCommandError
             If a call has no registered double, does not match its double's
-            expectation, exceeds a mock's required count, breaks the ordered
-            sequence, or was rejected by fail-fast mode.
+            expectation, exceeds the required count of a mock or
+            count-checked spy, breaks the ordered sequence, or was rejected
+            by fail-fast mode.
         UnfulfilledExpectationError
             If an ordered sequence received fewer calls than it requires, or
             a count-checked double received fewer calls than its configured
@@ -487,12 +488,15 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         ordered sequence, mock counts, then replay-fixture consumption. The
         first failure wins and later checks do not run.
 
-        Teardown always follows the checks, even when one fails: the IPC
-        server stops, recording sessions persist their fixtures, and the
-        environment is restored. Both finalizers run before either error is
-        re-raised. If a finalizer also raises, its exception propagates in
-        place of the check failure, as Python raises the exception from the
-        ``finally`` block. Precondition failures happen before any teardown.
+        Teardown always follows the checks, even when one fails. The IPC
+        server stops first, the environment is restored next, and recording
+        sessions then attempt to persist their fixtures. Both finalizer
+        helpers are attempted even when the first raises; the first finalizer
+        error is re-raised in place of a check failure, as Python raises the
+        exception from the ``finally`` block. If ``self._server.stop()``
+        raises, the server reference is cleared but environment restoration
+        is skipped, because that call never returns. Precondition failures
+        happen before any teardown.
 
         Mocks are always count-checked. A spy is count-checked only after an
         explicit :meth:`CommandDouble.times_called` call, and an ordered stub

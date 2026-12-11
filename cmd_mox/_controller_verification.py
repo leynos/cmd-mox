@@ -144,7 +144,21 @@ class _VerificationRuntime:
                 replay_session.verify_all_consumed()
 
     def _finalize_recording_sessions(self) -> None:
-        """Finalize all active recording sessions and persist fixtures."""
+        """Finalize every active recording session and persist its fixture.
+
+        Every attached session is attempted, even when an earlier one fails;
+        the first failure is re-raised after the loop so later fixtures still
+        persist.
+        """
+        first_error: BaseException | None = None
         for double in self._doubles.values():
-            if double._recording_session is not None:
-                double._recording_session.finalize()
+            session = double._recording_session
+            if session is None:
+                continue
+            try:
+                session.finalize()
+            except BaseException as exc:  # ruff: ignore[blind-except] - every session must be attempted, so capture any failure and re-raise the first
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error

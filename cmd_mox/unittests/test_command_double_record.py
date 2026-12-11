@@ -161,3 +161,35 @@ class TestRecordingSessionProperty:
         spy = mox.spy("git").passthrough().record(tmp_path / "fixture.json")
         assert spy.recording_session is not None
         assert isinstance(spy.recording_session, RecordingSession)
+
+
+class TestControllerFinalization:
+    """Tests for CmdMox recording-session teardown."""
+
+    def test_finalize_attempts_every_recording_session(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A failure in one recording session does not stop later sessions."""
+        mox = CmdMox()
+        first = mox.spy("first").passthrough().record(tmp_path / "first.json")
+        second = mox.spy("second").passthrough().record(tmp_path / "second.json")
+        first_session = first.recording_session
+        second_session = second.recording_session
+        assert first_session is not None, "the first session should be attached"
+        assert second_session is not None, "the second session should be attached"
+        seen: list[RecordingSession] = []
+
+        def flaky_finalize(self: RecordingSession) -> None:
+            """Record the attempt and fail for the first session only."""
+            seen.append(self)
+            if self is first_session:
+                msg = "first finalize failed"
+                raise RuntimeError(msg)
+
+        monkeypatch.setattr(RecordingSession, "finalize", flaky_finalize)
+        with pytest.raises(RuntimeError, match="first finalize failed"):
+            mox._finalize_recording_sessions()
+
+        assert seen == [first_session, second_session], (
+            "every attached recording session must be attempted"
+        )
