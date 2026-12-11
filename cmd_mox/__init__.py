@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import importlib
 import typing as typ
-import warnings
 
+from ._deprecated_aliases import resolve_deprecated_alias
+from ._lazy_exports import load_cmd_mox_fixture
 from .comparators import Any, Contains, IsA, Predicate, Regex, StartsWith
 from .controller import CmdMox
 from .environment import EnvironmentManager, temporary_env
@@ -31,11 +32,7 @@ from .platform import (
     unsupported_reason,
 )
 from .shimgen import SHIM_PATH, create_shim_symlinks, create_shims
-from .test_doubles import (
-    _DEPRECATED_ALIASES,
-    CommandDouble,
-    _deprecated_alias_message,
-)
+from .test_doubles import CommandDouble
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -89,32 +86,18 @@ def __getattr__(
     AttributeError
         If ``name`` is neither a deprecated alias nor a submodule in
         :mod:`cmd_mox`.
-    RuntimeError
-        If resolving ``"cmd_mox_fixture"`` fails because an optional
-        dependency of the pytest plugin is unavailable.
     ModuleNotFoundError
         If importing a requested submodule fails because a dependency other
         than the requested module is unavailable.
     """
     if name == "cmd_mox_fixture":
-        try:
-            from .pytest_plugin import cmd_mox as _cmd_mox_fixture
-        except ModuleNotFoundError as exc:  # pytest optional at runtime
-            msg = (
-                "cmd_mox_fixture requires pytest; install 'pytest' to use the fixture."
-            )
-            raise RuntimeError(msg) from exc
-        globals()[name] = _cmd_mox_fixture
-        return _cmd_mox_fixture
+        fixture = load_cmd_mox_fixture()
+        globals()[name] = fixture
+        return fixture
 
-    alias_kind = _DEPRECATED_ALIASES.get(name)
-    if alias_kind is not None:
-        warnings.warn(
-            _deprecated_alias_message(name, alias_kind),
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return CommandDouble
+    alias = resolve_deprecated_alias(name)
+    if alias is not None:
+        return alias
 
     try:
         module = importlib.import_module(f"{__name__}.{name}")

@@ -5,10 +5,17 @@ from __future__ import annotations
 import enum
 import functools
 import typing as typ
-import warnings
 
 from ._argument_diagnostics import render_argument_side
+from ._deprecated_aliases import deprecated_alias_getattr
 from .domain import format_args, mask_env_mapping
+
+# Module-level attribute fallback for the deprecated aliases. Binding the
+# shared resolver by assignment keeps every access warned and uncached without
+# adding another responsibility to this module. The bind is PEP 562 module
+# protocol, not a re-export, so the re-export rule does not model it.
+# pylint: disable-next=reexport-by-assignment
+__getattr__ = deprecated_alias_getattr
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
@@ -735,56 +742,9 @@ class CommandDouble:
     __str__ = __repr__
 
 
-# Backwards compatibility aliases, kept for one release. They resolve through
-# the module __getattr__ below so each access warns and points callers at
-# ``CommandDouble`` and ``double.kind``.
-_DEPRECATED_ALIASES: typ.Final[dict[str, DoubleKind]] = {
-    "StubCommand": DoubleKind.STUB,
-    "MockCommand": DoubleKind.MOCK,
-    "SpyCommand": DoubleKind.SPY,
-}
-
-
-def _deprecated_alias_message(name: str, kind: DoubleKind) -> str:
-    """Return the deprecation warning text for the double alias *name*."""
-    return (
-        f"{name} is a deprecated alias of CommandDouble; use CommandDouble "
-        f"and check double.kind is DoubleKind.{kind.name} instead. The alias "
-        "is retained for one release and eligible for removal in the "
-        "following release."
-    )
-
-
-def __getattr__(name: str) -> type[CommandDouble]:
-    """Resolve a deprecated double alias and warn about its removal.
-
-    Parameters
-    ----------
-    name : str
-        Module attribute being resolved.
-
-    Returns
-    -------
-    type[CommandDouble]
-        The ``CommandDouble`` class for one of the deprecated alias names.
-        The result is deliberately not cached, so every access warns.
-
-    Raises
-    ------
-    AttributeError
-        If *name* is not a deprecated alias name.
-    """
-    kind = _DEPRECATED_ALIASES.get(name)
-    if kind is None:
-        raise AttributeError(name)
-    warnings.warn(
-        _deprecated_alias_message(name, kind),
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    return CommandDouble
-
-
+# Backwards compatibility aliases, kept for one release. The module
+# __getattr__ imported above resolves them, warning on every access and
+# pointing callers at ``CommandDouble`` and ``double.kind``.
 if typ.TYPE_CHECKING:
     # Type checkers resolve these statically; the runtime values come from
     # __getattr__, which emits the deprecation warning on every access.
