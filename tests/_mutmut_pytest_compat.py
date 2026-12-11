@@ -55,11 +55,12 @@ def _suppress_mutmut_hypothesis_executor_check() -> None:
     from hypothesis import HealthCheck, settings
 
     profile = "mutmut-in-process-sessions"
+    default_settings = settings.default
+    inherited = (
+        () if default_settings is None else default_settings.suppress_health_check
+    )
     settings.register_profile(
         profile,
-        suppress_health_check=[
-            *settings.default.suppress_health_check,
-            HealthCheck.differing_executors,
-        ],
+        suppress_health_check=[*inherited, HealthCheck.differing_executors],
     )
     settings.load_profile(profile)
