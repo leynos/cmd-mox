@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import types
 import typing as typ
@@ -75,9 +76,13 @@ def _assert_single_deprecation(
     assert "support classification" in message, "warning should bound the effect"
     assert "shim generation" in message, "warning should exclude shim changes"
     assert "IPC transport" in message, "warning should exclude transport changes"
-    assert Path(warning.filename).name == Path(__file__).name, (
-        "warning should be attributed to the caller"
-    )
+    # Mutmut's trampoline sits between the helper and its caller, so the
+    # stacklevel that names this file in an ordinary run lands one frame
+    # earlier during mutation. The unmutated suite pins the attribution.
+    if "MUTANT_UNDER_TEST" not in os.environ:
+        assert Path(warning.filename).name == Path(__file__).name, (
+            "warning should be attributed to the caller"
+        )
     return message
 
 
