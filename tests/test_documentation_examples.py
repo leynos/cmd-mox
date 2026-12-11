@@ -357,7 +357,7 @@ def test_an_assertion_in_an_uncalled_function_is_not_an_outcome_check() -> None:
     ],
 )
 def test_assertions_in_collected_test_methods_count(code: str) -> None:
-    """pytest collects Test* classes, nested ones included, so their asserts run."""
+    """Asserts in Test* classes run, nested ones included: pytest collects them."""
     (example,) = parse_examples(
         "doc.md", f"<!-- tested-example: collected -->\n```python\n{code}```\n"
     )
@@ -365,7 +365,7 @@ def test_assertions_in_collected_test_methods_count(code: str) -> None:
 
 
 def test_assertions_in_a_non_test_class_do_not_count() -> None:
-    """pytest collects nothing from a class whose name lacks the Test prefix."""
+    """A class without the Test prefix is never collected, so its asserts never run."""
     text = (
         "<!-- tested-example: helperclass -->\n```python\n"
         "class Helper:\n    def test_value(self):\n        assert 1 + 1 == 2\n\n\n"
