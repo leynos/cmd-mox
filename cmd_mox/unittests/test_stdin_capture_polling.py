@@ -36,6 +36,8 @@ from cmd_mox.unittests._stdin_capture_fakes import (
 if typ.TYPE_CHECKING:
     from cmd_mox._stdin_system import StdinSystem
 
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
+
 # --- Scripted polled reads --------------------------------------------------
 
 #: Any non-empty readiness event; the capture only checks truthiness here.

@@ -34,6 +34,8 @@ from cmd_mox.unittests._stdin_capture_fakes import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
+
 # --- Fallback strategy ------------------------------------------------------
 
 
