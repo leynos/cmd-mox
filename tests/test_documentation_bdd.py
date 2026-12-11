@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
+import pytest
 from pytest_bdd import scenario
 
 from tests.steps import *  # ruff: ignore[undefined-local-with-import-star] - pytest-bdd registers step definitions through star imports
@@ -20,6 +22,10 @@ def test_users_guide_lists_public_api_exports() -> None:
     pass
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("MUTANT_UNDER_TEST")),
+    reason="mutated cmd_mox cannot be imported by the example child",
+)
 @scenario(
     str(FEATURES_DIR / "documentation.feature"),
     "published examples are declared and runnable",

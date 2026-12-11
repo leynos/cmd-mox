@@ -11,6 +11,10 @@ from __future__ import annotations
 import tomllib
 from pathlib import Path
 
+import pytest
+
+from tests.helpers.documentation_examples import DOCUMENTS
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -29,3 +33,19 @@ def test_the_spelling_policy_is_copied_into_the_sandbox() -> None:
     assert "typos.local.toml" in _also_copy(), (
         "the mutation sandbox must copy the committed spelling policy"
     )
+
+
+@pytest.mark.parametrize("document", DOCUMENTS)
+def test_gated_documents_are_copied_into_the_sandbox(document: str) -> None:
+    """Every document the example gate reads must exist in the sandbox.
+
+    ``tests/test_documentation_examples.py`` loads the gated documents at
+    import time. An uncopied document aborts collection before any mutant is
+    run, so the sandbox contract has to name every source the gate reads.
+    """
+    copied = _also_copy()
+    covered = any(
+        document == entry or document.startswith(entry.rstrip("/") + "/")
+        for entry in copied
+    )
+    assert covered, f"the mutation sandbox must copy {document}"

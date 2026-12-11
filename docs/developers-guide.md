@@ -672,6 +672,18 @@ Rules contributors meet in practice:
   `CMD_MOX_*` variables. Resolve shimmed commands with `shutil.which` so the
   example also holds on Windows.
 
+Under mutation testing, the contracts that execute an example in a child
+interpreter — `test_published_example_behaves_as_documented` and
+`test_a_failing_example_fails_the_gate` in
+`tests/test_documentation_examples.py`, plus the tested-example scenario in
+`tests/test_documentation_bdd.py` — skip while `MUTANT_UNDER_TEST` is set. The
+child imports `cmd_mox` through mutmut's trampolines, which read the project
+configuration from the child's working directory, and mutation attribution
+cannot see work done in a subprocess. The skip is scoped to those contracts so
+the parser tests and `test_published_fixture_loads` keep their attribution. The
+same pattern is used for `tests/test_atomic_write_process_boundary.py` (see the
+mutation section).
+
 Check a documentation change with:
 
 ```shell
@@ -1918,6 +1930,16 @@ suite there through `uv run`. A repository file a test reads must therefore be
 listed in `also_copy`; the committed spelling policy (`typos.local.toml`) is
 copied for that reason. `tests/test_mutation_sandbox_contract.py` pins that
 property.
+
+The gated documents are also read at collection time: `DOCUMENTS` in
+`tests/helpers/documentation_examples.py` names `README.md`,
+`docs/users-guide.md`, and `docs/v0-3-0-migration-guide.md`, and the example
+gate loads them while the sandbox suite is imported. An uncopied document
+therefore aborts the mutation baseline before any mutant runs. `README.md` is
+listed in `also_copy` for that reason, and
+`test_gated_documents_are_copied_into_the_sandbox` in
+`tests/test_mutation_sandbox_contract.py` requires every gated document to be
+covered by an `also_copy` entry.
 
 The workflow runs in two modes. A **daily schedule** fires a change-scoped run
 that mutates only the source files touched within the detection window, so

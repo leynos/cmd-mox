@@ -370,6 +370,7 @@ do_not_mutate = [
 # policy.
 also_copy = [
     "conftest.py",
+    "README.md",
     "Makefile",
     ".gitignore",
     ".yamllint.yml",
