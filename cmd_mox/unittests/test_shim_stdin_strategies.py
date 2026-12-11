@@ -22,8 +22,8 @@ from cmd_mox.unittests._shim_test_support import (
     _stream_dependencies,
 )
 from cmd_mox.unittests._stdin_capture_fakes import (
-    _Clock,
     _AdvancingPoller,
+    _Clock,
     _PollBudgetExceededError,
     _poller_system,
     _RecordingNativePoller,
