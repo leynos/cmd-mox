@@ -138,14 +138,31 @@ def _real_assertions(node: ast.AST) -> cabc.Iterator[ast.Assert]:
         yield from _real_assertions(child)
 
 
+def _class_opts_out_of_collection(body: list[ast.stmt]) -> bool:
+    """Return whether a ``Test*`` class body stops pytest collecting it."""
+    for statement in body:
+        match statement:
+            case ast.Assign(
+                targets=[ast.Name(id="__test__")], value=ast.Constant(value=False)
+            ):
+                return True
+            case ast.FunctionDef(name="__init__"):
+                return True
+            case _:
+                pass
+    return False
+
+
 def _collected_test_bodies(
     statements: cabc.Iterable[ast.stmt],
 ) -> cabc.Iterator[ast.AST]:
     """Yield the functions pytest collects from ``statements``.
 
-    Those are ``test_*`` functions and the ``test_*`` methods of ``Test*``
-    classes, including ``Test*`` classes nested inside them. Other classes are
-    not searched, because pytest collects nothing from them.
+    This models pytest's default collection rules: ``test_*`` functions and
+    the ``test_*`` methods of ``Test*`` classes, including ``Test*`` classes
+    nested inside them, except classes that opt out with ``__test__ = False``
+    or by defining ``__init__``. Collection customised through configuration
+    or plugins is out of scope; the gated documents use the defaults.
 
     Yields
     ------
@@ -154,7 +171,9 @@ def _collected_test_bodies(
     """
     for node in statements:
         match node:
-            case ast.ClassDef(name=name, body=body) if name.startswith("Test"):
+            case ast.ClassDef(name=name, body=body) if name.startswith(
+                "Test"
+            ) and not _class_opts_out_of_collection(body):
                 yield from _collected_test_bodies(body)
             case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) if (
                 name.startswith("test_")

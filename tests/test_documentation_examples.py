@@ -364,6 +364,26 @@ def test_assertions_in_collected_test_methods_count(code: str) -> None:
     assert example.is_pytest_module, "the example must run under pytest"
 
 
+@pytest.mark.parametrize(
+    "opt_out",
+    [
+        pytest.param("__test__ = False", id="dunder-test-false"),
+        pytest.param("def __init__(self):\n            pass", id="defines-init"),
+    ],
+)
+def test_assertions_in_an_uncollected_test_class_do_not_count(opt_out: str) -> None:
+    """A Test* class that opts out of collection never runs its asserts."""
+    text = (
+        "<!-- tested-example: optout -->\n```python\n"
+        "def test_smoke():\n    pass\n\n\n"
+        "class TestOuter:\n    class TestInner:\n"
+        f"        {opt_out}\n\n"
+        "        def test_value(self):\n            assert 1 == 2\n```\n"
+    )
+    with pytest.raises(ExampleGateError, match="example has no outcome check"):
+        parse_examples("doc.md", text)
+
+
 def test_assertions_in_a_non_test_class_do_not_count() -> None:
     """A class without the Test prefix is never collected, so its asserts never run."""
     text = (
