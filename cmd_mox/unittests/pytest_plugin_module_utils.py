@@ -3,7 +3,28 @@
 from __future__ import annotations
 
 import enum
+import os
 import textwrap
+from pathlib import Path
+
+
+def write_mutmut_pytester_config(directory: Path) -> None:
+    """Write the mutmut source path a nested pytest subprocess imports.
+
+    Mutmut rewrites every mutated module to read its configuration from the
+    process working directory when the module is imported. A pytester
+    subprocess runs from its temporary project, where no pyproject.toml
+    exists, so name the mutable source beside it. Pytest ignores the
+    ``[mutmut]`` section, and the file is written only during a mutation run.
+    """
+    if "MUTANT_UNDER_TEST" not in os.environ:
+        return
+    package_root = Path(__file__).resolve().parents[2]
+    source_path = str(package_root / "cmd_mox").replace("%", "%%")
+    (directory / "setup.cfg").write_text(
+        f"[mutmut]\nsource_paths = {source_path}\n",
+        encoding="utf-8",
+    )
 
 
 class LifecyclePhase(enum.StrEnum):

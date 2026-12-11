@@ -228,12 +228,22 @@ class _FakeGetShortPathNameW:
             The characters copied on success, the required size when the
             buffer is too small, zero on failure, or ``None`` when the
             declared restype is ``None`` (ctypes models that as void).
+        """
+        self._consume_call_budget()
+        self._validate_arguments(path, buffer, size)
+
+        if self.restype is None:
+            return None
+
+        return self._resolve(path, buffer, size)
+
+    def _consume_call_budget(self) -> None:
+        """Raise once the caller exceeds the configured call budget.
 
         Raises
         ------
         AssertionError
-            If a retry does not grow the buffer, the call budget is
-            exhausted, or a required-size script leaves no alias to copy.
+            If the call budget is exhausted.
         """
         self._api.call_count += 1
         if self._api.call_count > self._api.max_calls:
@@ -243,12 +253,13 @@ class _FakeGetShortPathNameW:
             )
             raise AssertionError(msg)
 
+    def _validate_arguments(self, path: str, buffer: UnicodeBuffer, size: int) -> None:
+        """Validate the declared argtypes as ctypes would before the call."""
         for argtype, value in zip(self.argtypes, (path, buffer, size), strict=False):
             typ.cast("ArgumentType", argtype).from_param(value)
 
-        if self.restype is None:
-            return None
-
+    def _resolve(self, path: str, buffer: UnicodeBuffer, size: int) -> int:
+        """Return the Win32 result for a non-void call."""
         if path is None:
             # A null path is a caller error; Win32 reports it as an invalid
             # parameter rather than resolving anything.
@@ -264,6 +275,21 @@ class _FakeGetShortPathNameW:
             self._api.record_too_small(size)
             return required
 
+        return self._copy_alias(buffer)
+
+    def _copy_alias(self, buffer: UnicodeBuffer) -> int:
+        """Copy the configured alias into *buffer* and return its length.
+
+        Returns
+        -------
+        int
+            The alias length excluding the terminator.
+
+        Raises
+        ------
+        AssertionError
+            If no alias is configured to copy.
+        """
         alias = self._api.alias
         if alias is None:
             msg = "required_sizes were configured without an alias to copy"
