@@ -536,7 +536,8 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             writer raises ``AtomicWriteError``, an ``OSError`` subclass.
         ValueError
             If a recording session's fixture path names no file, for example
-            a directory path supplied to :meth:`CommandDouble.record`.
+            ``Path("/")``. An existing named directory instead reaches the
+            atomic writer and raises ``AtomicWriteError``.
         ExpectationConfigurationError
             If an ordered stub was marked ``in_order()`` only after a bounded
             journal discarded its calls.
