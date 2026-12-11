@@ -340,7 +340,7 @@ One runtime DSL keeps the concrete methods visible to type checkers, makes
 unknown attributes fail the way Python attributes normally fail, and stops
 slots from being quietly bypassed. The user-facing contract is in
 [Spies](users-guide.md#spies), and the
-[0.3.0 migration guide](v0-3-0-migration-guide.md#commanddouble-is-a-plain-class)
+[0.3.0 migration guide](v0-3-0-migration-guide.md#6-treat-commanddouble-as-a-plain-class)
 covers upgrading existing tests.
 
 ## Coverage ownership
@@ -680,10 +680,12 @@ uv run --group dev pytest tests/test_documentation_examples.py tests/test_docume
 
 ## Package contents
 
-The built distribution must install only the `cmd_mox` package.
-`pyproject.toml` sets `[tool.setuptools.packages.find] include = ["cmd_mox*"]`
-because pyproject-based setuptools discovery defaults to namespace packages, so
-without an `include` every repository directory (`tests`, `scripts`, `examples`,
+The built distribution must install only the `cmd_mox` package. Design decision
+[8.14](python-native-command-mocking-design.md#814-design-decisions-for-distribution-contents)
+records the rationale. `pyproject.toml` sets
+`[tool.setuptools.packages.find] include = ["cmd_mox*"]` because
+pyproject-based setuptools discovery defaults to namespace packages, so without
+an `include` every repository directory (`tests`, `scripts`, `examples`,
 `docs`) becomes a candidate. The 0.2.0 wheel shipped a top-level `tests`
 package for exactly this reason. `cmd_mox/unittests` is part of `cmd_mox`, and
 ships deliberately.

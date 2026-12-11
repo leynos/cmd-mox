@@ -62,15 +62,45 @@ def test_every_published_document_exists(path: str) -> None:
     assert (ROOT / path).is_file(), f"{path} is registered but missing"
 
 
+def _require_runnable_quick_start(example: Example) -> None:
+    """Fail unless ``example`` is executed as a collected pytest test."""
+    assert example.kind == "tested", (
+        f"{example.name} must be a tested-example so the suite executes it"
+    )
+    assert example.is_pytest_module, (
+        f"{example.name} must stay a pytest test so its assertion runs"
+    )
+
+
 def test_readme_quick_start_is_gated() -> None:
-    """The README's first example is executed, not merely published."""
+    """The README's first example is executed as a pytest test."""
     readme = {
         example.name: example for example in EXAMPLES if example.path == "README.md"
     }
     assert "readme-quick-start" in readme, "README quick start is not gated"
-    assert readme["readme-quick-start"].is_pytest_module, (
-        "the README quick start must stay a pytest test so its assertion runs"
-    )
+    _require_runnable_quick_start(readme["readme-quick-start"])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param(
+            "<!-- tested-example: readme-quick-start -->\n```python\n"
+            "def check_latest_tag(cmd_mox):\n    assert tag == 'v1'\n```\n",
+            id="test-function-renamed",
+        ),
+        pytest.param(
+            "<!-- conftest-example: readme-quick-start -->\n```python\n"
+            "def test_latest_tag(cmd_mox):\n    assert tag == 'v1'\n```\n",
+            id="wrong-marker-kind",
+        ),
+    ],
+)
+def test_quick_start_gate_rejects_unrunnable_shapes(text: str) -> None:
+    """A renamed test or a non-tested marker would let the quick start go unrun."""
+    (example,) = parse_examples("README.md", text)
+    with pytest.raises(AssertionError, match="readme-quick-start must"):
+        _require_runnable_quick_start(example)
 
 
 def test_readme_publishes_the_plugin_set_up() -> None:

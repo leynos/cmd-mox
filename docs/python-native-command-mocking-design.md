@@ -2447,6 +2447,35 @@ Classification is not a runtime capability guarantee. A host reported as
 supported may still lack a usable IPC transport, and the transport layer
 reports that failure directly.
 
+### 8.14 Design Decisions for Distribution Contents
+
+The built distribution installs only the `cmd_mox` package and its subpackages.
+`[tool.setuptools.packages.find]` therefore sets `include = ["cmd_mox*"]`
+rather than excluding unwanted directories.
+
+- **Why an include list.** pyproject-based setuptools discovery defaults to
+  `namespaces = true`, so every repository directory without a `.` in its name
+  is a package candidate, with or without an `__init__.py`. An exclude list
+  must name each one and silently admits any directory added later; the 0.2.0
+  wheel shipped a top-level `tests` package for exactly that reason, and the
+  0.3.0b1 candidate would also have shipped `scripts` and `examples`. Generic
+  top-level names such as these shadow other projects' modules in a user's
+  `site-packages`.
+- **What it excludes.** `tests`, `scripts`, `examples`, `docs`, `features`,
+  and any future top-level directory.
+- **Why `cmd_mox/unittests` stays.** The in-package unit tests are deliberately
+  shipped inside `cmd_mox` (see the mutation-testing and Skylos configuration in
+  `pyproject.toml`). They are namespaced, so they cannot shadow another
+  project's modules.
+- **Consequence for the test suite.** The editable install now exposes only
+  `cmd_mox`, so test code that runs pytest in a fresh process names the
+  checkout explicitly; `run_nested_pytester` passes `-o pythonpath=<checkout>`.
+- **Enforcement.** `tests/test_packaging_contract.py` applies the configured
+  discovery rules, including the namespace default, and fails if a package
+  outside `cmd_mox` would be installed. The developer's guide section "Package
+  contents" adds the pre-release artefact checks (`check-wheel-contents` and
+  `twine check --strict`).
+
 ## IX. Record Mode: Persisting Passthrough Recordings
 
 This section details the design for Record Mode, a feature that transforms

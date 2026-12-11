@@ -35,17 +35,28 @@ class _FenceShape:
     opener: int
     closer: int
     indent: int
+    closer_offset: int = 0
 
 
 def _tested_fence(shape: _FenceShape, body: list[str]) -> str:
-    """Return a marked tested fence with the given delimiter geometry."""
+    """Return a marked tested fence with the given delimiter geometry.
+
+    ``closer_offset`` indents the closing run that many columns beyond the
+    opener's container indentation, independently of the opener itself.
+
+    Returns
+    -------
+    str
+        The Markdown source of one marked fence.
+    """
     pad = " " * shape.indent
+    closer_pad = " " * (shape.indent + shape.closer_offset)
     lines = [
         f"{pad}<!-- tested-example: probe -->",
         f"{pad}{shape.char * shape.opener}python",
         *(f"{pad}{line}" for line in body),
         f"{pad}assert value == 1",
-        f"{pad}{shape.char * shape.closer}",
+        f"{closer_pad}{shape.char * shape.closer}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -121,13 +132,60 @@ def test_prose_without_fences_yields_no_examples(prose: list[str]) -> None:
     )
 
 
-@given(char=FENCE_CHARS, opener=OPENER_LENGTHS, indent=INDENTS)
-def test_every_unmarked_fence_is_rejected(char: str, opener: int, indent: int) -> None:
-    """No delimiter geometry lets an unmarked fence escape the gate."""
+@given(
+    char=FENCE_CHARS,
+    opener=OPENER_LENGTHS,
+    indent=INDENTS,
+    prose=st.lists(SAFE_TEXT.filter(str.strip), max_size=6),
+)
+def test_every_unmarked_fence_is_rejected_at_its_line(
+    char: str, opener: int, indent: int, prose: list[str]
+) -> None:
+    """No delimiter geometry lets an unmarked fence escape, and the error names it."""
     pad = " " * indent
-    text = (
-        f"Intro.\n\n{pad}{char * opener}python\n{pad}print(1)\n{pad}{char * opener}\n"
+    lines = [
+        *prose,
+        "",
+        f"{pad}{char * opener}python",
+        f"{pad}print(1)",
+        f"{pad}{char * opener}",
+    ]
+    fence_line = len(prose) + 2
+
+    with pytest.raises(
+        ExampleGateError, match=rf"^doc\.md:{fence_line}: unmarked fence$"
+    ):
+        parse_examples("doc.md", "\n".join(lines) + "\n")
+
+
+@st.composite
+def _offset_closers(draw: st.DrawFn, *, within: bool) -> _FenceShape:
+    """Draw a fence whose closer is indented independently of its opener."""
+    opener = draw(OPENER_LENGTHS)
+    offsets = (
+        st.integers(min_value=0, max_value=3)
+        if within
+        else st.integers(min_value=4, max_value=7)
+    )
+    return _FenceShape(
+        char=draw(FENCE_CHARS),
+        opener=opener,
+        closer=opener,
+        indent=draw(INDENTS),
+        closer_offset=draw(offsets),
     )
 
-    with pytest.raises(ExampleGateError, match="unmarked fence"):
-        parse_examples("doc.md", text)
+
+@given(shape=_offset_closers(within=True))
+def test_a_closer_up_to_three_columns_deeper_ends_the_fence(shape: _FenceShape) -> None:
+    """CommonMark lets a closer sit up to three columns past its container."""
+    (example,) = parse_examples("doc.md", _tested_fence(shape, []))
+
+    assert example.code == "assert value == 1\n", "the closer must end the fence"
+
+
+@given(shape=_offset_closers(within=False))
+def test_a_closer_four_or_more_columns_deeper_is_content(shape: _FenceShape) -> None:
+    """A run indented four or more columns past its container is indented code."""
+    with pytest.raises(ExampleGateError, match="unterminated fence"):
+        parse_examples("doc.md", _tested_fence(shape, []))
