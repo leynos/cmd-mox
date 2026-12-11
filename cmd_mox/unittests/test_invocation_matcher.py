@@ -61,7 +61,12 @@ def _find_match(
 ) -> int | None:
     """Select from *recordings*, excluding the indices already consumed."""
     excluded = set() if consumed is None else consumed
-    return matcher.find_match(invocation, recordings, excluded)
+    candidates = (
+        (index, recording)
+        for index, recording in enumerate(recordings)
+        if index not in excluded
+    )
+    return matcher.find_match(invocation, candidates)
 
 
 class TestInvocationMatcherStrictMode:
@@ -466,6 +471,16 @@ class TestInvocationMatcherDiscriminatingCases:
         ]
 
         assert _find_match(matcher, make_invocation(), recordings, set()) == 0
+
+    def test_find_match_returns_caller_supplied_indices(self) -> None:
+        """Selection reports the caller's original index, even when sparse."""
+        matcher = InvocationMatcher(strict=True)
+        candidates = [
+            (3, make_recorded_invocation(RecordedInvocationSpec(sequence=5))),
+            (7, make_recorded_invocation(RecordedInvocationSpec(sequence=0))),
+        ]
+
+        assert matcher.find_match(make_invocation(), candidates) == 7
 
     def test_negative_sequence_wins_the_tie_break(self) -> None:
         """A negative sequence still beats any larger sequence."""

@@ -352,7 +352,12 @@ def test_mutation_mutant_is_rejected() -> None:
         """Select correctly, then scribble on the first recording."""
         if recordings:
             recordings[0].args.append("mutated")
-        return honest.find_match(invocation, recordings, consumed)
+        candidates = (
+            (index, recording)
+            for index, recording in enumerate(recordings)
+            if index not in consumed
+        )
+        return honest.find_match(invocation, candidates)
 
     with pytest.raises(AssertionError, match="mutated its inputs"):
         check_find_match(scenario, mutating_find_match)
@@ -417,17 +422,19 @@ def test_adding_unconstrained_live_env_keys_never_removes_a_strict_match(
 
 @given(replay_scenarios())
 @_PROPERTY_SETTINGS
-def test_find_match_mutates_neither_consumed_nor_recordings(
+def test_find_match_mutates_no_recordings(
     scenario: ReplayScenario,
 ) -> None:
-    """Selection is a pure query over its inputs."""
+    """Selection is a pure query over its candidates."""
     matcher = InvocationMatcher(strict=scenario.strict)
     recordings = list(scenario.recordings)
-    consumed = set(scenario.consumed)
+    candidates = [
+        (index, recording)
+        for index, recording in enumerate(recordings)
+        if index not in scenario.consumed
+    ]
     untouched_recordings = copy.deepcopy(recordings)
-    untouched_consumed = set(consumed)
 
-    matcher.find_match(scenario.invocation, recordings, consumed)
+    matcher.find_match(scenario.invocation, candidates)
 
     assert recordings == untouched_recordings
-    assert consumed == untouched_consumed
