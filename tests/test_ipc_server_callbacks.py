@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import dataclasses as dc
 import json
 import threading
 import typing as typ
@@ -17,7 +16,6 @@ from cmd_mox.ipc import (
     IPCServer,
     PassthroughResult,
     Response,
-    TimeoutConfig,
     _server_core,
     invoke_server,
     report_passthrough_result,
@@ -60,15 +58,6 @@ class _OverridingIPCServer(IPCServer):
             A response whose stdout names the overridden passthrough's invocation id.
         """
         return Response(stdout=f"override:{result.invocation_id}")
-
-
-@dc.dataclass(slots=True)
-class TimeoutTestCase:
-    """Test case configuration for timeout validation."""
-
-    timeouts_arg: TimeoutConfig | None
-    expected_timeout: float
-    expected_accept_timeout: float
 
 
 @pytest.fixture
@@ -713,64 +702,78 @@ def test_handle_passthrough_handler_exception_propagates_unchanged(
 
 
 @pytest.mark.parametrize(
-    "test_case",
+    ("timeout", "accept_timeout", "expected_accept_timeout"),
     [
-        pytest.param(
-            TimeoutTestCase(
-                timeouts_arg=TimeoutConfig(timeout=1.25, accept_timeout=0.2),
-                expected_timeout=1.25,
-                expected_accept_timeout=0.2,
-            ),
-            id="custom_timeouts",
-        ),
-        pytest.param(
-            TimeoutTestCase(
-                timeouts_arg=None,
-                expected_timeout=TimeoutConfig().timeout,
-                expected_accept_timeout=min(0.1, TimeoutConfig().timeout / 10),
-            ),
-            id="default_timeouts",
-        ),
+        pytest.param(1.25, 0.2, 0.2, id="custom_timeouts"),
+        pytest.param(5.0, None, min(0.1, 5.0 / 10), id="default_timeouts"),
     ],
 )
-def test_callback_ipcserver_timeout_config(
+def test_callback_ipcserver_timeout_keywords(
     tmp_path: Path,
     echo_handler: cabc.Callable[[Invocation], Response],
     passthrough_handler: cabc.Callable[[PassthroughResult], Response],
-    test_case: TimeoutTestCase,
+    timeout: float,
+    accept_timeout: float | None,
+    expected_accept_timeout: float,
 ) -> None:
-    """CallbackIPCServer should handle TimeoutConfig correctly."""
+    """CallbackIPCServer forwards scalar timeout keywords to the base server."""
     server = CallbackIPCServer(
         tmp_path / "ipc.sock",
         echo_handler,
         passthrough_handler,
-        timeouts=test_case.timeouts_arg,
+        timeout=timeout,
+        accept_timeout=accept_timeout,
     )
 
-    assert server.timeout == test_case.expected_timeout, "Assertion failed"
-    assert server.accept_timeout == test_case.expected_accept_timeout, (
-        "Assertion failed"
+    assert server.timeout == timeout, "timeout was not forwarded"
+    assert server.accept_timeout == expected_accept_timeout, (
+        "accept_timeout was not derived or forwarded"
     )
 
 
-def test_timeout_config_validation() -> None:
-    """TimeoutConfig should reject non-positive timeout values."""
+def test_callback_server_rejects_non_positive_timeouts(
+    tmp_path: Path,
+    echo_handler: cabc.Callable[[Invocation], Response],
+    passthrough_handler: cabc.Callable[[PassthroughResult], Response],
+) -> None:
+    """The base server rejects non-positive timeout keywords."""
     with pytest.raises(ValueError, match="timeout must be > 0 and finite"):
-        TimeoutConfig(timeout=0.0)
+        CallbackIPCServer(
+            tmp_path / "ipc.sock", echo_handler, passthrough_handler, timeout=0.0
+        )
 
     with pytest.raises(ValueError, match="accept_timeout must be > 0 and finite"):
-        TimeoutConfig(accept_timeout=0.0)
+        CallbackIPCServer(
+            tmp_path / "ipc.sock",
+            echo_handler,
+            passthrough_handler,
+            accept_timeout=0.0,
+        )
 
 
-def test_timeout_config_rejects_an_unrepresentable_accept_timeout() -> None:
+def test_callback_server_rejects_an_unrepresentable_accept_timeout(
+    tmp_path: Path,
+    echo_handler: cabc.Callable[[Invocation], Response],
+    passthrough_handler: cabc.Callable[[PassthroughResult], Response],
+) -> None:
     """A poll interval no selector can represent is refused, not clamped.
 
     ``socketserver`` converts the interval to a millisecond timeout held in a C
     ``int``; a larger value raises ``OverflowError`` in the serving thread. The
     largest representable value is still a valid configuration.
     """
-    accepted = TimeoutConfig(accept_timeout=MAX_ACCEPT_TIMEOUT)
+    accepted = CallbackIPCServer(
+        tmp_path / "ipc.sock",
+        echo_handler,
+        passthrough_handler,
+        accept_timeout=MAX_ACCEPT_TIMEOUT,
+    )
     assert accepted.accept_timeout == MAX_ACCEPT_TIMEOUT, "the limit was rejected"
 
     with pytest.raises(ValueError, match="accept_timeout must not exceed"):
-        TimeoutConfig(accept_timeout=MAX_ACCEPT_TIMEOUT * 2)
+        CallbackIPCServer(
+            tmp_path / "ipc.sock",
+            echo_handler,
+            passthrough_handler,
+            accept_timeout=MAX_ACCEPT_TIMEOUT * 2,
+        )

@@ -21,7 +21,6 @@ from ._limits import (
 )
 from ._server_core import (
     IPCHandlers,
-    TimeoutConfig,
     _BaseIPCServer,
     _CallbackServerBase,
     _request_pipeline,
@@ -599,5 +598,4 @@ __all__ = [
     "CallbackIPCServer",
     "IPCHandlers",
     "IPCServer",
-    "TimeoutConfig",
 ]
