@@ -534,6 +534,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         OSError
             If a recording session cannot persist its fixture. The atomic
             writer raises ``AtomicWriteError``, an ``OSError`` subclass.
+        ValueError
+            If a recording session's fixture path names no file, for example
+            a directory path supplied to :meth:`CommandDouble.record`.
         ExpectationConfigurationError
             If an ordered stub was marked ``in_order()`` only after a bounded
             journal discarded its calls.
@@ -546,11 +549,11 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
 
         Teardown always follows the checks, even when one fails. The IPC
         server stops first, the environment is restored next, and recording
-        sessions then persist their fixtures in creation order; the first
-        session that fails stops later sessions from saving. Both finalizer
-        helpers are attempted even when the first raises, and the first
-        finalizer error is re-raised in place of a check failure, as Python
-        raises the exception from the ``finally`` block. If
+        sessions then persist their fixtures in double registration order; the
+        first session that fails stops later sessions from saving. Both
+        finalizer helpers are attempted even when the first raises, and the
+        first finalizer error is re-raised in place of a check failure, as
+        Python raises the exception from the ``finally`` block. If
         ``self._server.stop()`` raises, the server reference is cleared but
         environment restoration is skipped, because that call never returns.
         Precondition failures happen before any teardown.
@@ -563,21 +566,26 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         try:
             self._run_verifiers()
         finally:
-            # Quiesce the IPC server first so in-flight passthrough
-            # completions cannot race with recording session finalization.
-            # Both finalizers must always run; surface the first error.
-            first_error: BaseException | None = None
-            try:
-                self._finalize_verification()
-            except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+            self._finalize_after_verify()
+
+    def _finalize_after_verify(self) -> None:
+        """Run both verification finalizers and re-raise the first failure.
+
+        The IPC server is quiesced before recording sessions finalise, so
+        in-flight passthrough completions cannot race with the snapshot.
+        """
+        first_error: BaseException | None = None
+        try:
+            self._finalize_verification()
+        except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+            first_error = exc
+        try:
+            self._finalize_recording_sessions()
+        except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+            if first_error is None:
                 first_error = exc
-            try:
-                self._finalize_recording_sessions()
-            except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
-                if first_error is None:
-                    first_error = exc
-            if first_error is not None:
-                raise first_error
+        if first_error is not None:
+            raise first_error
 
     # ------------------------------------------------------------------
     # Internal helpers

@@ -27,6 +27,7 @@ RAISES_CONTRACTS = [
             "OSError",
             "UnexpectedCommandError",
             "UnfulfilledExpectationError",
+            "ValueError",
             "VerificationError",
         ),
         id="CmdMox.verify",

@@ -161,3 +161,33 @@ class TestRecordingSessionProperty:
         spy = mox.spy("git").passthrough().record(tmp_path / "fixture.json")
         assert spy.recording_session is not None
         assert isinstance(spy.recording_session, RecordingSession)
+
+
+class TestFinalizationOrder:
+    """Tests that recording finalization follows double registration order."""
+
+    def test_finalizes_in_double_registration_order(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Recording configuration order does not reorder finalization."""
+        mox = CmdMox()
+        first = mox.spy("first")
+        second = mox.spy("second")
+        second.passthrough().record(tmp_path / "second.json")
+        first.passthrough().record(tmp_path / "first.json")
+        first_session = first.recording_session
+        second_session = second.recording_session
+        assert first_session is not None, "the first session should be attached"
+        assert second_session is not None, "the second session should be attached"
+        seen: list[RecordingSession] = []
+
+        def record_finalize(self: RecordingSession) -> None:
+            """Record which session finalization reached."""
+            seen.append(self)
+
+        monkeypatch.setattr(RecordingSession, "finalize", record_finalize)
+        mox._finalize_recording_sessions()
+
+        assert seen == [first_session, second_session], (
+            "doubles finalize in registration order, not recording order"
+        )
