@@ -10,6 +10,8 @@ gate itself produced.
 
 from __future__ import annotations
 
+import dataclasses as dc
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -25,17 +27,25 @@ SAFE_TEXT = st.text(
 )
 
 
-def _tested_fence(
-    *, char: str, opener: int, closer: int, indent: int, body: list[str]
-) -> str:
+@dc.dataclass(frozen=True, slots=True)
+class _FenceShape:
+    """Delimiter geometry for one generated fence."""
+
+    char: str
+    opener: int
+    closer: int
+    indent: int
+
+
+def _tested_fence(shape: _FenceShape, body: list[str]) -> str:
     """Return a marked tested fence with the given delimiter geometry."""
-    pad = " " * indent
+    pad = " " * shape.indent
     lines = [
         f"{pad}<!-- tested-example: probe -->",
-        f"{pad}{char * opener}python",
+        f"{pad}{shape.char * shape.opener}python",
         *(f"{pad}{line}" for line in body),
         f"{pad}assert value == 1",
-        f"{pad}{char * closer}",
+        f"{pad}{shape.char * shape.closer}",
     ]
     return "\n".join(lines) + "\n"
 
@@ -52,7 +62,8 @@ def test_a_closer_at_least_as_long_as_the_opener_ends_the_fence(
 ) -> None:
     """Any closer of the same character and sufficient length closes the fence."""
     text = _tested_fence(
-        char=char, opener=opener, closer=opener + extra, indent=indent, body=body
+        _FenceShape(char=char, opener=opener, closer=opener + extra, indent=indent),
+        body,
     )
 
     (example,) = parse_examples("doc.md", text)
@@ -77,7 +88,7 @@ def test_a_shorter_closer_never_ends_the_fence(
     if closer >= opener:
         closer = opener - 1
     text = _tested_fence(
-        char=char, opener=opener, closer=closer, indent=indent, body=[]
+        _FenceShape(char=char, opener=opener, closer=closer, indent=indent), []
     )
 
     with pytest.raises(ExampleGateError, match="unterminated fence"):
@@ -88,7 +99,9 @@ def test_a_shorter_closer_never_ends_the_fence(
 def test_the_other_fence_character_never_ends_the_fence(char: str, opener: int) -> None:
     """A backtick fence is not closed by tildes, nor a tilde fence by backticks."""
     other = "~" if char == "`" else "`"
-    text = _tested_fence(char=char, opener=opener, closer=opener, indent=0, body=[])
+    text = _tested_fence(
+        _FenceShape(char=char, opener=opener, closer=opener, indent=0), []
+    )
     text = text.rstrip("\n").rsplit("\n", 1)[0] + f"\n{other * opener}\n"
 
     with pytest.raises(ExampleGateError, match="unterminated fence"):
