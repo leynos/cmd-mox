@@ -138,20 +138,32 @@ def _is_heading(lines: list[str], index: int) -> bool:
     )
 
 
+def _find_section_start(lines: list[str], title: str) -> int | None:
+    """Return the index of the NumPy *title* heading, if present."""
+    for index in range(len(lines) - 1):
+        if lines[index].strip() == title and _is_heading(lines, index):
+            return index
+    return None
+
+
+def _section_body(lines: list[str], start: int) -> list[str]:
+    """Return the lines between *start* and the next NumPy heading."""
+    body: list[str] = []
+    for candidate in range(start + 2, len(lines)):
+        if _is_heading(lines, candidate):
+            break
+        body.append(lines[candidate])
+    return body
+
+
 def _section(docstring: str, title: str, location: str) -> str:
     """Return the body of the NumPy *title* section."""
     lines = docstring.splitlines()
-    for index, line in enumerate(lines[:-1]):
-        if line.strip() != title or not _is_heading(lines, index):
-            continue
-        body: list[str] = []
-        for candidate in range(index + 2, len(lines)):
-            if _is_heading(lines, candidate):
-                break
-            body.append(lines[candidate])
-        return "\n".join(body)
-    msg = f"{location} has no NumPy {title!r} section"
-    raise AssertionError(msg)
+    start = _find_section_start(lines, title)
+    if start is None:
+        msg = f"{location} has no NumPy {title!r} section"
+        raise AssertionError(msg)
+    return "\n".join(_section_body(lines, start))
 
 
 def _documented_exceptions(section: str) -> set[str]:

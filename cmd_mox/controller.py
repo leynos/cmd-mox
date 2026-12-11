@@ -350,6 +350,10 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             raise ValueError(msg)
         return dbl
 
+    # The three factories share one contract shape by design; only the
+    # DoubleKind differs. Parallel docstrings help readers compare them, so the
+    # structural similarity is intentional.
+    # @codescene(disable:"Code Duplication") 2026-12-11
     def stub(self, command_name: str) -> CommandDouble:
         """Create or retrieve a stub for *command_name*.
 
