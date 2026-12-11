@@ -51,12 +51,13 @@ class _RecordingSelect:
         """Configure whether the watched descriptor reports readiness."""
         self._readable = readable
         self.timeouts: list[float] = []
+        self.calls: list[tuple[list[int], list[int], list[int], float]] = []
 
     def __call__(
         self,
         readers: cabc.Sequence[int],
-        _writers: cabc.Sequence[int],
-        _errors: cabc.Sequence[int],
+        writers: cabc.Sequence[int],
+        errors: cabc.Sequence[int],
         timeout: float,
     ) -> tuple[list[int], list[int], list[int]]:
         """Record the wait and report *readers* according to the configuration.
@@ -66,6 +67,7 @@ class _RecordingSelect:
         tuple[list[int], list[int], list[int]]
             Readable descriptors, and empty writable/error lists.
         """
+        self.calls.append((list(readers), list(writers), list(errors), timeout))
         self.timeouts.append(timeout)
         return (list(readers) if self._readable else []), [], []
 
@@ -162,6 +164,9 @@ def test_select_poller_converts_milliseconds_to_seconds() -> None:
 
     events = stdin_system._SelectPoller(3, select_call).poll(2_500)
 
+    assert select_call.calls == [([3], [], [], 2.5)], (
+        "the adapter did not pass the descriptor to select exactly once"
+    )
     assert select_call.timeouts == [2.5], "poll timeout was not converted to seconds"
     assert events == [(3, 1)], "readiness was not reported as an event"
 
@@ -212,6 +217,26 @@ def test_create_stdin_poller_prefers_the_native_poller() -> None:
     assert poller.timeouts == [0], "the native poller was not probed immediately"
 
 
+@_NEEDS_POLL
+def test_create_stdin_poller_accepts_a_readable_probe() -> None:
+    """A probe reporting readability accepts the native poller."""
+    poller = _RecordingNativePoller(events=[(7, select.POLLIN)])
+
+    created = stdin_system._create_stdin_poller(7, native_poll=lambda: poller)
+
+    assert created is poller, "a readable probe was rejected by the native poller"
+
+
+@_NEEDS_POLL
+def test_create_stdin_poller_accepts_a_hang_up_probe() -> None:
+    """A probe reporting only a hang-up accepts the native poller."""
+    poller = _RecordingNativePoller(events=[(7, select.POLLHUP)])
+
+    created = stdin_system._create_stdin_poller(7, native_poll=lambda: poller)
+
+    assert created is poller, "a hang-up probe was rejected by the native poller"
+
+
 def test_create_stdin_poller_falls_back_when_native_poll_fails() -> None:
     """A native poller failure selects the ``select`` adapter."""
     select_call = _RecordingSelect()
@@ -222,6 +247,10 @@ def test_create_stdin_poller_falls_back_when_native_poll_fails() -> None:
 
     assert isinstance(created, stdin_system._SelectPoller), (
         "the select adapter was not selected"
+    )
+    assert created.descriptor == 7, "the adapter lost the requested descriptor"
+    assert select_call.calls == [([7], [], [], 0.0)], (
+        "the adapter did not probe the requested descriptor"
     )
     assert select_call.timeouts == [0], "the adapter was not probed immediately"
 
@@ -316,13 +345,28 @@ def test_windows_modules_are_absent_when_pywin32_is_incomplete(missing: str) -> 
 
 def test_stdin_handle_resolves_through_msvcrt() -> None:
     """The CRT descriptor is converted to the native handle."""
-    msvcrt = types.SimpleNamespace(get_osfhandle=lambda descriptor: _HANDLE)
+    requests: list[str] = []
+    descriptors: list[int] = []
+
+    def get_osfhandle(descriptor: int) -> object:
+        """Record the descriptor and return the native handle."""
+        descriptors.append(descriptor)
+        return _HANDLE
+
+    msvcrt = types.SimpleNamespace(get_osfhandle=get_osfhandle)
+
+    def import_module(name: str) -> object:
+        """Record the requested module and return the CRT stand-in."""
+        requests.append(name)
+        return msvcrt
 
     handle = stdin_system._stdin_handle(
-        _DescriptorStream(4), import_module=lambda _name: msvcrt
+        _DescriptorStream(4), import_module=import_module
     )
 
     assert handle is _HANDLE, "the native handle was not returned"
+    assert requests == ["msvcrt"], "the CRT module was not requested by name"
+    assert descriptors == [4], "the stream descriptor was not converted"
 
 
 def test_stdin_handle_reports_no_handle_without_a_descriptor() -> None:
@@ -360,6 +404,19 @@ def test_production_system_is_shared() -> None:
     assert stdin_system.system_stdin() is stdin_system.SYSTEM_STDIN, (
         "the production system is not shared"
     )
+
+
+def test_production_system_exposes_the_windows_half() -> None:
+    """Every production system instance binds its Windows operations."""
+    # Construct a fresh instance inside the test as well: the shared instance
+    # is built at import time, which mutation test-selection cannot attribute
+    # to this test.
+    for system in (stdin_system.SYSTEM_STDIN, stdin_system._OsStdinSystem()):
+        windows = system.windows
+        assert windows is not None, "the production system lost its Windows half"
+        assert windows.is_windows is path_utils.IS_WINDOWS, (
+            "the Windows half does not report the live platform"
+        )
 
 
 @pytest.mark.parametrize("flag", [True, False])
@@ -417,11 +474,17 @@ def test_production_system_treats_an_unstattable_descriptor_as_pollable() -> Non
 
 def test_production_system_creates_an_unstarted_daemon_worker() -> None:
     """Worker creation leaves starting the thread to the capture."""
-    worker = stdin_system.SYSTEM_STDIN.create_worker(lambda: None, name="stdin-read")
+    calls: list[str] = []
+    worker = stdin_system.SYSTEM_STDIN.create_worker(
+        lambda: calls.append("ran"), name="stdin-read"
+    )
 
     assert worker.daemon is True, "the stdin worker is not a daemon"
     assert worker.name == "stdin-read", "the stdin worker lost its name"
     assert worker.ident is None, "the stdin worker was started eagerly"
+    worker.start()
+    worker.join(5.0)
+    assert calls == ["ran"], "the stdin worker did not run its target"
 
 
 def test_production_system_creates_a_signalling_event() -> None:
