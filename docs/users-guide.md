@@ -1034,11 +1034,13 @@ already been replaced. On Windows the replacement is a single metadata
 operation, though not documented as atomic.
 
 New fixtures are created owner-only (`0o600`) on POSIX whatever the umask,
-because they can hold environment values and command output; Git records only
-the execute bit, so committed fixtures are unaffected. Fixture bytes always use
-LF line endings. A process killed outright mid-save can leave one hidden
-`.*.tmp` file beside the fixture, so adding `.*.tmp` to `.gitignore` is a good
-idea.
+because they can hold environment values and command output. Git records only
+the execute bit, so a committed fixture's permissions are not shared, but
+re-recording an existing fixture replaces it with an owner-only file in the
+working tree; another account that needs to read it must have the mode
+restored. Fixture bytes always use LF line endings. A process killed outright
+mid-save can leave one hidden `.*.tmp` file beside the fixture, so adding
+`.*.tmp` to `.gitignore` is a good idea.
 
 ### The fixture file format
 
@@ -1075,10 +1077,11 @@ Fixtures are versioned JSON. This is a complete, minimal fixture:
 
 Loading is strict. Every key shown above is required, except
 `metadata.test_module`, `metadata.test_function`, and a scrubbing rule's
-`description`, which may be missing or `null`. Values are checked rather than
-coerced: integers must be integers, `args` must be a list of strings, and
-`env_subset` must map strings to strings. A malformed fixture raises
-`ValueError` naming the path that failed, for example
+`description`, which may be missing or `null`, and `version`: a fixture without
+one is treated as a legacy document and migrated, although an explicit `null`
+is rejected. Values are checked rather than coerced: integers must be integers,
+`args` must be a list of strings, and `env_subset` must map strings to strings.
+A malformed fixture raises `ValueError` naming the path that failed, for example
 `Invalid fixture schema: recordings[0].stdout: expected str, got NoneType`.
 Unknown keys are ignored. `version` follows `MAJOR.MINOR.PATCH`; see
 [Schema versions](#schema-versions).

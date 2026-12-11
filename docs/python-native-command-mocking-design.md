@@ -2447,11 +2447,11 @@ Classification is not a runtime capability guarantee. A host reported as
 supported may still lack a usable IPC transport, and the transport layer
 reports that failure directly.
 
-### 8.14 Design Decisions for Distribution Contents
+### 8.14 Design decisions for distribution contents
 
 The built distribution installs only the `cmd_mox` package and its subpackages.
-`[tool.setuptools.packages.find]` therefore sets `include = ["cmd_mox*"]`
-rather than excluding unwanted directories.
+`[tool.setuptools.packages.find]` therefore sets
+`include = ["cmd_mox", "cmd_mox.*"]` rather than excluding unwanted directories.
 
 - **Why an include list.** pyproject-based setuptools discovery defaults to
   `namespaces = true`, so every repository directory without a `.` in its name
@@ -2462,7 +2462,9 @@ rather than excluding unwanted directories.
   top-level names such as these shadow other projects' modules in a user's
   `site-packages`.
 - **What it excludes.** `tests`, `scripts`, `examples`, `docs`, `features`,
-  and any future top-level directory.
+  and every other top-level directory, including a sibling whose name merely
+  starts with `cmd_mox` (such as `cmd_mox_tools`), which a `cmd_mox*` pattern
+  would have admitted.
 - **Why `cmd_mox/unittests` stays.** The in-package unit tests are deliberately
   shipped inside `cmd_mox` (see the mutation-testing and Skylos configuration in
   `pyproject.toml`). They are namespaced, so they cannot shadow another

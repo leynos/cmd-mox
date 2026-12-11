@@ -683,7 +683,7 @@ uv run --group dev pytest tests/test_documentation_examples.py tests/test_docume
 The built distribution must install only the `cmd_mox` package. Design decision
 [8.14](python-native-command-mocking-design.md#814-design-decisions-for-distribution-contents)
 records the rationale. `pyproject.toml` sets
-`[tool.setuptools.packages.find] include = ["cmd_mox*"]` because
+`[tool.setuptools.packages.find] include = ["cmd_mox", "cmd_mox.*"]` because
 pyproject-based setuptools discovery defaults to namespace packages, so without
 an `include` every repository directory (`tests`, `scripts`, `examples`,
 `docs`) becomes a candidate. The 0.2.0 wheel shipped a top-level `tests`

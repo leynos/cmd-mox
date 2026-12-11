@@ -72,6 +72,12 @@ def _require_runnable_quick_start(example: Example) -> None:
     )
 
 
+def _gate_quick_start(text: str) -> None:
+    """Parse ``text`` as the README and apply the quick-start requirement."""
+    (example,) = parse_examples("README.md", text)
+    _require_runnable_quick_start(example)
+
+
 def test_readme_quick_start_is_gated() -> None:
     """The README's first example is executed as a pytest test."""
     readme = {
@@ -97,10 +103,15 @@ def test_readme_quick_start_is_gated() -> None:
     ],
 )
 def test_quick_start_gate_rejects_unrunnable_shapes(text: str) -> None:
-    """A renamed test or a non-tested marker would let the quick start go unrun."""
-    (example,) = parse_examples("README.md", text)
-    with pytest.raises(AssertionError, match="readme-quick-start must"):
-        _require_runnable_quick_start(example)
+    """A renamed test or a non-tested marker would let the quick start go unrun.
+
+    A renamed test is caught by the parser, because its assertion would never
+    run; a different marker kind is caught by the quick-start check.
+    """
+    with pytest.raises(
+        AssertionError, match=r"readme-quick-start must|example has no outcome check"
+    ):
+        _gate_quick_start(text)
 
 
 def test_readme_publishes_the_plugin_set_up() -> None:
@@ -319,6 +330,24 @@ def test_constant_assertions_are_not_outcome_checks() -> None:
         parse_examples(
             "doc.md", "<!-- tested-example: trivial -->\n```python\nassert True\n```\n"
         )
+
+
+def test_an_assertion_in_an_uncalled_function_is_not_an_outcome_check() -> None:
+    """A script that only defines a function never runs the function's assert."""
+    text = (
+        "<!-- tested-example: uncalled -->\n```python\n"
+        "def check():\n    assert 1 == 2\n```\n"
+    )
+    with pytest.raises(ExampleGateError, match="example has no outcome check"):
+        parse_examples("doc.md", text)
+
+
+@pytest.mark.parametrize("marker", ["- ", "* ", "1. ", "2) "])
+def test_fences_opening_on_a_list_item_line_are_rejected(marker: str) -> None:
+    """An unterminated fence on a list-item line must not pass as prose."""
+    text = f"Intro.\n\n{marker}```python\n  assert False\n"
+    with pytest.raises(ExampleGateError, match="opening on a list-item line"):
+        parse_examples("doc.md", text)
 
 
 def test_fences_inside_blockquotes_are_rejected() -> None:

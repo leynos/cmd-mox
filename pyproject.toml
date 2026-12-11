@@ -593,7 +593,7 @@ build-backend = "setuptools.build_meta"
 # packages, so without this every repository directory (tests, scripts,
 # examples, docs) is a candidate and generic top-level names leak into users'
 # site-packages. tests/test_packaging_contract.py pins the result.
-include = ["cmd_mox*"]
+include = ["cmd_mox", "cmd_mox.*"]
 
 [tool.interrogate]
 # interrogate recognises `@overload` and `@typing.overload`, not this repository's

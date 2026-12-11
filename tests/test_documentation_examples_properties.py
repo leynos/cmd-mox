@@ -35,14 +35,14 @@ class _FenceShape:
     opener: int
     closer: int
     indent: int
-    closer_offset: int = 0
+    closer_indent: int | None = None
 
 
 def _tested_fence(shape: _FenceShape, body: list[str]) -> str:
     """Return a marked tested fence with the given delimiter geometry.
 
-    ``closer_offset`` indents the closing run that many columns beyond the
-    opener's container indentation, independently of the opener itself.
+    ``closer_indent`` sets the closing run's absolute indentation,
+    independently of the opener's; by default it matches the opener.
 
     Returns
     -------
@@ -50,7 +50,9 @@ def _tested_fence(shape: _FenceShape, body: list[str]) -> str:
         The Markdown source of one marked fence.
     """
     pad = " " * shape.indent
-    closer_pad = " " * (shape.indent + shape.closer_offset)
+    closer_pad = " " * (
+        shape.indent if shape.closer_indent is None else shape.closer_indent
+    )
     lines = [
         f"{pad}<!-- tested-example: probe -->",
         f"{pad}{shape.char * shape.opener}python",
@@ -159,10 +161,10 @@ def test_every_unmarked_fence_is_rejected_at_its_line(
 
 
 @st.composite
-def _offset_closers(draw: st.DrawFn, *, within: bool) -> _FenceShape:
-    """Draw a fence whose closer is indented independently of its opener."""
+def _independently_indented_closers(draw: st.DrawFn, *, within: bool) -> _FenceShape:
+    """Draw a top-level fence whose closer's indentation is drawn independently."""
     opener = draw(OPENER_LENGTHS)
-    offsets = (
+    closer_indents = (
         st.integers(min_value=0, max_value=3)
         if within
         else st.integers(min_value=4, max_value=7)
@@ -172,20 +174,22 @@ def _offset_closers(draw: st.DrawFn, *, within: bool) -> _FenceShape:
         opener=opener,
         closer=opener,
         indent=draw(INDENTS),
-        closer_offset=draw(offsets),
+        closer_indent=draw(closer_indents),
     )
 
 
-@given(shape=_offset_closers(within=True))
-def test_a_closer_up_to_three_columns_deeper_ends_the_fence(shape: _FenceShape) -> None:
-    """CommonMark lets a closer sit up to three columns past its container."""
+@given(shape=_independently_indented_closers(within=True))
+def test_a_closer_indented_up_to_three_spaces_ends_the_fence(
+    shape: _FenceShape,
+) -> None:
+    """At the top level CommonMark allows a closer up to three spaces of indentation."""
     (example,) = parse_examples("doc.md", _tested_fence(shape, []))
 
     assert example.code == "assert value == 1\n", "the closer must end the fence"
 
 
-@given(shape=_offset_closers(within=False))
-def test_a_closer_four_or_more_columns_deeper_is_content(shape: _FenceShape) -> None:
-    """A run indented four or more columns past its container is indented code."""
+@given(shape=_independently_indented_closers(within=False))
+def test_a_closer_indented_four_or_more_spaces_is_content(shape: _FenceShape) -> None:
+    """A top-level run indented four or more spaces is indented code, not a closer."""
     with pytest.raises(ExampleGateError, match="unterminated fence"):
         parse_examples("doc.md", _tested_fence(shape, []))

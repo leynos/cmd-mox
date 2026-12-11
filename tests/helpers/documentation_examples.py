@@ -65,9 +65,10 @@ ILLUSTRATIVE = "illustrative"
 # Both CommonMark fence characters open a block, so neither can hide an
 # example from marker validation.
 FENCE_DELIMITERS = ("```", "~~~")
-# A fence nested in a blockquote cannot carry a marker beside it, so the gate
-# rejects it rather than letting it pass as prose.
-QUOTED_FENCE = re.compile(r"^\s*(?:>\s*)+(?:```|~~~)")
+# A fence nested in a blockquote, or opened on a list-item line, cannot carry
+# a marker beside it, so the gate rejects it rather than letting it pass as
+# prose. Fences indented under a list item on their own lines are supported.
+NESTED_FENCE_OPENER = re.compile(r"^\s*(?:(?:>\s*)+|(?:[-*+]|\d+[.)])\s+)(?:```|~~~)")
 # Variables that would leak the outer pytest session into a child run.
 _INHERITED_PREFIXES = ("PYTEST_", "CMOX_", "CMD_MOX_")
 # A child pytest run that collects nothing exits with this status.
@@ -122,21 +123,37 @@ def _is_collected_test(node: ast.stmt) -> bool:
     return isinstance(node, ast.ClassDef) and node.name.startswith("Test")
 
 
-def _has_outcome_assertion(code: str) -> bool:
-    """Return whether ``code`` asserts something that can actually fail.
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
-    An ``assert`` on a constant, such as ``assert True``, proves nothing, so
-    it does not count as an outcome check.
+
+def _real_assertions(
+    node: ast.AST, *, enter_definitions: bool
+) -> cabc.Iterator[ast.Assert]:
+    """Yield non-constant ``assert`` statements below ``node``."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, _DEFINITIONS) and not enter_definitions:
+            continue
+        if isinstance(child, ast.Assert) and not isinstance(child.test, ast.Constant):
+            yield child
+        yield from _real_assertions(child, enter_definitions=enter_definitions)
+
+
+def _has_outcome_assertion(code: str) -> bool:
+    """Return whether running ``code`` checks something that can actually fail.
+
+    An ``assert`` on a constant, such as ``assert True``, proves nothing. In a
+    pytest module the collected tests run, so assertions inside definitions
+    count; a script runs only its module-level statements, so an assertion
+    inside a function or class it never calls does not.
 
     Returns
     -------
     bool
-        Whether at least one non-constant ``assert`` statement is present.
+        Whether the code executes at least one non-constant ``assert``.
     """
-    return any(
-        isinstance(node, ast.Assert) and not isinstance(node.test, ast.Constant)
-        for node in ast.walk(ast.parse(code))
-    )
+    tree = ast.parse(code)
+    collected = any(_is_collected_test(node) for node in tree.body)
+    return next(_real_assertions(tree, enter_definitions=collected), None) is not None
 
 
 def _dedent_body(lines: list[str], indent: str) -> str:
@@ -169,9 +186,14 @@ def _indent_columns(line: str) -> int:
 def _is_closing_fence(line: str, delimiter: str, indent: str) -> bool:
     """Return whether ``line`` closes a fence opened by ``delimiter``.
 
-    CommonMark lets a closer use a longer run than the opener, and lets it sit
-    up to three columns beyond its container's indentation; anything deeper is
-    indented code and therefore example content.
+    CommonMark lets a closer use a longer run than the opener, and indent it
+    by at most three columns from its container's content column; anything
+    deeper is indented code and therefore example content. The gate does not
+    parse list containers, so it allows ``max(3, opener indentation)``
+    columns. At the top level that is CommonMark's rule exactly; inside a list
+    item it accepts a closer aligned with its opener, and a closer deeper than
+    the opener is treated as content, so the fence fails as unterminated rather
+    than ending early.
 
     Returns
     -------
@@ -181,7 +203,7 @@ def _is_closing_fence(line: str, delimiter: str, indent: str) -> bool:
     stripped = line.strip()
     if len(stripped) < len(delimiter) or set(stripped) != {delimiter[0]}:
         return False
-    return _indent_columns(line) <= _indent_columns(indent) + 3
+    return _indent_columns(line) <= max(3, _indent_columns(indent))
 
 
 def _check_opening(path: str, number: int, opening: str, kind: str) -> str:
@@ -305,8 +327,9 @@ class _DocumentScan:
         if line.lstrip().startswith(FENCE_DELIMITERS):
             return self._consume_marked_fence(index)
         _require(
-            QUOTED_FENCE.match(line) is None,
-            f"{self.path}:{index + 1}: fences inside blockquotes are not supported",
+            NESTED_FENCE_OPENER.match(line) is None,
+            f"{self.path}:{index + 1}: fences inside blockquotes or opening on a "
+            "list-item line are not supported",
         )
         self._record_prose(index, line)
         return index + 1

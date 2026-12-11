@@ -92,3 +92,14 @@ def test_distribution_still_ships_the_library() -> None:
     packages = set(_discovered_packages())
     missing = {"cmd_mox", "cmd_mox.ipc", "cmd_mox.record"} - packages
     assert not missing, f"library packages missing from the build: {sorted(missing)}"
+
+
+def test_a_sibling_sharing_the_prefix_is_not_shipped() -> None:
+    """``cmd_mox_tools`` must not ride along on a prefix pattern."""
+    find = _discovery_settings()
+    include = typ.cast("list[str]", find.get("include", ["*"]))
+    exclude = typ.cast("list[str]", find.get("exclude", []))
+    selected = _matches("cmd_mox_tools", include) and not _matches(
+        "cmd_mox_tools", exclude
+    )
+    assert not selected, "a sibling named cmd_mox_tools would be installed"

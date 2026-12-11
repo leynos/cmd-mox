@@ -39,28 +39,28 @@ show code or behaviour that 0.3.0 no longer supports:
 
 ## Impact at a glance
 
-| Priority           | Area                                                                                          | What to do                                                                                      |
-| ------------------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Required           | [Python version](#1-move-to-python-312-or-newer)                                              | Run the suite on Python 3.12 or newer.                                                          |
-| Required if called | [Repeated argument expectations](#2-use-one-argument-expectation-per-double)                  | Replace a second `with_args()` or `with_matching_args()` on one double with a `runs()` handler. |
-| Required if called | [`with_matching_args()` values](#3-pass-literal-strings-or-comparators-to-with_matching_args) | Pass a string or a comparator in each position.                                                 |
-| Required if called | [`times()` counts](#4-pass-valid-counts-and-expect-spy-counts-to-be-verified)                 | Pass a non-negative `int`; expect explicit spy counts to be verified.                           |
-| Required if called | [Ordering toggles](#5-apply-ordering-toggles-deliberately)                                    | Check tests that call `double.expectation.in_order()` or `any_order()`.                         |
-| Required if called | [`CommandDouble` attributes](#6-treat-commanddouble-as-a-plain-class)                         | Fix misspelt methods, ad hoc attributes, weak references, and caught spy misuse.                |
-| Required if called | [Handler environment](#7-read-with_env-values-from-the-invocation)                            | Read `with_env()` values from `invocation.env`.                                                 |
-| Required if called | [Standard input](#8-close-standard-input-before-waiting-for-a-command)                        | Close or redirect a command's standard input.                                                   |
-| Required if called | [IPC payloads](#9-build-and-parse-payloads-with-cmd_moxipcwire)                               | Use the `cmd_mox.ipc.wire` functions.                                                           |
-| Required if called | [Passthrough handler errors](#10-catch-passthrough-handler-failures-by-their-real-class)      | Catch the handler's own exception class.                                                        |
-| Required if called | [Diagnostic text](#11-update-assertions-on-diagnostic-text)                                   | Update assertions that match masked values.                                                     |
-| Required if called | [Moved internal names](#12-stop-importing-moved-internal-names)                               | Import from the new private modules, or stop importing `tests`.                                 |
-| Review if enabled  | [IPC limits](#13-check-ipc-message-and-client-limits)                                         | Check custom IPC tools against the 8 MiB and 64-client limits.                                  |
-| Recommended        | [`create_shims`](#14-replace-create_shim_symlinks-with-create_shims)                          | Rename calls to `create_shim_symlinks`.                                                         |
-| Recommended        | [Platform override](#15-stop-using-the-platform-override)                                     | Stop setting `CMD_MOX_PLATFORM_OVERRIDE` or passing `platform=`.                                |
-| Review if enabled  | [Fixture versions](#16-check-fixture-versions-and-validation)                                 | Pre-release record mode: fix fixtures that fail strict validation.                              |
-| Review if enabled  | [Fixture bytes](#17-check-fixture-encoding-and-durability)                                    | Pre-release record mode: re-save non-UTF-8 fixtures; allow for `0o600`.                         |
-| Review if enabled  | [Recorded environment](#18-re-record-fixtures-that-captured-host-data)                        | Pre-release record mode: re-record fixtures that captured host data.                            |
-| Review if enabled  | [Recording durations](#19-stop-expecting-zero-durations)                                      | Pre-release record mode: stop expecting `duration_ms == 0`.                                     |
-| Review if enabled  | [Recording sessions](#20-start-sessions-before-finalizing-them)                               | Pre-release record mode: start sessions before finalizing them.                                 |
+| Priority           | Area                                                                                          | Who is affected                                                        | What to do                                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Required           | [Python version](#1-move-to-python-312-or-newer)                                              | Suites still running on Python 3.11                                    | Run the suite on Python 3.12 or newer.                                                          |
+| Required if called | [Repeated argument expectations](#2-use-one-argument-expectation-per-double)                  | Tests that call `with_args()` twice on one command                     | Replace a second `with_args()` or `with_matching_args()` on one double with a `runs()` handler. |
+| Required if called | [`with_matching_args()` values](#3-pass-literal-strings-or-comparators-to-with_matching_args) | Tests that pass non-callable matchers other than strings               | Pass a string or a comparator in each position.                                                 |
+| Required if called | [`times()` counts](#4-pass-valid-counts-and-expect-spy-counts-to-be-verified)                 | Tests that set `times()` on spies, or pass unusual counts              | Pass a non-negative `int`; expect explicit spy counts to be verified.                           |
+| Required if called | [Ordering toggles](#5-apply-ordering-toggles-deliberately)                                    | Tests that call `double.expectation.in_order()` or `any_order()`       | Check tests that call `double.expectation.in_order()` or `any_order()`.                         |
+| Required if called | [`CommandDouble` attributes](#6-treat-commanddouble-as-a-plain-class)                         | Code that catches spy misuse, sets ad hoc attributes, or weakrefs      | Fix misspelt methods, ad hoc attributes, weak references, and caught spy misuse.                |
+| Required if called | [Handler environment](#7-read-with_env-values-from-the-invocation)                            | Handlers that read `with_env()` values from `os.environ`               | Read `with_env()` values from `invocation.env`.                                                 |
+| Required if called | [Standard input](#8-close-standard-input-before-waiting-for-a-command)                        | Code that runs commands with an open stdin pipe                        | Close or redirect a command's standard input.                                                   |
+| Required if called | [IPC payloads](#9-build-and-parse-payloads-with-cmd_moxipcwire)                               | Tools that build or parse IPC payloads by hand                         | Use the `cmd_mox.ipc.wire` functions.                                                           |
+| Required if called | [Passthrough handler errors](#10-catch-passthrough-handler-failures-by-their-real-class)      | Custom IPC servers with a `passthrough_handler`                        | Catch the handler's own exception class.                                                        |
+| Required if called | [Diagnostic text](#11-update-assertions-on-diagnostic-text)                                   | Tests that assert on the text of CmdMox errors                         | Update assertions that match masked values.                                                     |
+| Required if called | [Moved internal names](#12-stop-importing-moved-internal-names)                               | Code importing CmdMox private modules or the installed `tests` package | Import from the new private modules, or stop importing `tests`.                                 |
+| Review if enabled  | [IPC limits](#13-check-ipc-message-and-client-limits)                                         | Tools that send very large messages or hold many shims open            | Check custom IPC tools against the 8 MiB and 64-client limits.                                  |
+| Recommended        | [`create_shims`](#14-replace-create_shim_symlinks-with-create_shims)                          | Code that calls `create_shim_symlinks`                                 | Rename calls to `create_shim_symlinks`.                                                         |
+| Recommended        | [Platform override](#15-stop-using-the-platform-override)                                     | Code that sets `CMD_MOX_PLATFORM_OVERRIDE` or passes `platform=`       | Stop setting `CMD_MOX_PLATFORM_OVERRIDE` or passing `platform=`.                                |
+| Review if enabled  | [Fixture versions](#16-check-fixture-versions-and-validation)                                 | Users of pre-release record-mode fixtures                              | Pre-release record mode: fix fixtures that fail strict validation.                              |
+| Review if enabled  | [Fixture bytes](#17-check-fixture-encoding-and-durability)                                    | Users of pre-release record-mode fixtures                              | Pre-release record mode: re-save non-UTF-8 fixtures; allow for `0o600`.                         |
+| Review if enabled  | [Recorded environment](#18-re-record-fixtures-that-captured-host-data)                        | Users of pre-release record-mode fixtures                              | Pre-release record mode: re-record fixtures that captured host data.                            |
+| Review if enabled  | [Recording durations](#19-stop-expecting-zero-durations)                                      | Tests that assert on recorded durations                                | Pre-release record mode: stop expecting `duration_ms == 0`.                                     |
+| Review if enabled  | [Recording sessions](#20-start-sessions-before-finalizing-them)                               | Code that drives `RecordingSession` directly                           | Pre-release record mode: start sessions before finalizing them.                                 |
 
 _Table 1: Obligations when moving from v0.2.0 to v0.3.0._
 
@@ -541,7 +541,9 @@ Loading is also strict now. A fixture that omits a required key, such as
 like `stdin` or `duration_ms`, fails with `ValueError` naming the path instead
 of being filled with a default. Add the missing key or fix the value's type.
 Only `metadata.test_module`, `metadata.test_function`, and a rule's
-`description` may be missing or `null`.
+`description` may be missing or `null`. `version` is the other exception: a
+fixture without it is treated as a legacy `0.0.0` document and migrated, but an
+explicit `null` is still rejected.
 
 ## 17. Check fixture encoding and durability
 
@@ -556,8 +558,10 @@ the old one leaves the previous fixture intact; one that fails afterwards (for
 example while flushing the directory) leaves the new fixture in place and
 raises an `OSError` whose `target_replaced` attribute is true. New fixtures are
 owner-only (`0o600`) on POSIX, so a workflow that reads freshly recorded
-fixtures as another user must adjust the mode afterwards; committed fixtures
-are unaffected. Fixture bytes now use LF on Windows too, so a byte-for-byte
+fixtures as another user must adjust the mode afterwards. Git does not record
+ordinary read permissions, so committed fixtures are shared as before, but
+re-recording an existing fixture replaces it with an owner-only file in the
+working tree. Fixture bytes now use LF on Windows too, so a byte-for-byte
 comparison with a Windows-recorded fixture changes once on its first re-save.
 Add `.*.tmp` to `.gitignore` in repositories that record fixtures, in case a
 killed process leaves a temporary file behind.
