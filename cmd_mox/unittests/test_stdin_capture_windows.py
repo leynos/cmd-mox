@@ -475,6 +475,24 @@ def test_windows_timeout_discards_partial_text(
     release = threading.Event()
     started = threading.Event()
 
+    class _ReadinessEvent:
+        """Completion event that waits for the reader before it can expire."""
+
+        def __init__(self) -> None:
+            """Create a clear event gated on the reader starting."""
+            self._finished = threading.Event()
+
+        def set(self) -> None:
+            """Signal completion the way the worker target does."""
+            self._finished.set()
+
+        def wait(self, timeout: float | None = None) -> bool:
+            """Wait for the read to begin, then wait for completion."""
+            # The partial chunk is decoded before the reader blocks, so this
+            # gate makes the expiry race-free without relying on elapsed time.
+            started.wait(5.0)
+            return self._finished.wait(timeout)
+
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Return one partial chunk, then block until released."""
         try:
@@ -485,7 +503,8 @@ def test_windows_timeout_discards_partial_text(
             return 0, b""
 
     harness = _Win32Harness(read_file)
-    system = _windows_system(harness)
+    base = _windows_system(harness)
+    system = _SystemDouble(windows=base.windows, event_factory=_ReadinessEvent)
     monkeypatch.setattr(capture, "_CANCEL_GRACE", 0.01)
 
     try:
