@@ -30,6 +30,8 @@ from cmd_mox.unittests._shim_test_support import (
 from cmd_mox.unittests._stdin_capture_fakes import (
     _Clock,
     _DescriptorStream,
+    _ScriptedChunks,
+    _ScriptedPoller,
     _SystemDouble,
 )
 
@@ -56,20 +58,6 @@ _SPLITS = st.lists(
     ),
     max_size=8,
 )
-
-
-class _ReadyPoller:
-    """Poller that reports stdin as readable without ever waiting."""
-
-    def poll(self, _timeout: int, /) -> list[tuple[int, int]]:
-        """Return one readiness event.
-
-        Returns
-        -------
-        list[tuple[int, int]]
-            A single readable event, so the strategy never blocks.
-        """
-        return [(0, 1)]
 
 
 def _split(payload: bytes, fractions: cabc.Iterable[float]) -> list[bytes]:
@@ -151,6 +139,104 @@ def _capture(
     )
 
 
+def _read_regular_bytes(payload: bytes, *, stream: object) -> str:
+    """Read *payload* through the regular-file strategy using *stream*.
+
+    Returns
+    -------
+    str
+        The text decoded from the scripted chunks.
+    """
+    read_fd, write_fd = os.pipe()
+    os.close(write_fd)
+    reader = _ScriptedChunks([payload, b""])
+    system = _SystemDouble(read_override=reader)
+    try:
+        result = capture._read_regular_file(
+            _capture(
+                capture._Plan("regular", descriptor=read_fd),
+                stream=typ.cast("capture._StdinStream", stream),
+                clock=_Clock(),
+                system=system,
+            )
+        )
+    finally:
+        os.close(read_fd)
+
+    assert reader.sources == [read_fd, read_fd], "the wrong descriptor was read"
+    assert reader.sizes == [capture._READ_CHUNK] * 2, (
+        "the regular reader asked for the wrong chunk size"
+    )
+    return result
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize(
+    ("settings", "payload", "expected"),
+    [
+        pytest.param(
+            {"encoding": "latin-1", "errors": "strict"},
+            b"caf\xe9",
+            "café",
+            id="non-utf8-encoding",
+        ),
+        pytest.param(
+            {"encoding": "utf-8", "errors": "replace"},
+            b"a\xffb",
+            "a�b",
+            id="non-strict-errors",
+        ),
+        pytest.param(
+            {"encoding": None, "errors": None},
+            "café".encode(),
+            "café",
+            id="none-settings",
+        ),
+        pytest.param(
+            {"encoding": "", "errors": ""},
+            "café".encode(),
+            "café",
+            id="empty-settings",
+        ),
+        pytest.param({}, "café".encode(), "café", id="missing-settings"),
+    ],
+)
+def test_regular_file_uses_the_stream_text_settings(
+    settings: dict[str, object],
+    payload: bytes,
+    expected: str,
+) -> None:
+    """The capture decodes with the stream's encoding and error handler."""
+    stream = types.SimpleNamespace(**settings)
+
+    assert _read_regular_bytes(payload, stream=stream) == expected, (
+        "the capture ignored the stream's text settings"
+    )
+
+
+@_POSIX_ONLY
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param(b"\xff", id="invalid-byte"),
+        pytest.param(b"caf\xc3", id="incomplete-multibyte-at-eof"),
+    ],
+)
+def test_regular_file_rejects_strict_invalid_bytes(payload: bytes) -> None:
+    """Strict default decoding rejects invalid or truncated input at EOF."""
+    stream = types.SimpleNamespace(encoding="utf-8", errors="strict")
+
+    with pytest.raises(UnicodeDecodeError):
+        _read_regular_bytes(payload, stream=stream)
+
+
+@_POSIX_ONLY
+def test_regular_file_defaults_to_strict_error_handling() -> None:
+    """A stream without text settings uses the strict default handler."""
+    with pytest.raises(UnicodeDecodeError):
+        _read_regular_bytes(b"\xff", stream=types.SimpleNamespace())
+
+
 @_POSIX_ONLY
 @settings(max_examples=40, deadline=None)
 @given(text=_TEXT, splits=_SPLITS)
@@ -190,14 +276,15 @@ def _read_raw_polled_pipe(read_fd: int, chunks: list[bytes]) -> str:
     str
         The text decoded by the raw polled strategy.
     """
+    poller = _ScriptedPoller(events=[(0, 1)])
     return capture._read_raw_polled(
         _capture(
-            capture._Plan("poll", descriptor=read_fd, poller=_ReadyPoller()),
+            capture._Plan("poll", descriptor=read_fd, poller=poller),
             stream=_DescriptorStream(read_fd),
             clock=_Clock(),
             system=_SystemDouble(read_override=_scripted(chunks)),
         ),
-        capture._PollContext(read_fd, _ReadyPoller(), 1.0, 1.0, _Clock()),
+        capture._PollContext(read_fd, poller, 1.0, 1.0, _Clock()),
     )
 
 
@@ -211,7 +298,11 @@ def _read_buffered_pipe(read_fd: int, chunks: list[bytes]) -> str:
     """
     return capture._read_polled(
         _capture(
-            capture._Plan("poll", descriptor=read_fd, poller=_ReadyPoller()),
+            capture._Plan(
+                "poll",
+                descriptor=read_fd,
+                poller=_ScriptedPoller(events=[(0, 1)]),
+            ),
             stream=_DescriptorStdin(read_fd, buffer=_BufferedInput([*chunks, b""])),
             clock=_Clock(),
         )

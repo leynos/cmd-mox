@@ -31,12 +31,23 @@ class _Unset:
 _UNSET = _Unset()
 
 
-class _Clock:
-    """Mutable monotonic clock advanced explicitly by each test."""
+class _ClockBudgetExceededError(RuntimeError):
+    """The capture read the clock more often than its budget allows."""
 
-    def __init__(self, now: float = 0.0) -> None:
-        """Start the fake clock at *now* seconds."""
+
+class _Clock:
+    """Mutable monotonic clock advanced explicitly by each test.
+
+    The call budget turns a mutant that spins without consulting a poller —
+    which this clock cannot interrupt any other way — into a fast failure
+    rather than a hung test.
+    """
+
+    def __init__(self, now: float = 0.0, *, budget: int = 256) -> None:
+        """Start the fake clock at *now* seconds under *budget* reads."""
         self.now = now
+        self.budget = budget
+        self.calls = 0
 
     def __call__(self) -> float:
         """Return the current fake time.
@@ -45,7 +56,16 @@ class _Clock:
         -------
         float
             The time last assigned to :attr:`now`.
+
+        Raises
+        ------
+        _ClockBudgetExceededError
+            When a capture reads the clock past the budget without finishing.
         """
+        self.calls += 1
+        if self.calls > self.budget:
+            msg = f"clock read {self.calls} times without finishing"
+            raise _ClockBudgetExceededError(msg)
         return self.now
 
 
@@ -144,6 +164,14 @@ class _DescriptorStream(_Stream):
         return self._descriptor
 
 
+class _PollBudgetExceededError(RuntimeError):
+    """The reader polled more often than its scripted budget allows."""
+
+
+class _ReadPastEofError(RuntimeError):
+    """The reader asked for more bytes than its scripted chunks provide."""
+
+
 class _PollerOSError(OSError):
     """I/O failure raised by a scripted poller."""
 
@@ -162,6 +190,134 @@ class _ErrorPoller:
         """
         msg = "blocked poll failed"
         raise _PollerOSError(msg)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ScriptedPoller:
+    """Poller double returning fixed readiness under a poll-count fuse.
+
+    A surviving mutant can bypass or reorder the readiness checks so the
+    reader waits again after making progress. Without a budget that loop runs
+    until the test harness timeout; raising from the budget turns the defect
+    into a fast, attributable failure at the strategy under test.
+    """
+
+    events: list[tuple[int, int]] = dataclasses.field(default_factory=list)
+    budget: int = 64
+    timeouts: list[int] = dataclasses.field(default_factory=list)
+
+    def poll(self, timeout: int, /) -> list[tuple[int, int]]:
+        """Record the wait and return the scripted readiness events.
+
+        Returns
+        -------
+        list[tuple[int, int]]
+            The readiness events supplied when the poller was created.
+
+        Raises
+        ------
+        _PollBudgetExceededError
+            When the reader polls past the budget without finishing.
+        """
+        self.timeouts.append(timeout)
+        if len(self.timeouts) > self.budget:
+            msg = f"polled {len(self.timeouts)} times without finishing"
+            raise _PollBudgetExceededError(msg)
+        return list(self.events)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _NeverReadyPoller:
+    """Poller double that advances a fake clock and never reports readiness."""
+
+    clock: _Clock
+    advance: float
+    budget: int = 64
+    timeouts: list[int] = dataclasses.field(default_factory=list)
+
+    def poll(self, timeout: int, /) -> list[tuple[int, int]]:
+        """Charge *advance* seconds to the clock and report no events.
+
+        Returns
+        -------
+        list[tuple[int, int]]
+            Always empty, so the caller keeps waiting.
+
+        Raises
+        ------
+        _PollBudgetExceededError
+            When the caller waits past the budget instead of expiring.
+        """
+        self.timeouts.append(timeout)
+        if len(self.timeouts) > self.budget:
+            msg = f"polled {len(self.timeouts)} times without expiring"
+            raise _PollBudgetExceededError(msg)
+        self.clock.now += self.advance
+        return []
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ScriptedChunks:
+    """Byte reader replaying chunks and one EOF marker under a read fuse."""
+
+    chunks: list[bytes]
+    sources: list[object] = dataclasses.field(default_factory=list)
+    sizes: list[int] = dataclasses.field(default_factory=list)
+
+    def __call__(self, source: object, size: int) -> bytes:
+        """Return the next scripted chunk, including its final EOF marker.
+
+        Returns
+        -------
+        bytes
+            The next chunk supplied when the reader was created.
+
+        Raises
+        ------
+        _ReadPastEofError
+            When the reader asks for a chunk after the EOF marker.
+        """
+        index = len(self.sizes)
+        self.sources.append(source)
+        self.sizes.append(size)
+        if index >= len(self.chunks):
+            msg = f"read {index + 1} times past {len(self.chunks)} scripted chunks"
+            raise _ReadPastEofError(msg)
+        return self.chunks[index]
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _ScriptedBufferedInput:
+    """Buffered reader replaying data, empty results and captured exceptions."""
+
+    chunks: list[bytes | BaseException | None]
+    sizes: list[int] = dataclasses.field(default_factory=list)
+
+    def read1(self, size: int) -> bytes | None:
+        """Return the next scripted result, or raise the scripted exception.
+
+        An exception stored in the script is raised verbatim, so a test can
+        model the ``BlockingIOError`` a real buffered reader reports.
+
+        Returns
+        -------
+        bytes or None
+            The scripted chunk, or ``None`` for a no-progress read.
+
+        Raises
+        ------
+        _ReadPastEofError
+            When the reader asks for a result after the script is exhausted.
+        """
+        index = len(self.sizes)
+        self.sizes.append(size)
+        if index >= len(self.chunks):
+            msg = f"read {index + 1} times past {len(self.chunks)} scripted results"
+            raise _ReadPastEofError(msg)
+        value = self.chunks[index]
+        if isinstance(value, BaseException):
+            raise value
+        return value
 
 
 class _ClockAdvancingEvent:
@@ -204,15 +360,94 @@ class _RecordingNativePoller:
     events: list[tuple[int, int]] = dataclasses.field(default_factory=list)
     registered: list[tuple[int, int]] = dataclasses.field(default_factory=list)
     timeouts: list[int] = dataclasses.field(default_factory=list)
+    budget: int = 64
 
     def register(self, descriptor: int, mask: int) -> None:
         """Record the watched descriptor and its event mask."""
         self.registered.append((descriptor, mask))
 
     def poll(self, timeout: int, /) -> list[tuple[int, int]]:
-        """Record the wait and return the scripted readiness events."""
+        """Record the wait and return the scripted readiness events.
+
+        Returns
+        -------
+        list[tuple[int, int]]
+            The readiness events supplied when the poller was created.
+
+        Raises
+        ------
+        _PollBudgetExceededError
+            When a reader loops over the recorded readiness instead of
+            finishing, so the defect fails fast rather than spinning.
+        """
         self.timeouts.append(timeout)
+        if len(self.timeouts) > self.budget:
+            msg = f"polled {len(self.timeouts)} times without finishing"
+            raise _PollBudgetExceededError(msg)
         return list(self.events)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _BudgetedPoller:
+    """Poller wrapping another poller under a call budget."""
+
+    delegate: object
+    budget: int = 64
+    timeouts: list[int] = dataclasses.field(default_factory=list)
+
+    def poll(self, timeout: int, /) -> list[tuple[int, int]]:
+        """Delegate the wait, failing once the call budget is spent.
+
+        Returns
+        -------
+        list[tuple[int, int]]
+            The readiness events reported by the wrapped poller.
+
+        Raises
+        ------
+        _PollBudgetExceededError
+            When the reader polls past the budget without finishing.
+        """
+        self.timeouts.append(timeout)
+        if len(self.timeouts) > self.budget:
+            msg = f"polled {len(self.timeouts)} times without finishing"
+            raise _PollBudgetExceededError(msg)
+        return typ.cast("_Poller", self.delegate).poll(timeout)
+
+
+def _budgeted_poller_system(
+    *,
+    windows: WindowsStdinSystem | None = None,
+    budget: int = 64,
+) -> _SystemDouble:
+    """Build a system whose pollers wrap the production poller under a budget.
+
+    Returns
+    -------
+    _SystemDouble
+        Double that creates a budgeted wrapper around the host poller, so a
+        real descriptor oracle cannot spin on a mutant that drops readiness.
+    """
+    hosting = _WindowsSystemDouble() if windows is None else windows
+
+    def create_poller(descriptor: int) -> _Poller | None:
+        """Wrap the production poller for *descriptor* under a budget.
+
+        Returns
+        -------
+        _Poller or None
+            The budgeted wrapper, or ``None`` when the descriptor is
+            unpollable.
+        """
+        delegate = SYSTEM_STDIN.create_poller(descriptor)
+        if delegate is None:
+            return None
+        return _BudgetedPoller(delegate, budget)
+
+    return _SystemDouble(
+        windows=hosting,
+        create_poller_override=create_poller,
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -222,6 +457,7 @@ class _WindowsSystemDouble:
     windows_flag: bool | _Unset = _UNSET
     handle_override: object = _UNSET
     modules_override: tuple[object, object, object] | _Unset | None = _UNSET
+    handle_requests: list[object] = dataclasses.field(default_factory=list)
 
     @property
     def is_windows(self) -> bool:
@@ -231,7 +467,8 @@ class _WindowsSystemDouble:
         return self.windows_flag
 
     def stdin_handle(self, stream: object) -> object | None:
-        """Return the injected handle, or resolve it through the host."""
+        """Record *stream* and return the injected handle, or resolve it."""
+        self.handle_requests.append(stream)
         if isinstance(self.handle_override, _Unset):
             return SYSTEM_STDIN.windows.stdin_handle(stream)
         return self.handle_override
@@ -378,6 +615,23 @@ def _read(
         options=capture._CaptureOptions(clock=clock),
         system=system,
     )
+
+
+def _join_workers(*workers: threading.Thread, timeout: float = 5.0) -> None:
+    """Join every reader *worker*, failing if any is still running.
+
+    Raises
+    ------
+    AssertionError
+        If a worker ignored its release signal and is still alive after
+        *timeout* seconds.
+    """
+    for worker in workers:
+        worker.join(timeout)
+    alive = [worker.name for worker in workers if worker.is_alive()]
+    if alive:
+        msg = f"reader workers still running: {alive}"
+        raise AssertionError(msg)
 
 
 def _open_pipe_stream(payload: bytes) -> typ.IO[str]:

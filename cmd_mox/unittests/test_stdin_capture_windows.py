@@ -12,6 +12,8 @@ from cmd_mox import _stdin_capture as capture
 from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.unittests._stdin_capture_fakes import (
     _Clock,
+    _DescriptorStream,
+    _join_workers,
     _Stream,
     _system_with_completion_clock,
     _SystemDouble,
@@ -97,10 +99,12 @@ def test_windows_handle_reads_until_broken_pipe() -> None:
     """A Windows handle read decodes chunks and stops at a closed pipe."""
     chunks = iter([b"win", b"dows"])
     read_handles: list[object] = []
+    read_sizes: list[int] = []
 
-    def read_file(handle: object, _size: int) -> tuple[int, bytes]:
+    def read_file(handle: object, size: int) -> tuple[int, bytes]:
         """Return the next chunk, then raise a broken-pipe error at end of data."""
         read_handles.append(handle)
+        read_sizes.append(size)
         try:
             return 0, next(chunks)
         except StopIteration:
@@ -117,6 +121,9 @@ def test_windows_handle_reads_until_broken_pipe() -> None:
         "the Windows strategy should return the decoded handle data"
     )
     assert read_handles == [_HANDLE, _HANDLE, _HANDLE], "the wrong handle was read"
+    assert read_sizes == [capture._READ_CHUNK] * 3, (
+        "the Windows reader asked for the wrong chunk size"
+    )
     assert harness.cancelled == [], "a completed read must not be cancelled"
 
 
@@ -166,6 +173,9 @@ def test_windows_handle_reports_unexpected_errors_as_oserror() -> None:
 
     assert excinfo.value.errno == _FakeWinError.ACCESS_DENIED, (
         "the Windows error code was not preserved"
+    )
+    assert excinfo.value.strerror == "stdin handle read failed", (
+        "the Windows diagnostic message was not preserved"
     )
     assert isinstance(excinfo.value.__cause__, _FakeWinError), (
         "the original pywin32 failure was not preserved as the cause"
@@ -392,4 +402,198 @@ def test_plan_falls_back_when_the_win32_modules_are_missing() -> None:
 
     assert capture._plan_stdin(_Stream(), system=system).strategy == "fallback", (
         "a missing pywin32 must not be planned as the Windows strategy"
+    )
+
+
+def test_plan_for_a_windows_handle_records_the_resolved_handle() -> None:
+    """The Windows plan carries the handle resolved from the stream."""
+    stream = _Stream()
+    windows = _WindowsSystemDouble(
+        windows_flag=True,
+        handle_override=_HANDLE,
+        modules_override=(object(), object(), object()),
+    )
+    system = _SystemDouble(windows=windows)
+
+    plan = capture._plan_stdin(stream, system=system)
+
+    assert plan == capture._Plan("win32", handle=_HANDLE), (
+        "the Windows plan should record only its resolved handle"
+    )
+    assert windows.handle_requests == [stream], (
+        "the Windows handle was not resolved from the captured stream"
+    )
+
+
+# --- Read-time fallbacks ----------------------------------------------------
+
+
+def test_windows_read_falls_back_when_the_plan_lacks_a_handle() -> None:
+    """A Windows plan without a handle reads the stream directly."""
+    system = _SystemDouble(
+        windows=_WindowsSystemDouble(
+            windows_flag=True,
+            handle_override=None,
+            modules_override=(object(), object(), object()),
+        )
+    )
+    stream = _Stream("fallback with modules")
+    worker_capture = capture._Capture(
+        stream,
+        1.0,
+        1.0,
+        _Clock(),
+        capture._Plan("win32", handle=None),
+        system,
+    )
+
+    assert capture._read_win32(worker_capture) == "fallback with modules", (
+        "a handleless Windows plan did not fall back to a direct read"
+    )
+
+
+def test_windows_read_decodes_with_the_stream_encoding() -> None:
+    """The Windows reader uses the stream's encoding and error handler."""
+    stream = _DescriptorStream(0)
+    stream.encoding = "latin-1"
+    chunks = iter([b"caf\xe9", b""])
+    harness = _Win32Harness(lambda _handle, _size: (0, next(chunks)))
+    system = _windows_system(harness)
+
+    captured = capture.read_stdin(
+        stream, 5.0, options=capture._CaptureOptions(clock=_Clock()), system=system
+    )
+
+    assert captured == "café", "the Windows reader ignored the stream encoding"
+
+
+def test_windows_timeout_discards_partial_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An expired handle read discards text decoded before the deadline."""
+    chunks = iter([b"partial"])
+    release = threading.Event()
+    started = threading.Event()
+
+    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
+        """Return one partial chunk, then block until released."""
+        try:
+            return 0, next(chunks)
+        except StopIteration:
+            started.set()
+            release.wait(5.0)
+            return 0, b""
+
+    harness = _Win32Harness(read_file)
+    system = _windows_system(harness)
+    monkeypatch.setattr(capture, "_CANCEL_GRACE", 0.01)
+
+    try:
+        with pytest.raises(StdinTimeoutError) as excinfo:
+            capture.read_stdin(
+                _Stream(),
+                0.05,
+                options=capture._CaptureOptions(clock=_Clock()),
+                system=system,
+            )
+    finally:
+        release.set()
+        _join_workers(*capture.outstanding_workers())
+
+    assert started.is_set(), "the stalled handle read never began"
+    assert "partial" not in str(excinfo.value), "partial input leaked into the error"
+
+
+def test_windows_cancel_grace_uses_the_capture_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The cancellation grace is measured with the capture's clock.
+
+    A clock that has already advanced past the grace must end the retry loop
+    after the first cancellation request. Falling back to the real clock keeps
+    the loop alive and issues the request again, which is what this test
+    distinguishes.
+    """
+
+    class _SteppingClock:
+        """Clock advancing one second on every read."""
+
+        def __init__(self) -> None:
+            """Start before the fake epoch."""
+            self.now = 0.0
+
+        def __call__(self) -> float:
+            """Advance the clock and return the new time."""
+            self.now += 1.0
+            return self.now
+
+    release = threading.Event()
+    started = threading.Event()
+
+    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
+        """Signal the read started, then block until released."""
+        started.set()
+        release.wait(5.0)
+        return 0, b""
+
+    harness = _Win32Harness(read_file)
+    system = _windows_system(harness)
+    monkeypatch.setattr(capture, "_CANCEL_GRACE", 0.01)
+    clock = _SteppingClock()
+    worker_capture = capture._Capture(
+        _Stream(),
+        0.5,
+        0.0,
+        clock,
+        capture._Plan("win32", handle=_HANDLE),
+        system,
+    )
+
+    try:
+        with pytest.raises(StdinTimeoutError) as excinfo:
+            capture._read_win32(worker_capture)
+    finally:
+        release.set()
+        _join_workers(*capture.outstanding_workers())
+
+    assert started.is_set(), "the stalled handle read never began"
+    assert excinfo.value.timeout == pytest.approx(0.5), (
+        "the configured timeout was not recorded"
+    )
+    assert excinfo.value.worker_alive is True, "the blocked worker should live"
+    assert len(harness.cancelled) == 1, (
+        "the cancellation grace did not stop after the capture clock expired"
+    )
+
+
+# --- Windows read failures --------------------------------------------------
+
+
+class _UncodedWinError(_FakeWinError):
+    """``pywintypes.error`` stand-in without a ``winerror`` attribute."""
+
+    def __init__(self, message: str) -> None:
+        """Store only the message, so the error code is absent."""
+        Exception.__init__(self, message)
+
+
+def test_win32_chunk_without_an_error_code_preserves_none() -> None:
+    """A Windows failure without a numeric code reports ``errno`` as ``None``."""
+
+    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
+        """Raise a failure that carries no Win32 error code."""
+        raise _UncodedWinError("closed")
+
+    harness = _Win32Harness(read_file)
+
+    with pytest.raises(OSError, match="stdin handle read failed") as excinfo:
+        capture._read_win32_chunk(
+            typ.cast("capture._Win32File", harness.win32file),
+            typ.cast("capture._bounded_thread._PyWinTypes", harness.pywintypes),
+            _HANDLE,
+        )
+
+    assert excinfo.value.errno is None, "a missing Win32 code became a numeric errno"
+    assert isinstance(excinfo.value.__cause__, _UncodedWinError), (
+        "the original pywin32 failure was not preserved as the cause"
     )
