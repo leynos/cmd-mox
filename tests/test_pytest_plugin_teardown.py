@@ -1,4 +1,11 @@
-"""Teardown failure handling for the internal cmd_mox pytest plugin manager."""
+"""Teardown failure handling for the internal cmd_mox pytest plugin manager.
+
+The tests drive ``_CmdMoxManager.exit()`` with a stubbed controller and
+verify the exact failure message, teardown report sections, log record, and
+idempotent shutdown for verification and cleanup errors. They use the shared
+request, config, and node stubs from ``tests/helpers/pytest_plugin_stubs.py``
+so each case isolates one teardown branch without starting a real controller.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,11 @@
-"""Unit tests covering teardown failure formatting helpers."""
+"""Unit tests for the plugin's teardown failure formatters.
+
+The tests pin the exact single-stage and combined messages produced by
+``_format_single_error()``, ``_format_multiple_errors()``, and
+``_format_teardown_failure()``. They complement the manager teardown tests,
+which assert the same messages through ``_CmdMoxManager.exit()``; here the
+formatters are called directly so each message shape is isolated.
+"""
 
 from __future__ import annotations
 

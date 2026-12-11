@@ -1,4 +1,12 @@
-"""Worker-prefix tests for the internal cmd_mox pytest plugin manager."""
+"""Worker-prefix and sanitisation tests for the internal plugin manager.
+
+The tests verify that ``_build_worker_prefix()`` selects the xdist worker id
+from the environment or ``workerinput``, sanitises it to filesystem-safe
+characters, and incorporates the process id. Managers come from the shared
+``make_manager`` fixture and the stubs in
+``tests/helpers/pytest_plugin_stubs.py``; a Hypothesis property checks the
+sanitiser over arbitrary Unicode text.
+"""
 
 from __future__ import annotations
 

@@ -1,4 +1,12 @@
-"""Unit tests for the pytest plugin."""
+"""End-to-end tests for the pytest plugin in the shipped test tree.
+
+The tests run the plugin through nested pytester invocations: fixture
+lifecycle, worker-prefix shims, verification outcomes, and the auto-lifecycle
+and fail-fast precedence matrices. They complement the focused modules under
+``tests/test_pytest_plugin_*.py``: this module exercises the plugin as an
+installed user would, while those isolate registration, manager, prefix, and
+teardown behaviour.
+"""
 
 from __future__ import annotations
 
