@@ -704,8 +704,14 @@ def test_new_manager_starts_inactive_with_default_prefix() -> None:
     assert EnvironmentManager.get_active_manager() is None
 
 
-def test_custom_prefix_names_the_temporary_directory() -> None:
+def test_custom_prefix_names_the_temporary_directory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The constructor prefix is the one the temporary directory uses."""
+    # A shortened 8.3 alias does not retain the prefix, so this test keeps the
+    # real temporary name by raising the shortening threshold out of reach.
+    monkeypatch.setattr(envmod, "_MAX_PATH_THRESHOLD", 10_000)
+
     with EnvironmentManager(prefix="custom-prefix-") as env:
         assert env._prefix == "custom-prefix-"
         assert env.shim_dir is not None

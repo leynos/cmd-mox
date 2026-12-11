@@ -543,8 +543,11 @@ def _write_mutmut_child_config(workdir: Path) -> None:
     """
     if "MUTANT_UNDER_TEST" not in os.environ:
         return
+    # ConfigParser applies basic interpolation to values, so a checkout path
+    # containing a percent sign must escape it to survive the read.
+    source_path = str(ROOT / "cmd_mox").replace("%", "%%")
     (workdir / "setup.cfg").write_text(
-        f"[mutmut]\nsource_paths = {ROOT / 'cmd_mox'}\n",
+        f"[mutmut]\nsource_paths = {source_path}\n",
         encoding="utf-8",
     )
 

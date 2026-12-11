@@ -157,11 +157,18 @@ def _pathext_after_ensure(
     """Run the helper and return the resulting live ``PATHEXT`` value."""
     monkeypatch.setattr(path_utils, "IS_WINDOWS", True)
     original_snapshot = dict(snapshot)
+    previous = os.environ.get("PATHEXT")
 
-    envmod._ensure_windows_pathext(snapshot)
+    try:
+        envmod._ensure_windows_pathext(snapshot)
 
-    assert snapshot == original_snapshot, "the snapshot must not be mutated"
-    return os.environ["PATHEXT"]
+        assert snapshot == original_snapshot, "the snapshot must not be mutated"
+        return os.environ["PATHEXT"]
+    finally:
+        if previous is None:
+            os.environ.pop("PATHEXT", None)
+        else:
+            os.environ["PATHEXT"] = previous
 
 
 @pytest.mark.parametrize(
