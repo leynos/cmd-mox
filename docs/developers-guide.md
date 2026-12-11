@@ -779,7 +779,10 @@ should hold for every generated input.
 `InvocationMatcher` is a stateless selector: `matches()` is a pure predicate,
 and `find_match()` ranks only the `(original_index, recording)` candidates its
 caller supplies. `find_match(invocation, candidates)` returns the supplied
-original index of the best candidate, or `None` when no candidate is compatible.
+original index of the best candidate, or `None` when no candidate is
+compatible. This candidate-pair signature intentionally replaces the earlier
+`(invocation, recordings, consumed)` shape for direct callers of the exported
+matcher; `ReplaySession.match()` remains the supported replay surface.
 `ReplaySession.match()` owns consumption. Under its lock it filters out
 recorded indices already in `_consumed`, passes the remaining candidates in
 fixture order, and marks the returned original index as consumed before

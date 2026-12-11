@@ -10,7 +10,10 @@ the most appropriate recording when multiple candidates qualify.  When two
 candidates score equally, the one with the lower ``sequence`` value wins; an
 exact tie keeps the candidate encountered first.  Callers supply the candidate
 pool: ``ReplaySession`` filters consumed indices and passes the remaining
-``(original_index, recording)`` pairs in fixture order.
+``(original_index, recording)`` pairs in fixture order.  ``find_match()``
+accepts only this indexed candidate pool; the earlier ``(recordings,
+consumed)`` shape was intentionally removed, so direct callers of this
+advanced-use export must filter consumed recordings themselves.
 """
 
 from __future__ import annotations

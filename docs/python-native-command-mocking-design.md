@@ -3998,6 +3998,10 @@ the most appropriate recording when multiple candidates qualify.
 `ReplaySession` owns consumption: it filters out already-consumed indices and
 passes the remaining `(original_index, recording)` candidates to
 `find_match()`, which ranks them without any knowledge of consumption state.
+The candidate-pair signature intentionally replaces the earlier
+`(invocation, recordings, consumed)` call shape. Direct callers of the exported
+`InvocationMatcher` must filter consumed indices themselves;
+`ReplaySession.match()` remains the supported replay surface.
 
 **Rationale:**
 
