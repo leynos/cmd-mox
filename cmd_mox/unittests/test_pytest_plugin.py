@@ -12,12 +12,12 @@ import pytest
 import cmd_mox as cmd_mox_package
 from cmd_mox.controller import Phase
 from cmd_mox.unittests import pytest_plugin_module_utils as plugin_utils
+from cmd_mox.unittests.pytest_plugin_module_utils import LifecyclePhase
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
 from tests.helpers.pytest_plugin import load_parallel_suite, read_parallel_records
 
+# pylint: disable-next=reexport-by-assignment  # pytest marker hook
 pytestmark = pytest.mark.requires_unix_sockets
-
-LifecyclePhase = plugin_utils.LifecyclePhase
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     import collections.abc as cabc
@@ -79,10 +79,10 @@ def test_fixture_basic(
 ) -> None:
     """Fixture yields a CmdMox instance and cleans up."""
     cmd_mox.stub("hello").returns(stdout="hi")
-    assert cmd_mox.phase is Phase.REPLAY
+    assert cmd_mox.phase is Phase.REPLAY, "the fixture must replay before yielding"
     cmd_path = _shim_cmd_path(cmd_mox, "hello")
     result = run([str(cmd_path)])
-    assert result.stdout.strip() == "hi"
+    assert result.stdout.strip() == "hi", "the shim must return the stubbed output"
 
 
 @pytest.mark.parametrize(
@@ -116,6 +116,7 @@ def _run_prefix_scenario(
 
     test_module = textwrap.dedent(
         f"""
+        import os
         from pathlib import Path
         from cmd_mox.unittests.conftest import run_subprocess
 
@@ -131,7 +132,8 @@ def _run_prefix_scenario(
             res = run_subprocess([str(_shim_cmd_path(cmd_mox, 'foo'))])
             assert res.stdout.strip() == 'bar'
             shim_base = Path(cmd_mox.environment.shim_dir).name
-            assert '{test_case.expected_fragment}' in shim_base
+            expected = f'cmdmox-{test_case.expected_fragment}-{{os.getpid()}}-'
+            assert shim_base.startswith(expected), (shim_base, expected)
         """
     )
     pytester.makepyfile(test_module)
@@ -153,16 +155,18 @@ def test_parallel_workers_use_isolated_directories(
     result.assert_outcomes(passed=2)
 
     records = read_parallel_records(parallel_artifact_dir)
-    assert len(records) == 2
-    assert {record.label for record in records} == {"alpha", "beta"}
+    assert len(records) == 2, "both workers must record one result"
+    assert {record.label for record in records} == {"alpha", "beta"}, (
+        "each worker must record its own label"
+    )
 
     shim_dirs = {record.shim_dir for record in records}
     sockets = {record.socket for record in records}
     workers = {record.worker for record in records}
 
-    assert len(shim_dirs) == len(records)
-    assert len(sockets) == len(records)
-    assert len(workers) == len(records)
+    assert len(shim_dirs) == len(records), "shim directories must be per-worker"
+    assert len(sockets) == len(records), "sockets must be per-worker"
+    assert len(workers) == len(records), "worker identities must be distinct"
 
     for record in records:
         assert record.cwd == Path(request.config.invocation_params.dir).resolve(), (
@@ -171,9 +175,11 @@ def test_parallel_workers_use_isolated_directories(
         assert record.package_origin == Path(cmd_mox_package.__file__).resolve(), (
             "the worker imported cmd_mox from a different package origin"
         )
-        assert record.socket.parent == record.shim_dir
-        assert not record.shim_dir.exists()
-        assert not record.socket.exists()
+        assert record.socket.parent == record.shim_dir, (
+            "the socket must live beside the shims"
+        )
+        assert not record.shim_dir.exists(), "the shim directory must be removed"
+        assert not record.socket.exists(), "the socket must be removed"
 
 
 @pytest.mark.parametrize(
@@ -399,6 +405,42 @@ def test_teardown_error_reports_failure(
 @pytest.mark.parametrize(
     "test_case",
     [
+        pytest.param(
+            AutoLifecycleTestCase(
+                config_method="pure_default",
+                ini_setting=None,
+                cli_args=(),
+                test_decorator="",
+                expected_phase=LifecyclePhase.REPLAY,
+                expect_auto_fail=False,
+            ),
+            id="pure-default",
+        ),
+        pytest.param(
+            AutoLifecycleTestCase(
+                config_method="both_flags_last_wins",
+                ini_setting=None,
+                cli_args=(
+                    "--cmd-mox-auto-lifecycle",
+                    "--no-cmd-mox-auto-lifecycle",
+                ),
+                test_decorator="",
+                expected_phase=LifecyclePhase.RECORD,
+                expect_auto_fail=False,
+            ),
+            id="both-flags-last-wins",
+        ),
+        pytest.param(
+            AutoLifecycleTestCase(
+                config_method="bare_marker_inherits_ini",
+                ini_setting="cmd_mox_auto_lifecycle = false",
+                cli_args=(),
+                test_decorator="@pytest.mark.cmd_mox()",
+                expected_phase=LifecyclePhase.RECORD,
+                expect_auto_fail=False,
+            ),
+            id="bare-marker-inherits-ini",
+        ),
         pytest.param(
             AutoLifecycleTestCase(
                 config_method="ini_disables",

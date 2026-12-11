@@ -29,6 +29,9 @@ if typ.TYPE_CHECKING:
 VERIFY_ERROR_MESSAGE = "verify boom"
 EXIT_ERROR_MESSAGE = "exit boom"
 
+#: Distinguishes an absent fixture parameter from an explicit ``None``.
+_MISSING_PARAM: typ.Final[object] = object()
+
 
 @dc.dataclass(slots=True, kw_only=True)
 class StubConfig:
@@ -109,7 +112,7 @@ class RequestKwargs(typ.TypedDict, total=False):
     """Keyword arguments forwarded into ``StubRequest``."""
 
     node: StubNode
-    param: dict[str, bool]
+    param: object
 
 
 class FixtureWithWrapped(typ.Protocol):
@@ -128,12 +131,12 @@ class StubRequest:
         *,
         config: StubConfig,
         node: StubNode | None = None,
-        param: object | None = None,
+        param: object = _MISSING_PARAM,
     ) -> None:
         """Store the config, node, and optional fixture parameter."""
         self.config = config
         self.node = node or StubNode()
-        if param is not None:
+        if param is not _MISSING_PARAM:
             self.param = param
 
 
