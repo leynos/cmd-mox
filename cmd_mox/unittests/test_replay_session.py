@@ -406,6 +406,40 @@ class TestReplaySessionFuzzyMatch:
         )
         assert result is not None
 
+    def test_fuzzy_stdin_match_outranks_env_specificity(self, tmp_path: Path) -> None:
+        """A matching stdin outranks an env-rich recording earlier in the fixture."""
+        invocation = _make_invocation(stdin="live input", env={"A": "1", "B": "2"})
+        recs = [
+            # Earlier position, lower sequence, and two matching env pairs.
+            _make_recorded_invocation(
+                spec=RecordedInvocationSpec(
+                    sequence=0,
+                    stdin="other input",
+                    env_subset={"A": "1", "B": "2"},
+                    stdout="env-heavy\n",
+                )
+            ),
+            # The matching stdin is the primary ranking component.
+            _make_recorded_invocation(
+                spec=RecordedInvocationSpec(
+                    sequence=5,
+                    stdin="live input",
+                    env_subset={},
+                    stdout="stdin-match\n",
+                )
+            ),
+        ]
+        path = _make_fixture_file(tmp_path, recs)
+        session = ReplaySession(path, strict_matching=False)
+        session.load()
+
+        result = session.match(invocation)
+
+        assert result is not None
+        assert result.stdout == "stdin-match\n"
+        assert session.is_consumed(1), "the matching-stdin recording should be consumed"
+        assert not session.is_consumed(0), "the env-rich recording should stay intact"
+
     @pytest.mark.parametrize(
         "invocation_kwargs",
         [
@@ -478,6 +512,38 @@ class TestReplaySessionConsumption:
         assert first.stdout == "first\n"
         assert second is not None
         assert second.stdout == "second\n"
+
+    def test_match_consumes_recordings_in_sequence_order(self, tmp_path: Path) -> None:
+        """Successive matches consume recordings by sequence, not list position."""
+        recs = [
+            _make_recorded_invocation(
+                spec=RecordedInvocationSpec(sequence=0, stdout="first\n")
+            ),
+            _make_recorded_invocation(
+                spec=RecordedInvocationSpec(sequence=2, stdout="third\n")
+            ),
+            _make_recorded_invocation(
+                spec=RecordedInvocationSpec(sequence=1, stdout="second\n")
+            ),
+        ]
+        path = _make_fixture_file(tmp_path, recs)
+        session = ReplaySession(path)
+        session.load()
+
+        responses = [session.match(_make_invocation()) for _ in range(4)]
+
+        assert [response.stdout if response else None for response in responses] == [
+            "first\n",
+            "second\n",
+            "third\n",
+            None,
+        ]
+        assert [session.is_consumed(index) for index in range(3)] == [
+            True,
+            True,
+            True,
+        ]
+        session.verify_all_consumed()  # should not raise
 
     def test_match_returns_none_when_all_consumed(self, tmp_path: Path) -> None:
         """When all matching recordings are consumed, match() returns None."""
