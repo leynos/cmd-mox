@@ -100,6 +100,11 @@ class FakeWindowsPathApi:
         Error captured by the most recent failing call.
     failed_sizes : list[int]
         Buffer sizes that the API reported as too small.
+    call_count : int
+        Number of calls made against ``GetShortPathNameW``.
+    max_calls : int
+        Call budget that stops a runaway retry loop from reaching the suite
+        timeout.
     """
 
     alias: str | None = "C:\\SHORT~1"
@@ -109,6 +114,8 @@ class FakeWindowsPathApi:
     use_last_error: bool | None = None
     last_error: int = 0
     failed_sizes: list[int] = dc.field(default_factory=list)
+    call_count: int = 0
+    max_calls: int = 32
 
     def win_dll(self, name: str, *, use_last_error: bool = False) -> _FakeKernel32:
         """Load the fake ``kernel32`` and record how the caller asked for it.
@@ -218,9 +225,17 @@ class _FakeGetShortPathNameW:
         Raises
         ------
         AssertionError
-            If a retry does not grow the buffer, or a required-size script
-            leaves no alias to copy.
+            If a retry does not grow the buffer, the call budget is
+            exhausted, or a required-size script leaves no alias to copy.
         """
+        self._api.call_count += 1
+        if self._api.call_count > self._api.max_calls:
+            msg = (
+                "GetShortPathNameW call budget exhausted; the caller keeps "
+                "retrying without converging"
+            )
+            raise AssertionError(msg)
+
         for argtype, value in zip(self.argtypes, (path, buffer, size), strict=False):
             typ.cast("ArgumentType", argtype).from_param(value)
 
