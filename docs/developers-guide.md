@@ -2006,6 +2006,11 @@ listed in `also_copy`; the committed spelling policy (`typos.local.toml`) is
 copied for that reason. `tests/test_mutation_sandbox_contract.py` pins that
 property.
 
+The platform deprecation tests keep their warning-count, category and message
+assertions under mutation, but omit the fixed `stacklevel` caller attribution,
+because the trampoline necessarily inserts frames between the helper and its
+caller.
+
 The gated documents are also read at collection time: `DOCUMENTS` in
 `tests/helpers/documentation_examples.py` names `README.md`,
 `docs/users-guide.md`, and `docs/v0-3-0-migration-guide.md`, and the example

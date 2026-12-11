@@ -22,6 +22,9 @@ from cmd_mox.unittests._shim_test_support import (
     _stream_dependencies,
 )
 from cmd_mox.unittests._stdin_capture_fakes import (
+    _AdvancingPoller,
+    _Clock,
+    _PollBudgetExceededError,
     _poller_system,
     _RecordingNativePoller,
     _SystemDouble,
@@ -30,6 +33,8 @@ from cmd_mox.unittests._stdin_capture_fakes import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
 
 # --- Fallback strategy ------------------------------------------------------
 
@@ -154,18 +159,25 @@ def test_create_invocation_reports_stdin_timeout(
 ) -> None:
     """A piped stream that never becomes readable exits with a diagnostic."""
     buffer = _BufferedInput([b"unexpected payload"])
-    monkeypatch.setattr(
-        sys,
-        "stdin",
-        _DescriptorStdin(stdin_pipe_descriptor, buffer=buffer),
+    stream = _DescriptorStdin(stdin_pipe_descriptor, buffer=buffer)
+    clock = _Clock()
+    system = _SystemDouble(
+        create_poller_override=lambda _descriptor: _AdvancingPoller(
+            clock, advance=0.01
+        ),
     )
+    monkeypatch.setattr(sys, "stdin", stream)
     monkeypatch.setattr(sys, "argv", ["shim"])
 
     with (
         _observability.capture_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
-        _create_invocation("shim", timeout=0.01)
+        _create_invocation(
+            "shim",
+            timeout=0.01,
+            dependencies=_stream_dependencies(stream, monotonic=clock, system=system),
+        )
 
     _assert_exit_code(exc, 1)
     assert buffer.read_calls == 0, "Buffered input was read before readiness"
@@ -284,8 +296,17 @@ def test_create_invocation_uses_select_when_poll_is_unavailable(
         -------
         tuple[list[int], list[int], list[int]]
             Readable descriptors and empty writable/error descriptor lists.
+
+        Raises
+        ------
+        _PollBudgetExceededError
+            When a reader loops over the reported readiness instead of
+            finishing, so the defect fails fast rather than spinning.
         """
         select_timeouts.append(timeout)
+        if len(select_timeouts) > 64:
+            msg = "select polled without finishing"
+            raise _PollBudgetExceededError(msg)
         return list(readers), [], []
 
     chunks = iter([b"payload", b""])
@@ -299,7 +320,9 @@ def test_create_invocation_uses_select_when_poll_is_unavailable(
         "shim",
         timeout=1.0,
         dependencies=_stream_dependencies(
-            _DescriptorStdin(stdin_pipe_descriptor), system=system
+            _DescriptorStdin(stdin_pipe_descriptor),
+            monotonic=_Clock(),
+            system=system,
         ),
     )
 
@@ -329,7 +352,9 @@ def test_create_invocation_preserves_piped_newlines(
         "shim",
         timeout=1.0,
         dependencies=_stream_dependencies(
-            _DescriptorStdin(stdin_pipe_descriptor), system=system
+            _DescriptorStdin(stdin_pipe_descriptor),
+            monotonic=_Clock(),
+            system=system,
         ),
     )
 
@@ -368,8 +393,8 @@ def test_create_invocation_checks_deadline_between_buffered_reads(
     stdin_pipe_descriptor_at_eof: int,
 ) -> None:
     """Buffered input cannot extend the deadline past its configured bound."""
-    clock = {"value": 0.0}
-    buffer = _BufferedInput([b"buffered"], lambda: clock.__setitem__("value", 2.0))
+    clock = _Clock()
+    buffer = _BufferedInput([b"buffered"], lambda: setattr(clock, "now", 2.0))
     stdin = _DescriptorStdin(stdin_pipe_descriptor_at_eof, buffer=buffer)
     monkeypatch.setattr(sys, "argv", ["shim"])
 
@@ -377,7 +402,7 @@ def test_create_invocation_checks_deadline_between_buffered_reads(
         _create_invocation(
             "shim",
             timeout=1.0,
-            dependencies=_stream_dependencies(stdin, monotonic=lambda: clock["value"]),
+            dependencies=_stream_dependencies(stdin, monotonic=clock),
         )
 
     _assert_exit_code(exc, 1)
@@ -402,7 +427,7 @@ def test_create_invocation_does_not_change_inherited_stdin_mode(
     invocation = _create_invocation(
         "shim",
         timeout=1.0,
-        dependencies=_stream_dependencies(stdin),
+        dependencies=_stream_dependencies(stdin, monotonic=_Clock()),
     )
 
     assert invocation.stdin == "buffered", "Buffered stdin bytes were lost"

@@ -3,7 +3,9 @@
 Covers the fast paths (terminal and in-memory streams), the tracked
 fallback worker, and the POSIX polled and regular-file strategies. The
 Windows handle strategy and its plan selection live in
-``test_stdin_capture_windows.py``.
+``test_stdin_capture_windows.py``; the scripted-polling and worker
+lifecycle tests live in ``test_stdin_capture_polling.py`` and
+``test_stdin_capture_workers.py``.
 """
 
 from __future__ import annotations
@@ -20,14 +22,19 @@ from cmd_mox import _stdin_system as stdin_system
 from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.unittests._stdin_capture_fakes import (
     _BlockingStream,
+    _budgeted_poller_system,
     _Clock,
     _DescriptorStream,
     _ErrorPoller,
+    _join_workers,
     _NoFileno,
     _open_pipe_stream,
     _poller_system,
     _PollerOSError,
     _read,
+    _ReadPastEofError,
+    _ScriptedChunks,
+    _ScriptedPoller,
     _Stream,
     _StreamError,
     _system_with_completion_clock,
@@ -39,6 +46,8 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox._stdin_system import StdinSystem
+
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
 
 # --- TTY and in-memory fast paths -------------------------------------------
 
@@ -100,6 +109,7 @@ def test_selected_strategy_is_reported_before_the_read() -> None:
                 clock=_Clock(),
                 on_selected=selected.append,
             ),
+            system=_budgeted_poller_system(),
         )
 
     assert selected == ["fallback"], (
@@ -320,31 +330,36 @@ def test_fallback_completes_before_the_deadline() -> None:
 
 def test_expiry_exactly_at_the_deadline_raises() -> None:
     """A deadline that has just been reached is an expiry, not a wait."""
+    system = _SystemDouble(
+        windows=_WindowsSystemDouble(windows_flag=False),
+        create_poller_override=lambda _descriptor: _ScriptedPoller(),
+    )
     with pytest.raises(StdinTimeoutError):
-        _read(_DescriptorStream(0), 0.0, _Clock())
+        _read(_DescriptorStream(0), 0.0, _Clock(), system=system)
 
 
 def test_polled_read_returns_data_before_the_deadline() -> None:
     """A pollable descriptor yields the text queued before the deadline."""
     with _open_pipe_stream(b"polled payload") as stream:
-        assert _read(stream, 5.0, _Clock()) == "polled payload", (
-            "a pollable descriptor should yield the text queued for it"
-        )
+        assert (
+            _read(stream, 5.0, _Clock(), system=_budgeted_poller_system())
+            == "polled payload"
+        ), "a pollable descriptor should yield the text queued for it"
 
 
 def test_polled_read_does_not_advance_the_injected_clock() -> None:
     """The polled strategy consults the injected clock, not wall time."""
     clock = _Clock()
     with _open_pipe_stream(b"injected") as stream:
-        assert _read(stream, 1.0, clock) == "injected", (
-            "the polled read should return the piped text"
-        )
+        assert (
+            _read(stream, 1.0, clock, system=_budgeted_poller_system()) == "injected"
+        ), "the polled read should return the piped text"
     assert clock.now == pytest.approx(0.0), "a fast read must not advance the clock"
 
 
 def test_polled_read_preserves_newlines_on_posix() -> None:
     """Piped carriage returns survive on POSIX, matching ``TextIOWrapper``."""
-    system = _SystemDouble(windows=_WindowsSystemDouble(windows_flag=False))
+    system = _budgeted_poller_system(windows=_WindowsSystemDouble(windows_flag=False))
     with _open_pipe_stream(b"first\r\nsecond\rthird") as stream:
         captured = _read(stream, 5.0, _Clock(), system=system)
         assert captured == "first\r\nsecond\rthird", (
@@ -400,9 +415,10 @@ def test_buffered_strategy_reads_through_eof() -> None:
         assert callable(read_chunk), (
             "the fixture must expose a buffered reader for this strategy"
         )
-        assert _read(stream, 5.0, _Clock()) == "buffered payload", (
-            "the buffered strategy should yield the piped text"
-        )
+        assert (
+            _read(stream, 5.0, _Clock(), system=_budgeted_poller_system())
+            == "buffered payload"
+        ), "the buffered strategy should yield the piped text"
 
 
 # --- Regular-file strategy --------------------------------------------------
@@ -425,16 +441,25 @@ def test_regular_file_strategy_is_selected(tmp_path: Path) -> None:
 def test_regular_file_timeout_reports_expiry(tmp_path: Path) -> None:
     """A stalled regular-file read expires at the shared deadline."""
     stall = threading.Event()
+    failures: list[BaseException] = []
+    eof = False
 
     def stalled_read(_descriptor: int, _size: int) -> bytes:
-        """Block until released, then report EOF as ``os.read`` would.
+        """Block until released, then report one EOF and fail on reuse.
 
         Returns
         -------
         bytes
             Empty bytes, the signal a reader sees at end-of-file.
         """
+        nonlocal eof
+        if eof:
+            msg = "read after EOF"
+            error = _ReadPastEofError(msg)
+            failures.append(error)
+            raise error
         stall.wait(5.0)
+        eof = True
         return b""
 
     system = _SystemDouble(
@@ -448,6 +473,9 @@ def test_regular_file_timeout_reports_expiry(tmp_path: Path) -> None:
             _read(stream, 0.05, _Clock(), system=system)
     finally:
         stall.set()
+        _join_workers(*capture.outstanding_workers())
+
+    assert failures == [], "the reader asked for data after EOF"
 
 
 # --- Worker completion boundary ---------------------------------------------
@@ -519,12 +547,18 @@ def test_worker_strategies_reject_late_completion(
     the deadline is late, matching the polled reader.
     """
     clock = _Clock()
-    system = _system_with_completion_clock(clock, advance)
+    failures: list[BaseException] = []
     read_fd: int | None = None
     if strategy == "fallback":
+        system = _system_with_completion_clock(clock, advance)
         worker_capture = _fallback_capture(clock, system=system)
         read_worker = capture._read_fallback
     else:
+        system = _system_with_completion_clock(
+            clock,
+            advance,
+            read_override=_ScriptedChunks([b"boundary", b""], failures=failures),
+        )
         worker_capture, read_fd = _regular_file_capture(clock, system=system)
         read_worker = capture._read_regular_file
     try:
@@ -538,6 +572,8 @@ def test_worker_strategies_reject_late_completion(
     finally:
         if read_fd is not None:
             os.close(read_fd)
+
+    assert failures == [], "the reader asked for data after EOF"
 
 
 # --- Strategy planning ------------------------------------------------------
@@ -555,6 +591,7 @@ def test_plan_selects_fallback_for_unsupported_stream() -> None:
 def test_plan_selects_poll_for_a_pipe() -> None:
     """A pipe descriptor is polled rather than read blindly."""
     read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"ready")
     try:
         plan = capture._plan_stdin(_DescriptorStream(read_fd))
     finally:
@@ -568,6 +605,7 @@ def test_plan_selects_poll_for_a_pipe() -> None:
 def test_plan_treats_an_unstattable_descriptor_as_pollable() -> None:
     """A descriptor whose status cannot be read is polled, not worked."""
     read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"ready")
     # A rejected status query must leave the descriptor on the polled path it
     # already accepted rather than moving it onto a worker for no reason.
     system = _SystemDouble(
@@ -592,6 +630,7 @@ def test_plan_treats_a_raising_status_query_as_pollable() -> None:
         raise OSError(msg)
 
     read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"ready")
     system = _SystemDouble(
         windows=_WindowsSystemDouble(windows_flag=False),
         regular_file_override=raise_status_error,

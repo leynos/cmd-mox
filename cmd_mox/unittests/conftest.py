@@ -10,6 +10,7 @@ import typing as typ
 import pytest
 
 from cmd_mox import _path_utils as path_utils
+from cmd_mox import _stdin_capture as capture
 from cmd_mox.ipc import server as unix_server
 from cmd_mox.ipc._unix_server_base import resolve_unix_server_base
 
@@ -19,6 +20,28 @@ if typ.TYPE_CHECKING:
 
 class _StubUnixStreamServer(socketserver.BaseServer):
     """Stand-in Unix server base for socket-free backend tests."""
+
+
+@pytest.fixture
+def no_outstanding_workers() -> cabc.Iterator[None]:
+    """Fail teardown when a capture worker remains alive after the test.
+
+    Tests that abandon a reader release it in their own ``finally`` block; the
+    bounded join here lets that release take effect before the emptiness
+    check, so a forgotten release still fails distinctly.
+
+    Raises
+    ------
+    AssertionError
+        If any capture worker is still alive after the bounded join.
+    """
+    yield
+    workers = capture.outstanding_workers()
+    for worker in workers:
+        worker.join(5.0)
+    if capture.outstanding_workers():
+        msg = "a capture worker was still alive at teardown"
+        raise AssertionError(msg)
 
 
 @pytest.fixture
