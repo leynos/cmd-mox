@@ -33,6 +33,16 @@ if typ.TYPE_CHECKING:
 
     from tests.helpers.documentation_examples import Example
 
+# The published examples import ``cmd_mox`` in a child interpreter rooted at a
+# temporary directory. Under mutation that import loads mutmut's trampolines,
+# which read the project configuration from the child's working directory and
+# fail without it. Mutation attribution cannot see work done in a subprocess,
+# so skip these contracts rather than fail the mutation baseline.
+pytestmark = pytest.mark.skipif(
+    bool(os.environ.get("MUTANT_UNDER_TEST")),
+    reason="mutated cmd_mox cannot be imported by the example child",
+)
+
 EXAMPLES = documented_examples()
 TESTED = [example for example in EXAMPLES if example.kind == "tested"]
 FIXTURES = [example for example in EXAMPLES if example.kind == "fixture"]
