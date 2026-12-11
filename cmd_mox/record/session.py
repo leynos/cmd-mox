@@ -183,6 +183,57 @@ class RecordingSession:
                 merged.append(rule)
         return merged
 
+    def _build_recording(
+        self,
+        invocation: Invocation,
+        response: Response,
+        *,
+        duration_ms: int,
+        explicit_keys: cabc.Iterable[str] | None,
+    ) -> RecordedInvocation:
+        """Build the provisional recording; the caller must hold ``self._lock``."""
+        env_subset = filter_env_subset(
+            invocation.env,
+            command=invocation.command,
+            allowlist=self._env_allowlist,
+            explicit_keys=explicit_keys,
+        )
+        return RecordedInvocation(
+            # Provisional only: the append-order sequence is assigned once the
+            # scrubber has returned.
+            sequence=-1,
+            command=invocation.command,
+            args=list(invocation.args),
+            stdin=invocation.stdin,
+            env_subset=env_subset,
+            stdout=response.stdout,
+            stderr=response.stderr,
+            exit_code=response.exit_code,
+            timestamp=dt.datetime.now(dt.UTC).isoformat(),
+            duration_ms=duration_ms,
+        )
+
+    def _scrub_recording(
+        self, recording: RecordedInvocation
+    ) -> tuple[RecordedInvocation, list[ScrubbingRule]]:
+        """Scrub *recording* outside the lock and copy any reported rules.
+
+        Returns
+        -------
+        tuple[RecordedInvocation, list[ScrubbingRule]]
+            The sanitized recording and independent copies of the rules a
+            reporting scrubber attributed to it.  A plain scrubber reports no
+            rules.
+        """
+        if self._scrubber is None:
+            return recording, []
+        if isinstance(self._scrubber, RuleReportingScrubber):
+            scrubbed, reported = self._scrubber.scrub_with_rules(recording)
+            # Iteration may re-enter the session, and a failure must discard
+            # the recording rather than commit a partial rule set.
+            return scrubbed, [self._copy_rule(rule) for rule in reported]
+        return self._scrubber.scrub(recording), []
+
     def record(
         self,
         invocation: Invocation,
@@ -235,41 +286,16 @@ class RecordingSession:
             if not self._should_record_command(invocation.command):
                 return
 
-            env_subset = filter_env_subset(
-                invocation.env,
-                command=invocation.command,
-                allowlist=self._env_allowlist,
-                explicit_keys=explicit_keys,
-            )
-
-            recording = RecordedInvocation(
-                # Provisional only: the append-order sequence is assigned once
-                # the scrubber has returned.
-                sequence=-1,
-                command=invocation.command,
-                args=list(invocation.args),
-                stdin=invocation.stdin,
-                env_subset=env_subset,
-                stdout=response.stdout,
-                stderr=response.stderr,
-                exit_code=response.exit_code,
-                timestamp=dt.datetime.now(dt.UTC).isoformat(),
+            recording = self._build_recording(
+                invocation,
+                response,
                 duration_ms=duration_ms,
+                explicit_keys=explicit_keys,
             )
 
         # Scrub outside _lock so a scrubber may call back into the session
         # without deadlocking and so independent scrubs can run concurrently.
-        reported_rules: cabc.Sequence[ScrubbingRule] = ()
-        if self._scrubber is not None:
-            if isinstance(self._scrubber, RuleReportingScrubber):
-                recording, reported_rules = self._scrubber.scrub_with_rules(recording)
-            else:
-                recording = self._scrubber.scrub(recording)
-
-        # Materialize and copy the reported rules outside _lock.  Iterating a
-        # lazy sequence may re-enter the session, and a failing iterator must
-        # discard the whole recording rather than commit a partial rule set.
-        copied_rules = [self._copy_rule(rule) for rule in reported_rules]
+        recording, copied_rules = self._scrub_recording(recording)
 
         with self._lock:
             # Finalization may have run while the scrubber held the recording.
