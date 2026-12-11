@@ -27,6 +27,9 @@ if typ.TYPE_CHECKING:
 
     import pytest
 
+# Error code Windows reports for a null path or another bad argument.
+_ERROR_INVALID_PARAMETER = 87
+
 
 class UnicodeBuffer(typ.Protocol):
     """Mutable wide-character buffer with a string ``value``."""
@@ -173,7 +176,11 @@ class FakeWindowsPathApi:
 
     def record_failure(self) -> None:
         """Capture :attr:`error_code` when the caller requested last-error tracking."""
-        self.last_error = self.error_code if self.use_last_error else 0
+        self.capture_error(self.error_code)
+
+    def capture_error(self, code: int) -> None:
+        """Store *code* only when the caller requested last-error tracking."""
+        self.last_error = code if self.use_last_error else 0
 
     def record_too_small(self, size: int) -> None:
         """Record a failed buffer size, rejecting a retry that did not grow.
@@ -241,6 +248,12 @@ class _FakeGetShortPathNameW:
 
         if self.restype is None:
             return None
+
+        if path is None:
+            # A null path is a caller error; Win32 reports it as an invalid
+            # parameter rather than resolving anything.
+            self._api.capture_error(_ERROR_INVALID_PARAMETER)
+            return 0
 
         required = self._api.next_required()
         if required is None:
