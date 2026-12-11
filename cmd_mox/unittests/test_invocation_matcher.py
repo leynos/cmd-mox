@@ -15,6 +15,8 @@ from cmd_mox.unittests._replay_helpers import (
 )
 
 if typ.TYPE_CHECKING:
+    from cmd_mox.ipc import Invocation
+    from cmd_mox.record.fixture import RecordedInvocation
     from cmd_mox.unittests._invocation_helpers import InvocationKwargs
 
 
@@ -49,6 +51,22 @@ def _assert_match(case: MatchCase) -> None:
         f"{case.mode} matches() should be {case.expected} "
         f"for invocation {case.inv_kwargs}"
     )
+
+
+def _find_match(
+    matcher: InvocationMatcher,
+    invocation: Invocation,
+    recordings: list[RecordedInvocation],
+    consumed: set[int] | None = None,
+) -> int | None:
+    """Select from *recordings*, excluding the indices already consumed."""
+    excluded = set() if consumed is None else consumed
+    candidates = (
+        (index, recording)
+        for index, recording in enumerate(recordings)
+        if index not in excluded
+    )
+    return matcher.find_match(invocation, candidates)
 
 
 class TestInvocationMatcherStrictMode:
@@ -205,7 +223,7 @@ class TestInvocationMatcherFindMatch:
         recordings = [make_recorded_invocation(RecordedInvocationSpec(command="git"))]
         consumed = set[int]()
 
-        result = matcher.find_match(inv, recordings, consumed)
+        result = _find_match(matcher, inv, recordings, consumed)
         assert result is None
 
     def test_find_match_skips_consumed_indices(self) -> None:
@@ -218,7 +236,7 @@ class TestInvocationMatcherFindMatch:
         ]
         consumed = {0}
 
-        result = matcher.find_match(inv, recordings, consumed)
+        result = _find_match(matcher, inv, recordings, consumed)
         assert result == 1
 
     def test_find_match_returns_single_compatible_recording(self) -> None:
@@ -228,7 +246,7 @@ class TestInvocationMatcherFindMatch:
         recordings = [make_recorded_invocation()]
         consumed = set[int]()
 
-        result = matcher.find_match(inv, recordings, consumed)
+        result = _find_match(matcher, inv, recordings, consumed)
         assert result == 0
 
     @pytest.mark.parametrize(
@@ -271,7 +289,7 @@ class TestInvocationMatcherFindMatch:
         ]
         consumed = set[int]()
 
-        result = matcher.find_match(inv, recordings, consumed)
+        result = _find_match(matcher, inv, recordings, consumed)
         assert result == expected
 
     @pytest.mark.parametrize(
@@ -342,8 +360,35 @@ class TestInvocationMatcherFindMatch:
         recordings = [make_recorded_invocation(s) for s in rec_specs]
         consumed = set[int]()
 
-        result = matcher.find_match(inv, recordings, consumed)
+        result = _find_match(matcher, inv, recordings, consumed)
         assert result == expected
+
+    def test_fuzzy_stdin_match_outranks_env_specificity(self) -> None:
+        """A matching stdin outranks any amount of recorded env specificity."""
+        matcher = InvocationMatcher(strict=False)
+        invocation = make_invocation(stdin="live input", env={"A": "1", "B": "2"})
+        recordings = [
+            # Earlier position, lower sequence, and two matching env pairs...
+            make_recorded_invocation(
+                RecordedInvocationSpec(
+                    sequence=0,
+                    stdin="other input",
+                    env_subset={"A": "1", "B": "2"},
+                    stdout="env-heavy",
+                )
+            ),
+            # ...but the matching stdin is the primary ranking component.
+            make_recorded_invocation(
+                RecordedInvocationSpec(
+                    sequence=5,
+                    stdin="live input",
+                    env_subset={},
+                    stdout="stdin-match",
+                )
+            ),
+        ]
+
+        assert _find_match(matcher, invocation, recordings) == 1
 
     def test_fuzzy_best_fit_prefers_more_env_matches(self) -> None:
         """In fuzzy mode, prefer candidate with more matching env pairs."""
@@ -367,7 +412,7 @@ class TestInvocationMatcherFindMatch:
         ]
         consumed = set[int]()
 
-        result = matcher.find_match(inv, recordings, consumed)
+        result = _find_match(matcher, inv, recordings, consumed)
         # Should prefer index 1 (more matching env pairs)
         assert result == 1
 
@@ -399,13 +444,13 @@ class TestInvocationMatcherDiscriminatingCases:
             make_recorded_invocation(RecordedInvocationSpec(sequence=1)),
         ]
 
-        assert matcher.find_match(make_invocation(), recordings, {0, 1}) is None
+        assert _find_match(matcher, make_invocation(), recordings, {0, 1}) is None
 
     def test_empty_recordings_list_returns_none(self) -> None:
         """An empty fixture has nothing to select."""
         matcher = InvocationMatcher(strict=False)
 
-        assert matcher.find_match(make_invocation(), [], set()) is None
+        assert _find_match(matcher, make_invocation(), [], set()) is None
 
     def test_lower_sequence_later_in_the_list_wins(self) -> None:
         """The tie-break reads ``sequence``, not list position."""
@@ -415,7 +460,7 @@ class TestInvocationMatcherDiscriminatingCases:
             make_recorded_invocation(RecordedInvocationSpec(sequence=1)),
         ]
 
-        assert matcher.find_match(make_invocation(), recordings, set()) == 1
+        assert _find_match(matcher, make_invocation(), recordings, set()) == 1
 
     def test_equal_sequence_falls_back_to_list_order(self) -> None:
         """Equal ``sequence`` values keep the earlier list position."""
@@ -425,7 +470,38 @@ class TestInvocationMatcherDiscriminatingCases:
             make_recorded_invocation(RecordedInvocationSpec(sequence=3)),
         ]
 
-        assert matcher.find_match(make_invocation(), recordings, set()) == 0
+        assert _find_match(matcher, make_invocation(), recordings, set()) == 0
+
+    def test_find_match_returns_caller_supplied_indices(self) -> None:
+        """Selection reports the caller's original index, even when sparse."""
+        matcher = InvocationMatcher(strict=True)
+        candidates = [
+            (3, make_recorded_invocation(RecordedInvocationSpec(sequence=5))),
+            (7, make_recorded_invocation(RecordedInvocationSpec(sequence=0))),
+        ]
+
+        assert matcher.find_match(make_invocation(), candidates) == 7
+
+    def test_exact_tie_keeps_first_supplied_candidate(self) -> None:
+        """An exact tie keeps encounter order, which need not be fixture order."""
+        matcher = InvocationMatcher(strict=True)
+        recordings = [
+            make_recorded_invocation(RecordedInvocationSpec(sequence=3)),
+            make_recorded_invocation(RecordedInvocationSpec(sequence=3)),
+        ]
+        candidates = [(1, recordings[1]), (0, recordings[0])]
+
+        assert matcher.find_match(make_invocation(), candidates) == 1
+
+    def test_negative_sequence_wins_the_tie_break(self) -> None:
+        """A negative sequence still beats any larger sequence."""
+        matcher = InvocationMatcher(strict=True)
+        recordings = [
+            make_recorded_invocation(RecordedInvocationSpec(sequence=2)),
+            make_recorded_invocation(RecordedInvocationSpec(sequence=-1)),
+        ]
+
+        assert _find_match(matcher, make_invocation(), recordings, set()) == 1
 
     def test_subset_size_decides_in_fuzzy_mode(self) -> None:
         """A larger env_subset wins when both candidates match one pair."""
@@ -442,4 +518,4 @@ class TestInvocationMatcherDiscriminatingCases:
             ),
         ]
 
-        assert matcher.find_match(invocation, recordings, set()) == 0
+        assert _find_match(matcher, invocation, recordings, set()) == 0

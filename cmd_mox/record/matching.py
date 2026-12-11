@@ -7,7 +7,13 @@ It supports both strict mode (all criteria must match) and fuzzy mode
 
 The matcher uses a lexicographic scoring tuple to deterministically select
 the most appropriate recording when multiple candidates qualify.  When two
-candidates score equally, the one with the lower ``sequence`` value wins.
+candidates score equally, the one with the lower ``sequence`` value wins; an
+exact tie keeps the candidate encountered first.  Callers supply the candidate
+pool: ``ReplaySession`` filters consumed indices and passes the remaining
+``(original_index, recording)`` pairs in fixture order.  ``find_match()``
+accepts only this indexed candidate pool; the earlier ``(recordings,
+consumed)`` shape was intentionally removed, so direct callers of this
+advanced-use export must filter consumed recordings themselves.
 """
 
 from __future__ import annotations
@@ -15,6 +21,8 @@ from __future__ import annotations
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from cmd_mox.ipc import Invocation
 
     from .fixture import RecordedInvocation
@@ -22,6 +30,9 @@ if typ.TYPE_CHECKING:
 
 class InvocationMatcher:
     """Select best-fit recordings for replay invocations.
+
+    The matcher is stateless: callers decide which candidates are eligible,
+    and selection only reads the invocation and the supplied recordings.
 
     Parameters
     ----------
@@ -64,17 +75,34 @@ class InvocationMatcher:
         if not self._strict:
             return True
 
-        # Strict mode: stdin and env_subset must also match
-        if invocation.stdin != recording.stdin:
-            return False
-
-        return all(
-            invocation.env.get(key) == value
-            for key, value in recording.env_subset.items()
+        # Strict mode: stdin and env_subset must also match.
+        return self._stdin_matches(invocation, recording) and (
+            self._matching_env_pairs(invocation, recording) == len(recording.env_subset)
         )
 
     @staticmethod
+    def _stdin_matches(
+        invocation: Invocation,
+        recording: RecordedInvocation,
+    ) -> bool:
+        """Return whether the live stdin equals the recorded stdin."""
+        return invocation.stdin == recording.stdin
+
+    @staticmethod
+    def _matching_env_pairs(
+        invocation: Invocation,
+        recording: RecordedInvocation,
+    ) -> int:
+        """Count recorded env pairs the live environment reproduces."""
+        return sum(
+            1
+            for key, value in recording.env_subset.items()
+            if invocation.env.get(key) == value
+        )
+
+    @classmethod
     def _env_match_stats(
+        cls,
         invocation: Invocation,
         recording: RecordedInvocation,
     ) -> tuple[bool, int, int]:
@@ -91,62 +119,51 @@ class InvocationMatcher:
         tuple[bool, int, int]
             A comparable stats tuple (higher is better).
         """
-        stdin_match = invocation.stdin == recording.stdin
-        matching_env_pairs = sum(
-            1
-            for key, value in recording.env_subset.items()
-            if invocation.env.get(key) == value
+        return (
+            cls._stdin_matches(invocation, recording),
+            cls._matching_env_pairs(invocation, recording),
+            len(recording.env_subset),
         )
-        env_subset_size = len(recording.env_subset)
-        return stdin_match, matching_env_pairs, env_subset_size
 
     def find_match(
         self,
         invocation: Invocation,
-        recordings: list[RecordedInvocation],
-        consumed: set[int],
+        candidates: cabc.Iterable[tuple[int, RecordedInvocation]],
     ) -> int | None:
-        """Find the best-fit recording index for an invocation.
+        """Select the best-fit candidate for an invocation.
 
-        This method iterates the recordings in list order, skips consumed
-        indices, filters by compatibility, computes stats, and returns
-        the index with the highest stats.  When stats are equal, the
-        recording with the lower ``sequence`` value wins.
+        The caller supplies the eligible candidates as ``(index, recording)``
+        pairs.  The matcher reads them once and holds no consumption state.
+        Candidates are filtered by :meth:`matches`, then ranked by a
+        lexicographic key: exact stdin match, number of matching environment
+        pairs, ``env_subset`` size, and finally the lower ``sequence`` value.
+        An exact key tie keeps the candidate encountered first.
 
         Parameters
         ----------
         invocation : Invocation
             The live invocation to match.
-        recordings : list[RecordedInvocation]
-            The list of recorded invocations from the fixture.
-        consumed : set[int]
-            The set of already-consumed recording indices.
+        candidates : collections.abc.Iterable of tuple
+            Unconsumed ``(original_index, recording)`` pairs.  Indices may be
+            non-contiguous; the matcher returns the supplied index unchanged.
 
         Returns
         -------
         int | None
-            The index of the best-fit recording, or ``None`` if no
-            compatible recording exists.
+            The original index of the best-fit candidate, or ``None`` when no
+            candidate is compatible.
         """
-        best_idx: int | None = None
-        best_stats: tuple[bool, int, int] | None = None
-        best_sequence: int = -1
-
-        for idx, recording in enumerate(recordings):
-            if idx in consumed:
-                continue
-
-            if not self.matches(invocation, recording):
-                continue
-
-            stats = self._env_match_stats(invocation, recording)
-
-            if best_stats is None or stats > best_stats:
-                best_idx = idx
-                best_stats = stats
-                best_sequence = recording.sequence
-            elif stats == best_stats and recording.sequence < best_sequence:
-                best_idx = idx
-                best_sequence = recording.sequence
-
-        return best_idx
+        eligible = (
+            (index, recording)
+            for index, recording in candidates
+            if self.matches(invocation, recording)
+        )
+        best = max(
+            eligible,
+            key=lambda pair: (
+                self._env_match_stats(invocation, pair[1]),
+                -pair[1].sequence,
+            ),
+            default=None,
+        )
+        return None if best is None else best[0]

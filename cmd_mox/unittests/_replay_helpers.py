@@ -466,6 +466,18 @@ def classify_scenario(scenario: ReplayScenario) -> str:
     return "won on list order"
 
 
+def _unconsumed_candidates(
+    recordings: cabc.Sequence[RecordedInvocation],
+    consumed: cabc.Set[int],
+) -> cabc.Iterator[tuple[int, RecordedInvocation]]:
+    """Yield indexed recordings that have not been consumed."""
+    return (
+        (index, recording)
+        for index, recording in enumerate(recordings)
+        if index not in consumed
+    )
+
+
 def check_find_match(
     scenario: ReplayScenario,
     find_match: cabc.Callable[
@@ -480,8 +492,10 @@ def check_find_match(
     scenario : ReplayScenario
         The scenario to exercise.
     find_match : collections.abc.Callable or None
-        Selection function to test; ``None`` uses ``InvocationMatcher``.
-        A seeded mutant is passed here to prove this check can fail.
+        Selection function to test, shaped as ``(invocation, recordings,
+        consumed)``.  ``None`` uses ``InvocationMatcher``, supplying it the
+        unconsumed indexed candidates that ``ReplaySession`` would.  A seeded
+        mutant is passed here to prove this check can fail.
 
     Raises
     ------
@@ -497,7 +511,10 @@ def check_find_match(
     expected = oracle_find_match(scenario)
     if find_match is None:
         matcher = InvocationMatcher(strict=scenario.strict)
-        actual = matcher.find_match(scenario.invocation, recordings, consumed)
+        actual = matcher.find_match(
+            scenario.invocation,
+            _unconsumed_candidates(recordings, consumed),
+        )
     else:
         actual = find_match(scenario.invocation, recordings, consumed)
     if actual != expected:

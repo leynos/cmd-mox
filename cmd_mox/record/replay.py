@@ -5,7 +5,9 @@ incoming command invocations against the recorded entries, and tracks which
 recordings have been consumed.  Two matching modes are supported:
 
 - **Strict:** command, args, stdin, and env_subset must all match.
-- **Fuzzy:** only command and args must match; stdin and env are ignored.
+- **Fuzzy:** only command and args must match; stdin and environment
+  differences do not disqualify a candidate, but they still rank eligible
+  recordings.
 
 Lifecycle: ``__init__()`` -> ``load()`` -> ``match()`` (zero or more) ->
 ``verify_all_consumed()``.
@@ -165,11 +167,12 @@ class ReplaySession:
     # -- Public API -----------------------------------------------------------
 
     def match(self, invocation: Invocation) -> Response | None:
-        """Find the best-fit unconsumed recording matching *invocation*.
+        """Select and consume the best-fit unconsumed recording.
 
-        When a match is found, the recording is marked as consumed and
-        a ``Response`` is returned.  When no match is found, returns
-        ``None``.
+        When a match is found, the recording is marked as consumed and a
+        ``Response`` is returned.  Repeated calls consume successive
+        recordings, so this method is not idempotent.  When no match is
+        found, returns ``None`` and consumes nothing.
 
         The matcher uses a lexicographic scoring approach to select the
         most appropriate recording when multiple candidates qualify.
@@ -193,9 +196,14 @@ class ReplaySession:
         fixture = self._ensure_loaded()
 
         with self._lock:
-            idx = self._matcher.find_match(
-                invocation, fixture.recordings, self._consumed
+            # ``self._consumed`` is read directly: ``is_consumed()`` would
+            # re-acquire the non-reentrant lock.
+            unconsumed = (
+                (index, recording)
+                for index, recording in enumerate(fixture.recordings)
+                if index not in self._consumed
             )
+            idx = self._matcher.find_match(invocation, unconsumed)
 
             if idx is None:
                 return None
