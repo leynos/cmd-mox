@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+import operator
 import typing as typ
 
 import pytest
@@ -138,17 +139,32 @@ def test_exit_adds_no_note_when_verification_succeeds(
     assert not getattr(body_error, "__notes__", []), "Assertion failed"
 
 
-def test_exit_before_enter_clears_call_failure_stash(
+def _exit_unentered(manager: _CmdMoxManager) -> None:
+    """Exit without entering the controller."""
+    manager.exit(body_failed=True, body_exception=RuntimeError("body boom"))
+
+
+@pytest.mark.parametrize(
+    "clear_stash",
+    [
+        pytest.param(
+            operator.methodcaller("_consume_call_failure"), id="explicit-consume"
+        ),
+        pytest.param(_exit_unentered, id="unentered-exit"),
+    ],
+)
+def test_call_failure_stash_is_cleared(
     make_manager: cabc.Callable[..., _CmdMoxManager],
+    clear_stash: cabc.Callable[[_CmdMoxManager], None],
 ) -> None:
-    """The unentered early return still consumes both call-stage entries."""
+    """Both the consume command and the unentered exit clear the stash."""
     node = StubNode()
     request = StubRequest(config=StubConfig(), node=node)
     manager = make_manager(request)
     node.stash[STASH_CALL_FAILED] = True
     node.stash[STASH_CALL_EXCEPTION] = RuntimeError("stashed body boom")
 
-    manager.exit(body_failed=True, body_exception=RuntimeError("body boom"))
+    clear_stash(manager)
 
     assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
     assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
@@ -171,22 +187,6 @@ def test_read_call_failure_does_not_clear_stash(
     assert call_exception is body_error, "Assertion failed"
     assert node.stash[STASH_CALL_FAILED] is True, "Assertion failed"
     assert node.stash[STASH_CALL_EXCEPTION] is body_error, "Assertion failed"
-
-
-def test_consume_call_failure_clears_stash(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """Consuming call-stage state clears both stash entries."""
-    node = StubNode()
-    request = StubRequest(config=StubConfig(), node=node)
-    manager = make_manager(request)
-    node.stash[STASH_CALL_FAILED] = True
-    node.stash[STASH_CALL_EXCEPTION] = RuntimeError("body boom")
-
-    manager._consume_call_failure()
-
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
-    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
 
 
 def test_teardown_releases_call_failure_stash() -> None:
