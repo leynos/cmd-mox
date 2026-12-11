@@ -110,19 +110,39 @@ def test_get_short_path_uses_a_long_input_path(
     )
 
 
-def test_get_short_path_counts_utf16_units_for_the_buffer(
+def test_get_short_path_round_trips_a_supplementary_character_alias(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A non-BMP alias needs its UTF-16 code units, not its Python length."""
+    """A non-BMP alias is returned unchanged."""
     alias = "C:\\" + "a" * 255 + "\U0001f600"
-    api = install_windows_path_api(monkeypatch, alias=alias)
+    install_windows_path_api(monkeypatch, alias=alias)
 
     result = envmod._get_short_path(Path("C:\\short"))
 
     assert result == Path(alias), "the supplementary-character alias must round-trip"
-    assert len(api.failed_sizes) == 1, (
-        "the initial buffer must be one UTF-16 unit short"
-    )
+
+
+def test_short_path_double_counts_utf16_units(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The double sizes buffers in UTF-16 units, not Python characters."""
+    alias = "C:\\" + "a" * 255 + "\U0001f600"
+    api = install_windows_path_api(monkeypatch, alias=alias)
+    get_short_path = api.win_dll("kernel32", use_last_error=True).GetShortPathNameW
+    # The double only tests restype for None, which ctypes models as void.
+    get_short_path.restype = object()
+
+    short_buffer = ctypes.create_unicode_buffer(260)
+    required = get_short_path(alias, short_buffer, 260)
+
+    assert required == 261, "the required size must count UTF-16 units"
+    assert short_buffer.value == "", "a short buffer must not receive the alias"
+
+    exact_buffer = ctypes.create_unicode_buffer(261)
+    copied = get_short_path(alias, exact_buffer, 261)
+
+    assert copied == 260, "the copied length must exclude the terminator"
+    assert exact_buffer.value == alias, "the alias must round-trip"
 
 
 @given(
