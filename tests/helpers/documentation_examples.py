@@ -144,8 +144,8 @@ def _class_opts_out_of_collection(body: list[ast.stmt]) -> bool:
     Returns
     -------
     bool
-        Whether the class defines ``__init__``, or its final top-level
-        ``__test__`` assignment is ``False``.
+        Whether the class defines ``__init__`` or ``__new__``, or its final
+        top-level ``__test__`` assignment is falsy, matching pytest's rules.
     """
     dunder_test: object = True
     for statement in body:
@@ -154,11 +154,11 @@ def _class_opts_out_of_collection(body: list[ast.stmt]) -> bool:
                 targets=[ast.Name(id="__test__")], value=ast.Constant(value=value)
             ):
                 dunder_test = value
-            case ast.FunctionDef(name="__init__"):
+            case ast.FunctionDef(name="__init__" | "__new__"):
                 return True
             case _:
                 pass
-    return dunder_test is False
+    return not dunder_test
 
 
 def _collected_test_bodies(

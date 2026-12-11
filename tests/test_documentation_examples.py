@@ -372,6 +372,12 @@ def test_assertions_in_collected_test_methods_count(code: str) -> None:
         pytest.param(
             "__test__ = True\n        __test__ = False", id="finally-disabled"
         ),
+        pytest.param("__test__ = False\n        __test__ = 0", id="finally-falsy"),
+        pytest.param(
+            "__test__ = False\n        __test__ = True\n\n"
+            "        def __new__(cls):\n            return super().__new__(cls)",
+            id="defines-new",
+        ),
     ],
 )
 def test_assertions_in_an_uncollected_test_class_do_not_count(opt_out: str) -> None:
