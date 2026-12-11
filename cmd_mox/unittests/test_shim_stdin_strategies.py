@@ -23,6 +23,7 @@ from cmd_mox.unittests._shim_test_support import (
 )
 from cmd_mox.unittests._stdin_capture_fakes import (
     _Clock,
+    _NeverReadyPoller,
     _PollBudgetExceededError,
     _poller_system,
     _RecordingNativePoller,
@@ -156,18 +157,25 @@ def test_create_invocation_reports_stdin_timeout(
 ) -> None:
     """A piped stream that never becomes readable exits with a diagnostic."""
     buffer = _BufferedInput([b"unexpected payload"])
-    monkeypatch.setattr(
-        sys,
-        "stdin",
-        _DescriptorStdin(stdin_pipe_descriptor, buffer=buffer),
+    stream = _DescriptorStdin(stdin_pipe_descriptor, buffer=buffer)
+    clock = _Clock()
+    system = _SystemDouble(
+        create_poller_override=lambda _descriptor: _NeverReadyPoller(
+            clock, advance=0.01
+        ),
     )
+    monkeypatch.setattr(sys, "stdin", stream)
     monkeypatch.setattr(sys, "argv", ["shim"])
 
     with (
         _observability.capture_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
-        _create_invocation("shim", timeout=0.01)
+        _create_invocation(
+            "shim",
+            timeout=0.01,
+            dependencies=_stream_dependencies(stream, monotonic=clock, system=system),
+        )
 
     _assert_exit_code(exc, 1)
     assert buffer.read_calls == 0, "Buffered input was read before readiness"

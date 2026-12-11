@@ -261,7 +261,11 @@ def test_plan_for_a_descriptorless_stream_records_only_the_strategy() -> None:
 @pytest.mark.skipif(os.name == "nt", reason="stdin polling is POSIX-specific")
 def test_plan_for_a_pipe_records_its_poller() -> None:
     """The polled plan records the descriptor and the poller that accepted it."""
-    system = _SystemDouble(windows=_WindowsSystemDouble(windows_flag=False))
+    poller = _ScriptedPoller()
+    system = _SystemDouble(
+        windows=_WindowsSystemDouble(windows_flag=False),
+        create_poller_override=lambda _descriptor: poller,
+    )
     read_fd, write_fd = os.pipe()
     try:
         plan = capture._plan_stdin(_DescriptorStream(read_fd), system=system)
@@ -271,7 +275,7 @@ def test_plan_for_a_pipe_records_its_poller() -> None:
 
     assert plan.strategy == "poll", "a pipe should be polled"
     assert plan.descriptor == read_fd, "the wrong descriptor was recorded"
-    assert plan.poller is not None, "the polled plan lost its poller"
+    assert plan.poller is poller, "the polled plan lost its poller"
     assert plan.handle is None, "a POSIX plan must not record a Windows handle"
 
 
@@ -281,6 +285,7 @@ def test_plan_for_a_regular_file_records_its_descriptor() -> None:
     system = _SystemDouble(
         windows=_WindowsSystemDouble(windows_flag=False),
         regular_file_override=True,
+        create_poller_override=lambda _descriptor: _ScriptedPoller(),
     )
     read_fd, write_fd = os.pipe()
     try:

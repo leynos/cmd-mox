@@ -31,6 +31,7 @@ from cmd_mox.unittests._stdin_capture_fakes import (
     _poller_system,
     _PollerOSError,
     _read,
+    _ScriptedPoller,
     _Stream,
     _StreamError,
     _system_with_completion_clock,
@@ -324,8 +325,12 @@ def test_fallback_completes_before_the_deadline() -> None:
 
 def test_expiry_exactly_at_the_deadline_raises() -> None:
     """A deadline that has just been reached is an expiry, not a wait."""
+    system = _SystemDouble(
+        windows=_WindowsSystemDouble(windows_flag=False),
+        create_poller_override=lambda _descriptor: _ScriptedPoller(),
+    )
     with pytest.raises(StdinTimeoutError):
-        _read(_DescriptorStream(0), 0.0, _Clock())
+        _read(_DescriptorStream(0), 0.0, _Clock(), system=system)
 
 
 def test_polled_read_returns_data_before_the_deadline() -> None:
@@ -561,6 +566,7 @@ def test_plan_selects_fallback_for_unsupported_stream() -> None:
 def test_plan_selects_poll_for_a_pipe() -> None:
     """A pipe descriptor is polled rather than read blindly."""
     read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"ready")
     try:
         plan = capture._plan_stdin(_DescriptorStream(read_fd))
     finally:
@@ -574,6 +580,7 @@ def test_plan_selects_poll_for_a_pipe() -> None:
 def test_plan_treats_an_unstattable_descriptor_as_pollable() -> None:
     """A descriptor whose status cannot be read is polled, not worked."""
     read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"ready")
     # A rejected status query must leave the descriptor on the polled path it
     # already accepted rather than moving it onto a worker for no reason.
     system = _SystemDouble(
@@ -598,6 +605,7 @@ def test_plan_treats_a_raising_status_query_as_pollable() -> None:
         raise OSError(msg)
 
     read_fd, write_fd = os.pipe()
+    os.write(write_fd, b"ready")
     system = _SystemDouble(
         windows=_WindowsSystemDouble(windows_flag=False),
         regular_file_override=raise_status_error,
