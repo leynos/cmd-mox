@@ -48,10 +48,14 @@ def test_alias_access_warns_and_returns_command_double(
     )
 
 
-def test_alias_warning_points_at_the_calling_code(alias_module: ModuleType) -> None:
+@pytest.mark.parametrize("alias", ALIAS_NAMES)
+def test_alias_warning_points_at_the_calling_code(
+    alias_module: ModuleType,
+    alias: str,
+) -> None:
     """The warning is attributed to the code that accessed the alias."""
-    with pytest.warns(DeprecationWarning, match="StubCommand") as record:
-        resolved = alias_module.StubCommand
+    with pytest.warns(DeprecationWarning, match=alias) as record:
+        resolved = getattr(alias_module, alias)
 
     assert resolved is CommandDouble, "attribute access must return CommandDouble"
     assert Path(record[0].filename).resolve() == Path(__file__).resolve(), (
@@ -72,20 +76,25 @@ def test_alias_access_is_not_cached(alias_module: ModuleType) -> None:
     assert len(caught) == 2, "each access must warn"
 
 
-def test_named_import_from_test_doubles_warns() -> None:
-    """A named import from the implementation module warns and binds the class."""
-    with pytest.warns(DeprecationWarning, match="MockCommand"):
-        from cmd_mox.test_doubles import MockCommand
+@pytest.mark.parametrize("module_name", MODULE_NAMES, ids=MODULE_IDS)
+@pytest.mark.parametrize(("alias", "kind"), ALIASES, ids=ALIAS_IDS)
+def test_named_import_warns(
+    module_name: str,
+    alias: str,
+    kind: DoubleKind,
+) -> None:
+    """A named import from either path warns and binds CommandDouble."""
+    namespace: dict[str, object] = {}
+    with pytest.warns(DeprecationWarning, match=alias) as record:
+        exec(  # ruff: ignore[exec-builtin] - named import under test
+            f"from {module_name} import {alias}",
+            namespace,
+        )
 
-    assert MockCommand is CommandDouble, "the named import must bind CommandDouble"
-
-
-def test_named_import_from_package_warns() -> None:
-    """A named import from the package warns and binds the class."""
-    with pytest.warns(DeprecationWarning, match="SpyCommand"):
-        from cmd_mox import SpyCommand
-
-    assert SpyCommand is CommandDouble, "the named import must bind CommandDouble"
+    assert namespace[alias] is CommandDouble, f"{alias} must bind CommandDouble"
+    assert any(f"DoubleKind.{kind.name}" in str(w.message) for w in record), (
+        "the warning must name the replacement kind"
+    )
 
 
 def test_star_import_binds_no_deprecated_aliases() -> None:
@@ -105,8 +114,12 @@ def test_unknown_attribute_raises_attribute_error(module_name: str) -> None:
     module = importlib.import_module(module_name)
     missing = "not_a_double_alias"
 
-    with pytest.raises(AttributeError, match=missing):
+    with pytest.raises(AttributeError, match="has no attribute") as excinfo:
         getattr(module, missing)
+
+    assert str(excinfo.value) == (
+        f"module {module_name!r} has no attribute {missing!r}"
+    ), "the error must use the standard module attribute message"
 
 
 def test_lazy_submodule_access_is_preserved(

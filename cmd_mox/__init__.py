@@ -103,7 +103,8 @@ def __getattr__(
         module = importlib.import_module(f"{__name__}.{name}")
     except ModuleNotFoundError as exc:
         if exc.name in {f"{__name__}.{name}", name}:
-            raise AttributeError(name) from exc
+            msg = f"module {__name__!r} has no attribute {name!r}"
+            raise AttributeError(msg) from exc
         raise
 
     globals()[name] = module

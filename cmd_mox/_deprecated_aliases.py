@@ -46,13 +46,19 @@ def resolve_deprecated_alias(name: str) -> type[CommandDouble] | None:
     return CommandDouble
 
 
-def deprecated_alias_getattr(name: str) -> type[CommandDouble]:
+def deprecated_alias_getattr(
+    name: str,
+    *,
+    module_name: str,
+) -> type[CommandDouble]:
     """Resolve a deprecated alias name or raise ``AttributeError``.
 
     Parameters
     ----------
     name : str
         Module attribute being resolved.
+    module_name : str
+        Fully qualified module whose attribute lookup invoked this hook.
 
     Returns
     -------
@@ -62,9 +68,11 @@ def deprecated_alias_getattr(name: str) -> type[CommandDouble]:
     Raises
     ------
     AttributeError
-        If *name* is not a deprecated alias name.
+        If *name* is not a deprecated alias name. The message mirrors the
+        standard module attribute error and names *module_name*.
     """
     alias = resolve_deprecated_alias(name)
     if alias is None:
-        raise AttributeError(name)
+        msg = f"module {module_name!r} has no attribute {name!r}"
+        raise AttributeError(msg)
     return alias

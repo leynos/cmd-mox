@@ -11,11 +11,10 @@ from ._deprecated_aliases import deprecated_alias_getattr
 from .domain import format_args, mask_env_mapping
 
 # Module-level attribute fallback for the deprecated aliases. Binding the
-# shared resolver by assignment keeps every access warned and uncached without
-# adding another responsibility to this module. The bind is PEP 562 module
-# protocol, not a re-export, so the re-export rule does not model it.
-# pylint: disable-next=reexport-by-assignment
-__getattr__ = deprecated_alias_getattr
+# shared resolver keeps every access warned and uncached without adding
+# another responsibility to this module; the module name supplies the
+# standard missing-attribute message.
+__getattr__ = functools.partial(deprecated_alias_getattr, module_name=__name__)
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
