@@ -50,23 +50,28 @@ def _tested_fence(shape: _FenceShape, body: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-@given(
-    char=FENCE_CHARS,
-    opener=OPENER_LENGTHS,
-    extra=st.integers(min_value=0, max_value=3),
-    indent=INDENTS,
-    body=st.lists(SAFE_TEXT.map(lambda text: f"# {text}"), max_size=4),
-)
+@st.composite
+def _closing_fences(draw: st.DrawFn) -> tuple[_FenceShape, list[str]]:
+    """Draw a fence whose closer is at least as long as its opener, and a body."""
+    opener = draw(OPENER_LENGTHS)
+    shape = _FenceShape(
+        char=draw(FENCE_CHARS),
+        opener=opener,
+        closer=opener + draw(st.integers(min_value=0, max_value=3)),
+        indent=draw(INDENTS),
+    )
+    body = draw(st.lists(SAFE_TEXT.map(lambda text: f"# {text}"), max_size=4))
+    return shape, body
+
+
+@given(fence=_closing_fences())
 def test_a_closer_at_least_as_long_as_the_opener_ends_the_fence(
-    char: str, opener: int, extra: int, indent: int, body: list[str]
+    fence: tuple[_FenceShape, list[str]],
 ) -> None:
     """Any closer of the same character and sufficient length closes the fence."""
-    text = _tested_fence(
-        _FenceShape(char=char, opener=opener, closer=opener + extra, indent=indent),
-        body,
-    )
+    shape, body = fence
 
-    (example,) = parse_examples("doc.md", text)
+    (example,) = parse_examples("doc.md", _tested_fence(shape, body))
 
     expected = "\n".join([*body, "assert value == 1"]) + "\n"
     assert example.code == expected, (
