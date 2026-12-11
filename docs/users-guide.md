@@ -1056,11 +1056,13 @@ class MaskTokens:
     def scrub_with_rules(
         self, recording: RecordedInvocation
     ) -> tuple[RecordedInvocation, list[ScrubbingRule]]:
+        has_token = any(arg.startswith("token=") for arg in recording.args)
         args = [
             self.rule.replacement if arg.startswith("token=") else arg
             for arg in recording.args
         ]
-        return dc.replace(recording, args=args), [self.rule]
+        applied = [self.rule] if has_token else []
+        return dc.replace(recording, args=args), applied
 
 
 assert isinstance(MaskTokens(), RuleReportingScrubber)

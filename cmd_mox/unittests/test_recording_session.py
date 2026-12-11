@@ -15,6 +15,7 @@ from cmd_mox.record.scrubber import RuleReportingScrubber, ScrubbingRule
 from cmd_mox.record.session import RecordingSession
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 
@@ -569,6 +570,51 @@ class TestRecordingSessionRuleReporting:
 
         fixture = session.finalize()
 
+        assert fixture.recordings == []
+        assert fixture.scrubbing_rules == []
+
+    def test_failing_rule_iteration_stores_neither_recording_nor_rule(
+        self, tmp_path: Path
+    ) -> None:
+        """A rule sequence that raises mid-iteration rolls back the whole call."""
+        rule = ScrubbingRule(pattern="secret", replacement="[redacted]")
+
+        class _FailingRuleIterable:
+            """Iterable that yields one rule, then fails on the next item."""
+
+            def __iter__(self) -> cabc.Iterator[ScrubbingRule]:
+                """Yield one rule, then raise to simulate a failing sequence."""
+                yield rule
+                msg = "rule iteration failed"
+                raise RuntimeError(msg)
+
+        class _FailingSequenceScrubber:
+            """Scrubber double returning a rule sequence that fails lazily."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return the recording unchanged."""
+                return recording
+
+            def scrub_with_rules(
+                self, recording: RecordedInvocation
+            ) -> tuple[RecordedInvocation, cabc.Sequence[ScrubbingRule]]:
+                """Return the recording with a sequence that raises mid-iteration."""
+                # The cast models a Sequence whose iteration is lazy and fails;
+                # only iteration is exercised before the session commits.
+                rules = typ.cast("cabc.Sequence[ScrubbingRule]", _FailingRuleIterable())
+                return recording, rules
+
+        session = RecordingSession(
+            tmp_path / "fixture.json", scrubber=_FailingSequenceScrubber()
+        )
+        session.start()
+
+        with pytest.raises(RuntimeError, match="rule iteration failed"):
+            session.record(_make_invocation(), _make_response())
+
+        assert session._recordings == []
+        assert session._applied_rules == []
+        fixture = session.finalize()
         assert fixture.recordings == []
         assert fixture.scrubbing_rules == []
 

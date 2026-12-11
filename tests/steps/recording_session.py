@@ -211,21 +211,24 @@ def fixture_has_n_recordings(fixture: FixtureFile, count: str) -> None:
 
 
 @then(parsers.re(r"the fixture contains (?P<count>\d+) scrubbing rules?"))
-def fixture_has_n_scrubbing_rules(fixture: FixtureFile, count: str) -> None:
-    """Assert the fixture contains exactly *count* scrubbing rules."""
-    assert len(fixture.scrubbing_rules) == int(count), "Assertion failed"
+def fixture_has_n_scrubbing_rules(session: RecordingSession, count: str) -> None:
+    """Assert the saved fixture contains exactly *count* scrubbing rules."""
+    loaded = FixtureFile.load(session.fixture_path)
+    assert len(loaded.scrubbing_rules) == int(count), "Assertion failed"
 
 
 @then(parsers.parse('the scrubbing rule pattern is "{pattern}"'))
-def scrubbing_rule_pattern_is(fixture: FixtureFile, pattern: str) -> None:
-    """Assert the first persisted rule has *pattern*."""
-    assert fixture.scrubbing_rules[0].pattern == pattern, "Assertion failed"
+def scrubbing_rule_pattern_is(session: RecordingSession, pattern: str) -> None:
+    """Assert the first saved rule has *pattern*."""
+    loaded = FixtureFile.load(session.fixture_path)
+    assert loaded.scrubbing_rules[0].pattern == pattern, "Assertion failed"
 
 
 @then(parsers.parse('the scrubbing rule applied_to includes "{field}"'))
-def scrubbing_rule_applied_to_includes(fixture: FixtureFile, field: str) -> None:
-    """Assert the first persisted rule targets *field*."""
-    assert field in fixture.scrubbing_rules[0].applied_to, "Assertion failed"
+def scrubbing_rule_applied_to_includes(session: RecordingSession, field: str) -> None:
+    """Assert the first saved rule targets *field*."""
+    loaded = FixtureFile.load(session.fixture_path)
+    assert field in loaded.scrubbing_rules[0].applied_to, "Assertion failed"
 
 
 @then(parsers.parse('the recording command is "{cmd}"'))

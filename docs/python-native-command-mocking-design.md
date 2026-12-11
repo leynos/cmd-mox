@@ -3863,7 +3863,7 @@ other controller tests, so the Windows `.cmd` variant is located by the same
 classification that generates it, and both can be patched through the seams
 described in [§8.13](#813-design-decisions-for-the-platform-override).
 
-#### 9.10.6 Scrubber as Protocol and Optional Rule Reporting
+#### 9.10.6 Scrubber as a protocol and optional rule reporting
 
 **Decision:** Define `Scrubber` as a `typing.Protocol` with a single `scrub()`
 method, and define `RuleReportingScrubber` as an optional protocol that extends
