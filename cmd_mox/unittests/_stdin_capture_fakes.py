@@ -265,8 +265,22 @@ class _AdvancingPoller:
         return list(self.events)
 
 
-def _finite_eof_reader() -> cabc.Callable[[object, int], tuple[int, bytes]]:
-    """Return a ``ReadFile`` script yielding one EOF, then failing on reuse."""
+def _finite_eof_reader(
+    failures: list[BaseException] | None = None,
+) -> cabc.Callable[[object, int], tuple[int, bytes]]:
+    """Return a ``ReadFile`` script yielding one EOF, then failing on reuse.
+
+    Parameters
+    ----------
+    failures:
+        Optional list that records the fuse error on the test thread, so a
+        timeout assertion cannot hide an excess read performed by the worker.
+
+    Returns
+    -------
+    collections.abc.Callable[[object, int], tuple[int, bytes]]
+        A ``ReadFile`` callable that yields one EOF and then fails.
+    """
     calls = 0
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
@@ -275,16 +289,36 @@ def _finite_eof_reader() -> cabc.Callable[[object, int], tuple[int, bytes]]:
         calls += 1
         if calls > 1:
             msg = "read after EOF"
-            raise _ReadPastEofError(msg)
+            error = _ReadPastEofError(msg)
+            if failures is not None:
+                failures.append(error)
+            raise error
         return 0, b""
 
     return read_file
 
 
 def _stalled_eof_reader(
-    started: threading.Event, release: threading.Event
+    started: threading.Event,
+    release: threading.Event,
+    failures: list[BaseException] | None = None,
 ) -> cabc.Callable[[object, int], tuple[int, bytes]]:
-    """Return a ``ReadFile`` script that stalls once, then yields one EOF."""
+    """Return a ``ReadFile`` script that stalls once, then yields one EOF.
+
+    Parameters
+    ----------
+    started:
+        Event the script sets when the read begins.
+    release:
+        Event the script waits on before yielding EOF.
+    failures:
+        Optional list that records the fuse error on the test thread.
+
+    Returns
+    -------
+    collections.abc.Callable[[object, int], tuple[int, bytes]]
+        A ``ReadFile`` callable that stalls once, yields one EOF, then fails.
+    """
     read = False
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
@@ -292,7 +326,10 @@ def _stalled_eof_reader(
         nonlocal read
         if read:
             msg = "read after EOF"
-            raise _ReadPastEofError(msg)
+            error = _ReadPastEofError(msg)
+            if failures is not None:
+                failures.append(error)
+            raise error
         started.set()
         release.wait(5.0)
         read = True
@@ -308,26 +345,27 @@ class _ScriptedChunks:
     chunks: list[bytes]
     sources: list[object] = dataclasses.field(default_factory=list)
     sizes: list[int] = dataclasses.field(default_factory=list)
+    failures: list[BaseException] = dataclasses.field(default_factory=list)
 
     def __call__(self, source: object, size: int) -> bytes:
         """Return the next scripted chunk, including its final EOF marker.
+
+        An extra read raises ``_ReadPastEofError`` and records the error in
+        ``failures`` for the test thread to assert after cleanup.
 
         Returns
         -------
         bytes
             The next chunk supplied when the reader was created.
-
-        Raises
-        ------
-        _ReadPastEofError
-            When the reader asks for a chunk after the EOF marker.
         """
         index = len(self.sizes)
         self.sources.append(source)
         self.sizes.append(size)
         if index >= len(self.chunks):
             msg = f"read {index + 1} times past {len(self.chunks)} scripted chunks"
-            raise _ReadPastEofError(msg)
+            error = _ReadPastEofError(msg)
+            self.failures.append(error)
+            raise error
         return self.chunks[index]
 
 
@@ -537,6 +575,7 @@ def _system_with_completion_clock(
     advance: float,
     *,
     windows: WindowsStdinSystem | None = None,
+    read_override: cabc.Callable[[int, int], bytes] | _Unset = _UNSET,
 ) -> _SystemDouble:
     """Build a system whose completion events advance *clock* on success.
 
@@ -551,6 +590,7 @@ def _system_with_completion_clock(
     return _SystemDouble(
         windows=windows if windows is not None else _WindowsSystemDouble(),
         event_factory=lambda: _ClockAdvancingEvent(clock, advance),
+        read_override=read_override,
     )
 
 
