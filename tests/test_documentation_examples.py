@@ -12,18 +12,15 @@ import os
 import re
 import subprocess
 import typing as typ
-from pathlib import Path
 
 import pytest
 
 from cmd_mox.record import FixtureFile
-from tests.helpers import documentation_examples as docs_helper
 from tests.helpers.documentation_examples import (
     DOCUMENTS,
     ROOT,
     ExampleGateError,
     _child_environment,
-    _write_mutmut_child_config,
     conftest_for,
     describe_failure,
     documented_examples,
@@ -32,6 +29,8 @@ from tests.helpers.documentation_examples import (
 )
 
 if typ.TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.helpers.documentation_examples import Example
 
 # The published examples import ``cmd_mox`` in a child interpreter rooted at a
@@ -523,41 +522,6 @@ def test_child_environment_drops_session_variables(
     assert env["KEEP_ME"] == "yes", "unrelated variables must be inherited"
     assert env["PYTHONPATH"].split(os.pathsep) == [str(ROOT), "/elsewhere"], (
         "the checkout must come first on the child's PYTHONPATH"
-    )
-
-
-def test_mutmut_child_config_written_only_under_mutmut(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Only a mutation run supplies the config a mutated import needs."""
-    monkeypatch.delenv("MUTANT_UNDER_TEST", raising=False)
-    _write_mutmut_child_config(tmp_path)
-    assert not (tmp_path / "setup.cfg").exists(), (
-        "an ordinary run must not write mutmut configuration"
-    )
-
-    monkeypatch.setenv("MUTANT_UNDER_TEST", "cmd_mox.environment.x_example__mutmut_1")
-    _write_mutmut_child_config(tmp_path)
-
-    expected = f"[mutmut]\nsource_paths = {ROOT / 'cmd_mox'}\n".replace("%", "%%")
-    assert (tmp_path / "setup.cfg").read_text(encoding="utf-8") == expected, (
-        "the child must name the mutated package's source path"
-    )
-
-
-def test_mutmut_child_config_escapes_a_percent_in_the_source_path(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """ConfigParser interpolation requires percent signs to be doubled."""
-    fake_root = Path("/work/100%/cmd-mox")
-    monkeypatch.setattr(docs_helper, "ROOT", fake_root)
-    monkeypatch.setenv("MUTANT_UNDER_TEST", "cmd_mox.environment.x_example__mutmut_1")
-
-    _write_mutmut_child_config(tmp_path)
-
-    expected = f"[mutmut]\nsource_paths = {fake_root / 'cmd_mox'}\n".replace("%", "%%")
-    assert (tmp_path / "setup.cfg").read_text(encoding="utf-8") == expected, (
-        "a percent sign must be doubled for the config parser"
     )
 
 
