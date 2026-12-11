@@ -3114,19 +3114,22 @@ The matcher computes a stats tuple
 `(stdin_match, matching_env_pairs, env_subset_size)` for each compatible
 recording and selects the highest-scoring candidate. When two candidates have
 identical stats, the one with the lower `sequence` value wins; when the
-`sequence` values are also equal, the earlier position in the fixture's
-`recordings` list wins. This ensures deterministic selection that prioritizes:
+`sequence` values are also equal, the first candidate encountered wins. This
+ensures deterministic selection that prioritizes:
 
 1. Exact stdin match (True > False)
 2. Number of matching environment pairs (higher is better)
 3. Size of env_subset (higher indicates more specificity)
 4. Lower recording `sequence` value (tie-breaker)
-5. Earlier position in the recordings list (final tie-break)
+5. First candidate encountered (final tie-break)
 
 `find_match()` ranks only the candidates its caller supplies: `ReplaySession`
 omits already-consumed recordings and passes the remaining
-`(original_index, recording)` pairs, so selection itself holds no consumption
-state and returns the caller's original index unchanged.
+`(original_index, recording)` pairs in fixture order, so selection itself holds
+no consumption state and returns the caller's original index unchanged. The
+final tie-break therefore resolves to the earlier fixture-list position for
+`ReplaySession`, while a caller that supplies a different order gets its first
+encountered candidate instead.
 
 #### 9.5.6 Record Module Class Relationships
 

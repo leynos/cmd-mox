@@ -482,6 +482,17 @@ class TestInvocationMatcherDiscriminatingCases:
 
         assert matcher.find_match(make_invocation(), candidates) == 7
 
+    def test_exact_tie_keeps_first_supplied_candidate(self) -> None:
+        """An exact tie keeps encounter order, which need not be fixture order."""
+        matcher = InvocationMatcher(strict=True)
+        recordings = [
+            make_recorded_invocation(RecordedInvocationSpec(sequence=3)),
+            make_recorded_invocation(RecordedInvocationSpec(sequence=3)),
+        ]
+        candidates = [(1, recordings[1]), (0, recordings[0])]
+
+        assert matcher.find_match(make_invocation(), candidates) == 1
+
     def test_negative_sequence_wins_the_tie_break(self) -> None:
         """A negative sequence still beats any larger sequence."""
         matcher = InvocationMatcher(strict=True)
