@@ -17,6 +17,8 @@ from cmd_mox.unittests._stdin_capture_fakes import (
     _SystemDouble,
 )
 
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
+
 # --- Worker specification ---------------------------------------------------
 
 

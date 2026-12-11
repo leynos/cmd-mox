@@ -39,6 +39,8 @@ from cmd_mox.unittests._stdin_capture_fakes import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
+
 _POSIX_ONLY = pytest.mark.skipif(
     os.name == "nt", reason="the injected POSIX reader doubles are POSIX-only"
 )

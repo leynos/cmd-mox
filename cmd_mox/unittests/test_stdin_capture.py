@@ -44,6 +44,8 @@ if typ.TYPE_CHECKING:
 
     from cmd_mox._stdin_system import StdinSystem
 
+pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
+
 # --- TTY and in-memory fast paths -------------------------------------------
 
 
