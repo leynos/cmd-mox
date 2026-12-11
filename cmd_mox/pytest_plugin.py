@@ -338,14 +338,17 @@ class _CmdMoxManager:
             Exception thrown through the fixture or recorded for the call stage,
             when available. Teardown annotates it if verification is suppressed.
         """
+        call_failed, call_exception = self._read_call_failure()
+        self._consume_call_failure()
         if not self._entered:
-            self._consume_call_failure()
             return
 
         effective_body_failed, effective_body_exception = (
             self._determine_effective_failure(
                 body_failed=body_failed,
                 body_exception=body_exception,
+                call_failed=call_failed,
+                call_exception=call_exception,
             )
         )
 
@@ -364,11 +367,13 @@ class _CmdMoxManager:
 
         self._handle_teardown_errors(verify_error, exit_error)
 
+    @staticmethod
     def _determine_effective_failure(
-        self,
         *,
         body_failed: bool,
         body_exception: BaseException | None,
+        call_failed: bool,
+        call_exception: BaseException | None,
     ) -> tuple[bool, BaseException | None]:
         """Return whether a failure preceded teardown and its exception.
 
@@ -378,6 +383,10 @@ class _CmdMoxManager:
             Whether fixture setup or test execution raised an exception.
         body_exception : BaseException or None
             Exception thrown through the fixture, when one was captured.
+        call_failed : bool
+            Whether the pytest call stage reported a failure.
+        call_exception : BaseException or None
+            Exception recorded for the call stage, when pytest captured one.
 
         Returns
         -------
@@ -386,14 +395,13 @@ class _CmdMoxManager:
             annotate. The fixture exception takes precedence because it is the
             object that will propagate.
         """
-        call_failed, call_exception = self._consume_call_failure()
         effective_exception = (
             body_exception if body_exception is not None else call_exception
         )
         return body_failed or call_failed, effective_exception
 
-    def _consume_call_failure(self) -> tuple[bool, BaseException | None]:
-        """Read and clear the call-stage failure stash entries.
+    def _read_call_failure(self) -> tuple[bool, BaseException | None]:
+        """Read the call-stage failure stash entries without clearing them.
 
         Returns
         -------
@@ -402,15 +410,17 @@ class _CmdMoxManager:
             pytest recorded one.
         """
         stash = self.request.node.stash
-        call_failed = False
-        call_exception: BaseException | None = None
+        call_failed = bool(stash.get(STASH_CALL_FAILED, False))
+        call_exception = stash.get(STASH_CALL_EXCEPTION, None)
+        return call_failed, call_exception
+
+    def _consume_call_failure(self) -> None:
+        """Clear both call-stage failure stash entries."""
+        stash = self.request.node.stash
         if STASH_CALL_FAILED in stash:
-            call_failed = bool(stash[STASH_CALL_FAILED])
             del stash[STASH_CALL_FAILED]
         if STASH_CALL_EXCEPTION in stash:
-            call_exception = stash[STASH_CALL_EXCEPTION]
             del stash[STASH_CALL_EXCEPTION]
-        return call_failed, call_exception
 
     def _run_teardown_operations(self) -> tuple[Exception | None, Exception | None]:
         """Execute verification and cleanup, returning captured errors.

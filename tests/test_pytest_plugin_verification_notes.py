@@ -154,6 +154,41 @@ def test_exit_before_enter_clears_call_failure_stash(
     assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
 
 
+def test_read_call_failure_does_not_clear_stash(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+) -> None:
+    """Reading call-stage state leaves both stash entries in place."""
+    node = StubNode()
+    request = StubRequest(config=StubConfig(), node=node)
+    manager = make_manager(request)
+    body_error = RuntimeError("body boom")
+    node.stash[STASH_CALL_FAILED] = True
+    node.stash[STASH_CALL_EXCEPTION] = body_error
+
+    call_failed, call_exception = manager._read_call_failure()
+
+    assert call_failed, "Assertion failed"
+    assert call_exception is body_error, "Assertion failed"
+    assert node.stash[STASH_CALL_FAILED] is True, "Assertion failed"
+    assert node.stash[STASH_CALL_EXCEPTION] is body_error, "Assertion failed"
+
+
+def test_consume_call_failure_clears_stash(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+) -> None:
+    """Consuming call-stage state clears both stash entries."""
+    node = StubNode()
+    request = StubRequest(config=StubConfig(), node=node)
+    manager = make_manager(request)
+    node.stash[STASH_CALL_FAILED] = True
+    node.stash[STASH_CALL_EXCEPTION] = RuntimeError("body boom")
+
+    manager._consume_call_failure()
+
+    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
+    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+
+
 def test_teardown_releases_call_failure_stash() -> None:
     """The teardown hook clears state for items without a cmd_mox manager."""
     node = StubNode()

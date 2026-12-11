@@ -1,4 +1,12 @@
-"""Aggregate and format cmd-mox pytest teardown failures."""
+"""Aggregate and format cmd-mox pytest teardown failures.
+
+This private module holds the error-collection and message-formatting helpers
+used by :mod:`cmd_mox.pytest_plugin` when it reports verification and cleanup
+failures during the teardown phase. The plugin imports
+``_aggregate_teardown_errors`` and ``_format_teardown_failure``;
+``tests/test_pytest_plugin_formatting.py`` exercises them directly. The module
+has no public API.
+"""
 
 from __future__ import annotations
 

@@ -71,6 +71,25 @@ arguments, so the disclosure caveat in
 [`python-native-command-mocking-design.md`](python-native-command-mocking-design.md)
 applies.
 
+### Teardown error formatting
+
+`cmd_mox/_pytest_teardown_errors.py` owns the teardown-error aggregation and
+message formatting used by the plugin. `_aggregate_teardown_errors()` labels
+verification and cleanup failures, and `_format_teardown_failure()` renders the
+single or combined diagnostic that `_CmdMoxManager._handle_teardown_errors()`
+passes to `pytest.fail()`. The module is internal and has no public API;
+`tests/test_pytest_plugin_formatting.py` tests the helpers directly.
+
+### Controller auto-verification
+
+`CmdMox.__exit__` asks the query `_should_auto_verify()` whether
+`verify_on_exit` is enabled and the controller is in `Phase.REPLAY`, then calls
+the void command `_auto_verify(exc)`. The command re-raises the verification
+failure when no body exception is propagating. When `exc` is set, it instead
+attempts the verification-failure note and emits the `WARNING` log; the note
+and log therefore appear only on the propagating-exception branch. The query is
+phase-only because the decision does not depend on the exception type.
+
 ## Fail-fast mock rejection
 
 `CmdMox(fail_fast=True)` answers a mock call that definitely cannot match its
@@ -944,6 +963,20 @@ code. It has no `test_` prefix, so pytest does not collect it, and it exports:
 Its consumers are `cmd_mox/unittests/test_fixture_file.py` and
 `cmd_mox/unittests/test_fixture_versioning.py`. The latter is the dedicated
 home for schema version parsing and migration tests.
+
+The pytest-plugin lifecycle tests share their own helpers outside
+`_fixture_helpers.py`:
+
+- `tests/helpers/pytest_plugin.py` provides the note-probe conftest and module
+  generators (`note_probe_conftest()`, `note_probe_module()`, and
+  `dynamic_note_probe_module()`) plus `read_note_probe()` for the captured
+  exception type, notes, and teardown sections.
+- `tests/helpers/controller.py` exports `enter_replay_and_raise()` for the
+  controller note tests.
+- `tests/conftest.py` defines the `make_manager()` fixture, which builds a
+  plugin manager backed by a stub `CmdMox`;
+  `tests/helpers/pytest_plugin_stubs.py` holds the stubs and
+  `ExitSpyCmdMoxManager`.
 
 ## Atomic file persistence
 
