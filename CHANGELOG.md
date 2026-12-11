@@ -2,20 +2,12 @@
 
 ## [Unreleased]
 
-### Deprecated
-
-- Deprecate `StubCommand`, `MockCommand`, and `SpyCommand`, the
-  `CommandDouble` aliases, at both `cmd_mox` and `cmd_mox.test_doubles`.
-  Accessing either import path emits a `DeprecationWarning`; the aliases are
-  retained for one release and eligible for removal in the following release.
-  They are no longer exported from `cmd_mox.__all__`, so
-  `from cmd_mox import *` does not bind them. `isinstance()` against an alias
-  cannot distinguish a stub from a mock or spy: use `CommandDouble` and compare
-  `double.kind` with `DoubleKind`, or read the `mox.stubs`, `mox.mocks`, and
-  `mox.spies` mappings ([#404]).
-
 ### Removed
 
+- **Breaking:** remove `StubCommand`, `MockCommand`, and `SpyCommand` from both
+  `cmd_mox` and `cmd_mox.test_doubles`, with no aliases or warning shims. A
+  double is always a `CommandDouble`; compare `double.kind` with `DoubleKind`,
+  or read the `mox.stubs`, `mox.mocks`, and `mox.spies` mappings ([#404]).
 - Remove the unused `ResponseStrategy`, `apply_expectation_env`, and
   `select_response_strategy` re-exports from `cmd_mox.response_strategy`;
   import them from `cmd_mox.response_policy` ([#404]).

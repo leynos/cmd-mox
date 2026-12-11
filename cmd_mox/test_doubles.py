@@ -7,14 +7,7 @@ import functools
 import typing as typ
 
 from ._argument_diagnostics import render_argument_side
-from ._deprecated_aliases import deprecated_alias_getattr
 from .domain import format_args, mask_env_mapping
-
-# Module-level attribute fallback for the deprecated aliases. Binding the
-# shared resolver keeps every access warned and uncached without adding
-# another responsibility to this module; the module name supplies the
-# standard missing-attribute message.
-__getattr__ = functools.partial(deprecated_alias_getattr, module_name=__name__)
 from .expectations import Expectation
 from .ipc import Invocation, Response
 
@@ -739,14 +732,3 @@ class CommandDouble:
         )
 
     __str__ = __repr__
-
-
-# Backwards compatibility aliases, kept for one release. The module
-# __getattr__ imported above resolves them, warning on every access and
-# pointing callers at ``CommandDouble`` and ``double.kind``.
-if typ.TYPE_CHECKING:
-    # Type checkers resolve these statically; the runtime values come from
-    # __getattr__, which emits the deprecation warning on every access.
-    StubCommand = CommandDouble
-    MockCommand = CommandDouble
-    SpyCommand = CommandDouble

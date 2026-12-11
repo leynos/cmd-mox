@@ -15,10 +15,10 @@ def test_public_exports_snapshot(snapshot: SnapshotAssertion) -> None:
     assert list(cmd_mox.__all__) == snapshot, "cmd_mox.__all__ changed without review"
 
 
-def test_deprecated_aliases_are_not_public_exports() -> None:
-    """The aliases stay out of ``__all__`` so star imports do not warn."""
-    deprecated = {"StubCommand", "MockCommand", "SpyCommand"}
+def test_removed_aliases_are_not_public_exports() -> None:
+    """The removed aliases stay out of ``__all__``."""
+    removed = {"StubCommand", "MockCommand", "SpyCommand"}
 
-    assert deprecated.isdisjoint(cmd_mox.__all__), (
-        "deprecated aliases must not be public exports"
+    assert removed.isdisjoint(cmd_mox.__all__), (
+        "removed aliases must not be public exports"
     )

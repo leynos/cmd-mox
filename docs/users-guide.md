@@ -185,11 +185,11 @@ def test_double_kind(cmd_mox):
     assert double.kind is DoubleKind.STUB
 ```
 
-`StubCommand`, `MockCommand`, and `SpyCommand` remain as deprecated aliases of
-`CommandDouble`, retained for one release and eligible for removal in the
-following release. Accessing them through either `cmd_mox` or
-`cmd_mox.test_doubles` emits a `DeprecationWarning`; they are not exported from
-`cmd_mox.__all__`. See the [changelog](../CHANGELOG.md) for the migration.
+`StubCommand`, `MockCommand`, and `SpyCommand` were removed in 0.3.0-beta2. Use
+`CommandDouble` for the type and compare `double.kind` with `DoubleKind`, or
+read the `mox.stubs`, `mox.mocks`, and `mox.spies` mappings. The
+[0.3.0 migration guide](v0-3-0-migration-guide.md) maps the old imports to the
+new ones.
 
 ## Describe the calls you expect
 
@@ -1613,19 +1613,12 @@ rationale.
 <!-- api-reference:start -->
 
 These symbols are exported from the `cmd_mox` package itself, mirroring
-`cmd_mox.__all__`. The deprecated aliases below are listed for completeness but
-are no longer exported.
+`cmd_mox.__all__`.
 
 ### Controller and test doubles
 
 - `CmdMox` – controller implementing record → replay → verify.
 - `CommandDouble` – the fluent test double returned by the factory methods.
-- `StubCommand`, `MockCommand`, `SpyCommand` – deprecated aliases of
-  `CommandDouble`, retained for one release and eligible for removal in the
-  following release. Access through either `cmd_mox` or `cmd_mox.test_doubles`
-  emits a `DeprecationWarning`, and a star import does not bind them. Use
-  `CommandDouble` and compare `double.kind` with `DoubleKind` instead; see the
-  [changelog](../CHANGELOG.md).
 - `Expectation` – the argument, stdin, and environment expectation behind a
   double.
 - `Invocation` – a captured call: command, args, stdin, env, and results.

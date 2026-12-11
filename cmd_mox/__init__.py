@@ -9,7 +9,6 @@ from __future__ import annotations
 import importlib
 import typing as typ
 
-from ._deprecated_aliases import resolve_deprecated_alias
 from ._lazy_exports import load_cmd_mox_fixture
 from .comparators import Any, Contains, IsA, Predicate, Regex, StartsWith
 from .controller import CmdMox
@@ -37,19 +36,6 @@ from .test_doubles import CommandDouble
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from types import ModuleType as _ModuleType
-
-    # Type checkers resolve the deprecated aliases statically through this
-    # import; the runtime values come from __getattr__, which warns on every
-    # access.
-    from .test_doubles import (
-        MockCommand as MockCommand,
-    )
-    from .test_doubles import (
-        SpyCommand as SpyCommand,
-    )
-    from .test_doubles import (
-        StubCommand as StubCommand,
-    )
 else:  # pragma: no cover - typing fallback only
     _ModuleType = type(importlib)
 
@@ -64,10 +50,8 @@ def __getattr__(
 def __getattr__(name: str) -> _ModuleType: ...
 
 
-def __getattr__(
-    name: str,
-) -> _ModuleType | cabc.Callable[..., object] | type[CommandDouble]:
-    """Lazily import optional dependencies or resolve deprecated aliases.
+def __getattr__(name: str) -> _ModuleType | cabc.Callable[..., object]:
+    """Lazily import optional dependencies when requested.
 
     Parameters
     ----------
@@ -76,16 +60,14 @@ def __getattr__(
 
     Returns
     -------
-    types.ModuleType, collections.abc.Callable[..., object], or type[CommandDouble]
-        Imported submodule, the ``cmd_mox`` pytest fixture callable when
-        ``name`` is ``"cmd_mox_fixture"``, or the ``CommandDouble`` class for
-        a deprecated alias name.
+    types.ModuleType or collections.abc.Callable[..., object]
+        Imported submodule, or the ``cmd_mox`` pytest fixture callable when
+        ``name`` is ``"cmd_mox_fixture"``.
 
     Raises
     ------
     AttributeError
-        If ``name`` is neither a deprecated alias nor a submodule in
-        :mod:`cmd_mox`.
+        If ``name`` does not identify a submodule in :mod:`cmd_mox`.
     ModuleNotFoundError
         If importing a requested submodule fails because a dependency other
         than the requested module is unavailable.
@@ -94,10 +76,6 @@ def __getattr__(
         fixture = load_cmd_mox_fixture()
         globals()[name] = fixture
         return fixture
-
-    alias = resolve_deprecated_alias(name)
-    if alias is not None:
-        return alias
 
     try:
         module = importlib.import_module(f"{__name__}.{name}")
