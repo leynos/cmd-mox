@@ -36,7 +36,9 @@ def test_get_short_path_returns_none_off_windows(
 
     monkeypatch.setattr(ctypes, "WinDLL", unexpected_win_dll, raising=False)
 
-    assert envmod._get_short_path(Path("C:/Projects/Example")) is None
+    assert envmod._get_short_path(Path("C:/Projects/Example")) is None, (
+        "off Windows the helper must decline"
+    )
     assert calls == [], "the DLL loader must not run off Windows"
 
 
@@ -48,7 +50,7 @@ def test_get_short_path_returns_the_alias(
 
     result = envmod._get_short_path(Path("C:\\Projects\\Example"))
 
-    assert result == Path("C:\\SHORT~1")
+    assert result == Path("C:\\SHORT~1"), "the short alias must be returned"
     assert api.dll_names == ["kernel32"], "only kernel32 may be loaded"
     assert api.use_last_error is True, "error codes require last-error tracking"
 
@@ -61,7 +63,9 @@ def test_get_short_path_accepts_an_alias_that_fills_the_initial_buffer(
 
     result = envmod._get_short_path(Path("C:\\short"))
 
-    assert result == Path(BOUNDARY_ALIAS)
+    assert result == Path(BOUNDARY_ALIAS), (
+        "an alias that fills the buffer must be returned"
+    )
     assert api.failed_sizes == [], "the first buffer was already large enough"
 
 
@@ -73,7 +77,7 @@ def test_get_short_path_grows_the_buffer_for_a_long_alias(
 
     result = envmod._get_short_path(Path("C:\\short"))
 
-    assert result == Path(LONG_ALIAS)
+    assert result == Path(LONG_ALIAS), "a grown buffer must return the long alias"
     assert api.failed_sizes == [260], "the first buffer must be reported short"
 
 
@@ -89,7 +93,7 @@ def test_get_short_path_follows_repeated_growth(
 
     result = envmod._get_short_path(Path("C:\\short"))
 
-    assert result == Path("C:\\SHORT~1")
+    assert result == Path("C:\\SHORT~1"), "the short alias must be returned"
     assert api.failed_sizes == [260, 301, 401], (
         "every reported size must lead to a strictly larger buffer"
     )
@@ -102,7 +106,9 @@ def test_get_short_path_treats_absent_aliases_as_unavailable(
     """The documented non-fatal error codes fall back to the original path."""
     api = install_windows_path_api(monkeypatch, alias=None, error_code=error_code)
 
-    assert envmod._get_short_path(Path("C:\\Projects\\Example")) is None
+    assert envmod._get_short_path(Path("C:\\Projects\\Example")) is None, (
+        "a missing alias must resolve to None"
+    )
     assert api.use_last_error is True, "the error code must be captured"
 
 
@@ -115,7 +121,9 @@ def test_get_short_path_raises_for_other_errors(
     with pytest.raises(OSError, match=r"^Win32 error 5$") as excinfo:
         envmod._get_short_path(Path("C:\\Projects\\Example"))
 
-    assert str(excinfo.value) == "Win32 error 5"
+    assert str(excinfo.value) == "Win32 error 5", (
+        "the system message must name the Win32 error"
+    )
 
 
 def test_maybe_shorten_windows_path_selects_the_alias(
@@ -126,7 +134,9 @@ def test_maybe_shorten_windows_path_selects_the_alias(
     monkeypatch.setattr(envmod, "_MAX_PATH_THRESHOLD", 1)
     original = Path("C:\\long-directory-name")
 
-    assert envmod._maybe_shorten_windows_path(original) == Path("C:\\SHORT~1")
+    assert envmod._maybe_shorten_windows_path(original) == Path("C:\\SHORT~1"), (
+        "a long path must adopt the alias"
+    )
 
 
 def test_maybe_shorten_windows_path_falls_back_on_error_two(
@@ -137,7 +147,9 @@ def test_maybe_shorten_windows_path_falls_back_on_error_two(
     monkeypatch.setattr(envmod, "_MAX_PATH_THRESHOLD", 1)
     original = Path("C:\\long-directory-name")
 
-    assert envmod._maybe_shorten_windows_path(original) == original
+    assert envmod._maybe_shorten_windows_path(original) == original, (
+        "an absent alias must keep the original path"
+    )
 
 
 def test_maybe_shorten_windows_path_propagates_other_errors(
@@ -220,7 +232,9 @@ def test_ensure_windows_pathext_adds_cmd_with_exact_ordering(
     expected: str,
 ) -> None:
     """``.CMD`` is present without reordering or duplicating existing entries."""
-    assert _pathext_after_ensure(monkeypatch, snapshot) == expected
+    assert _pathext_after_ensure(monkeypatch, snapshot) == expected, (
+        "the exact PATHEXT ordering must be preserved"
+    )
 
 
 def test_ensure_windows_pathext_uses_the_snapshot_not_the_live_value(
@@ -234,8 +248,10 @@ def test_ensure_windows_pathext_uses_the_snapshot_not_the_live_value(
 
     envmod._ensure_windows_pathext(snapshot)
 
-    assert os.environ["PATHEXT"] == expected
-    assert snapshot == {"PATHEXT": ".OLD"}
+    assert os.environ["PATHEXT"] == expected, (
+        "the snapshot value must replace the live value"
+    )
+    assert snapshot == {"PATHEXT": ".OLD"}, "the snapshot must not be mutated"
 
 
 def test_ensure_windows_pathext_is_idempotent(
@@ -246,7 +262,9 @@ def test_ensure_windows_pathext_is_idempotent(
     first = _pathext_after_ensure(monkeypatch, snapshot)
     second = _pathext_after_ensure(monkeypatch, snapshot)
 
-    assert first == second == os.pathsep.join([".COM", ".CMD"])
+    assert first == second == os.pathsep.join([".COM", ".CMD"]), (
+        "repeated calls must be idempotent"
+    )
 
 
 def test_ensure_windows_pathext_is_a_noop_off_windows(
@@ -258,7 +276,11 @@ def test_ensure_windows_pathext_is_a_noop_off_windows(
 
     envmod._ensure_windows_pathext({"PATHEXT": ".SNAP"})
 
-    assert os.environ["PATHEXT"] == ".KEEP"
+    assert os.environ["PATHEXT"] == ".KEEP", (
+        "an off-Windows call must not touch an existing value"
+    )
     monkeypatch.delenv("PATHEXT")
     envmod._ensure_windows_pathext({})
-    assert "PATHEXT" not in os.environ
+    assert "PATHEXT" not in os.environ, (
+        "an off-Windows call must not create the variable"
+    )

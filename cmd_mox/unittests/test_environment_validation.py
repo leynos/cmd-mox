@@ -15,7 +15,9 @@ def test_validate_env_attr_accepts_an_existing_directory(tmp_path: Path) -> None
     manager = EnvironmentManager()
     manager.shim_dir = tmp_path
 
-    assert validate_env_attr(manager, "shim_dir") is None
+    assert validate_env_attr(manager, "shim_dir") is None, (
+        "an existing directory must validate"
+    )
 
 
 def test_validate_env_attr_reports_a_missing_directory() -> None:
@@ -25,7 +27,7 @@ def test_validate_env_attr_reports_a_missing_directory() -> None:
 
     assert validate_env_attr(manager, "shim_dir") == (
         "Replay shim directory is missing"
-    )
+    ), "an unset shim directory must report its label"
 
 
 def test_validate_env_attr_reports_a_nonexistent_directory(
@@ -37,7 +39,7 @@ def test_validate_env_attr_reports_a_nonexistent_directory(
 
     assert validate_env_attr(manager, "shim_dir") == (
         f"Replay shim directory does not exist: {manager.shim_dir}"
-    )
+    ), "a missing directory must report its path"
 
 
 def test_validate_env_attr_reports_a_non_directory(tmp_path: Path) -> None:
@@ -49,7 +51,7 @@ def test_validate_env_attr_reports_a_non_directory(tmp_path: Path) -> None:
 
     assert validate_env_attr(manager, "shim_dir") == (
         f"Replay shim directory is not a directory: {file_path}"
-    )
+    ), "a file must be rejected as a shim directory"
 
 
 def test_validate_env_attr_reports_a_missing_socket(tmp_path: Path) -> None:
@@ -59,10 +61,12 @@ def test_validate_env_attr_reports_a_missing_socket(tmp_path: Path) -> None:
 
     assert validate_env_attr(manager, "socket_path") == (
         "Replay socket path is missing"
-    )
+    ), "an unset socket path must report its label"
 
     manager.socket_path = tmp_path / "does-not-exist.sock"
-    assert validate_env_attr(manager, "socket_path") is None
+    assert validate_env_attr(manager, "socket_path") is None, (
+        "a socket path need not exist"
+    )
 
 
 class _ManagerWithExtraAttribute(EnvironmentManager):
@@ -77,8 +81,10 @@ def test_validate_env_attr_formats_an_unknown_attribute(
     """An unknown attribute gets a spaced label and a missing-value error."""
     assert validate_env_attr(EnvironmentManager(), "mystery_attr") == (
         "Replay mystery attr is missing"
-    )
+    ), "an unknown attribute must have a spaced label"
 
     manager = _ManagerWithExtraAttribute()
     manager.extra_attr = str(tmp_path / "absent" / "value")
-    assert validate_env_attr(manager, "extra_attr") is None
+    assert validate_env_attr(manager, "extra_attr") is None, (
+        "a set unknown attribute must validate"
+    )
