@@ -262,7 +262,10 @@ for further configuration.
 
 Early iterations of the library exposed distinct `StubCommand`, `MockCommand`
 and `SpyCommand` classes. These have since been unified into a single
-`CommandDouble` implementation tagged with a `kind` attribute. The factories
+`CommandDouble` implementation tagged with a `kind` attribute. CmdMox
+0.3.0-beta2 removed the beta1 compatibility aliases outright, without a
+deprecation window, as decided by issues #404 and #448; code should import
+`CommandDouble` and compare `double.kind` with `DoubleKind`. The factories
 `mox.stub()`, `mox.mock()` and `mox.spy()` still exist for ergonomics but
 internally return `CommandDouble` instances. Each double tracks invocations so
 verification can assert on call counts and order. Mocks and spies record calls

@@ -46,6 +46,28 @@ when a body or call-stage failure already exists and controller cleanup
 succeeds, preserving the original failure. Cleanup errors remain visible as
 teardown failures.
 
+## Lazy package exports
+
+`cmd_mox.__getattr__` keeps optional dependencies out of package import. The
+`cmd_mox_fixture` attribute resolves through
+`cmd_mox._lazy_exports.load_cmd_mox_fixture()`, which imports
+`cmd_mox.pytest_plugin` on first access and raises `RuntimeError`, with the
+original `ModuleNotFoundError` as its cause, when pytest is unavailable. The
+package caches the callable in its own namespace after the first access.
+
+Any other attribute that is not defined in `cmd_mox` is resolved as a submodule
+import (`cmd_mox.<name>`), cached on success, and reported as `AttributeError`
+when no such submodule or dependency exists. Unknown names must not acquire an
+alias or a warning-only fallback.
+
+`cmd_mox.response_policy` is the only import location for `ResponseStrategy`,
+`apply_expectation_env`, and `select_response_strategy`.
+`cmd_mox.response_strategy` executes their outcome and does not re-export them.
+
+CmdMox 0.3.0-beta2 removes `StubCommand`, `MockCommand`, and `SpyCommand`
+without a compatibility window, per issues #404 and #448. Use `CommandDouble`
+and compare `double.kind` with `DoubleKind`.
+
 ## Fail-fast mock rejection
 
 `CmdMox(fail_fast=True)` answers a mock call that definitely cannot match its
@@ -1367,11 +1389,14 @@ bounded `JSONParseError`; callers translate that into a fixed parse rejection
 rather than letting `ValueError` or `RecursionError` escape.
 
 `cmd_mox.response_policy` merges `with_env()` overrides into `Invocation.env`
-before the handler runs, and validates expectation environments.
+before the handler runs, and validates expectation environments. It is the only
+import location for `ResponseStrategy`, `apply_expectation_env`, and
+`select_response_strategy`.
 `cmd_mox.response_strategy.execute_handler(double, invocation)` runs the
-handler without accepting overrides and without modifying `os.environ`. The
-controller then calls `finalize_response_env(response, overrides)` to merge the
-overrides into the response environment.
+handler without accepting overrides and without modifying `os.environ`; the
+strategy module no longer re-exports the policy names. The controller then calls
+`finalize_response_env(response, overrides)` to merge the overrides into the
+response environment.
 
 #### Handler execution boundary
 
