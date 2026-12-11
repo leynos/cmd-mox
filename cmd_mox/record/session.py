@@ -157,16 +157,27 @@ class RecordingSession:
             return True
         return command.lower() in self._command_filter
 
-    def _merge_applied_rules(self, rules: cabc.Iterable[ScrubbingRule]) -> None:
-        """Copy *rules* into the session, keeping only first occurrences.
+    def _merge_applied_rules(
+        self, rules: cabc.Iterable[ScrubbingRule]
+    ) -> list[ScrubbingRule]:
+        """Return *rules* merged into a copy of the current rule list.
 
-        The caller must hold ``self._lock`` so a rule and the recording that
-        reported it are merged in one critical section.
+        The caller must hold ``self._lock`` and commit the returned list only
+        after iteration completes.  Building a local list first means a rule
+        sequence that raises mid-iteration leaves the session unchanged.
+
+        Returns
+        -------
+        list[ScrubbingRule]
+            The current rules in order, followed by first-seen reported rules
+            that are not already present.
         """
+        merged = list(self._applied_rules)
         for rule in rules:
             copied = dc.replace(rule, applied_to=list(rule.applied_to))
-            if copied not in self._applied_rules:
-                self._applied_rules.append(copied)
+            if copied not in merged:
+                merged.append(copied)
+        return merged
 
     def record(
         self,
@@ -205,9 +216,10 @@ class RecordingSession:
         :class:`~cmd_mox.record.scrubber.RuleReportingScrubber` reports the
         rules it applied to this recording.  The session copies and merges
         those rules, deduplicated by value in first-seen order, in the same
-        critical section that appends the recording.  A scrubber failure, or
-        a ``finalize()`` that wins the race, stores neither the recording nor
-        its rules.
+        critical section that appends the recording.  The reported sequence
+        is materialized before either collection changes.  A scrubber
+        failure, an iterator failure, or a ``finalize()`` that wins the race
+        stores neither the recording nor its rules.
 
         """  # ruff: ignore[docstring-extraneous-exception] - _validate_record_preconditions propagates these caller-visible failures.
         # Build under _lock so a concurrent finalize() cannot snapshot
@@ -254,9 +266,12 @@ class RecordingSession:
             if self._finalized:
                 msg = "Cannot record after the session has been finalized"
                 raise LifecycleError(msg)
+            # Materialize and copy every reported rule before changing either
+            # collection, so a failing iterator rejects the whole recording.
+            merged_rules = self._merge_applied_rules(reported_rules)
             recording = dc.replace(recording, sequence=len(self._recordings))
             self._recordings.append(recording)
-            self._merge_applied_rules(reported_rules)
+            self._applied_rules = merged_rules
 
     def finalize(self) -> FixtureFile:
         """Finalize the session and persist the fixture to disk.

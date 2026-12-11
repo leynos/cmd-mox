@@ -192,7 +192,9 @@ class RuleReportingScrubber(Scrubber, typ.Protocol):
     Rules are merged in report order and deduplicated by value equality,
     keeping the first occurrence.  The session copies each rule and its
     ``applied_to`` list before storing it, so mutating the reported objects
-    afterwards cannot change the persisted fixture.
+    afterwards cannot change the persisted fixture.  The sequence is
+    materialized before the recording is committed, so an iterator that
+    raises part-way discards both the recording and every rule.
 
     Do not call back into the same session from this method.  A call to
     ``record()`` re-enters this method and can recurse without bound, and a
