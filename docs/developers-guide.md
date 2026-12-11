@@ -59,7 +59,9 @@ Any other attribute that is not defined in `cmd_mox` is resolved as a submodule
 import (`cmd_mox.<name>`) and cached on success. A missing requested submodule
 raises `AttributeError`; a dependency missing from inside an importable
 submodule propagates `ModuleNotFoundError`. Unknown names must not acquire an
-alias or a warning-only fallback.
+alias or a warning-only fallback. `tests/test_lazy_exports.py` pins this
+contract with a Hypothesis property over unknown identifiers and a parametrized
+check over every real submodule.
 
 `cmd_mox.response_policy` is the only import location for `ResponseStrategy`,
 `apply_expectation_env`, and `select_response_strategy`.
