@@ -778,17 +778,22 @@ should hold for every generated input.
 
 `InvocationMatcher` is a stateless selector: `matches()` is a pure predicate,
 and `find_match()` ranks only the `(original_index, recording)` candidates its
-caller supplies. `ReplaySession.match()` owns consumption. Under its lock it
-filters out recorded indices already in `_consumed`, passes the remaining
-candidates in fixture order, and marks the returned original index as consumed
-before building the response. The matcher therefore never reads or mutates
-consumption state, and the session keeps fixture-list indices for response
-lookup and verification.
+caller supplies. `find_match(invocation, candidates)` returns the supplied
+original index of the best candidate, or `None` when no candidate is
+compatible. `ReplaySession.match()` owns consumption. Under its lock it filters
+out recorded indices already in `_consumed`, passes the remaining candidates in
+fixture order, and marks the returned original index as consumed before
+building the response. The matcher therefore never reads or mutates consumption
+state, and the session keeps fixture-list indices for response lookup and
+verification.
 
 The ranking key is `(stdin_match, matching_env_pairs, env_subset_size)`, then
 the lower `sequence` value, then the first candidate encountered. Because the
 session supplies candidates in fixture order, its exact ties resolve to the
-earlier remaining fixture-list position.
+earlier remaining fixture-list position. See the design document's
+[matcher description](python-native-command-mocking-design.md#955-invocationmatcher)
+and
+[decision rationale](python-native-command-mocking-design.md#91013-invocationmatcher-extraction-and-best-fit-scoring).
 
 ### Replay properties, oracles, and mutants
 
