@@ -134,8 +134,17 @@ from cmd_mox.ipc import retry_with_backoff
 
 ### After
 
-Use `RetryConfig` with `invoke_server` or `report_passthrough_result`; the
-retry loop is an implementation detail of the client.
+```python
+from cmd_mox.ipc import RetryConfig, invoke_server
+
+response = invoke_server(
+    invocation,
+    timeout=5.0,
+    retry_config=RetryConfig(attempts=3),
+)
+```
+
+The retry loop is an implementation detail of the client.
 
 ## What does not need to change
 

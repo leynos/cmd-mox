@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 
 from cmd_mox.ipc import client as client_module
+from cmd_mox.ipc._retry import _MIN_RETRY_SLEEP
 from cmd_mox.ipc.client import (
     RetryConfig,
     _calculate_retry_delay,
@@ -82,8 +83,11 @@ def test_retry_config_accepts_positional_fields() -> None:
 
 
 def test_calculate_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Retry delay scales linearly and applies jitter bounds."""
+    """Retry delay scales linearly, applies jitter, and never drops below the floor."""
     assert _calculate_retry_delay(1, 0.1, 0.0) == pytest.approx(0.2)
+    assert _calculate_retry_delay(0, 0.0, 0.0) == _MIN_RETRY_SLEEP, (
+        "a zero backoff did not use the minimum retry sleep"
+    )
     fake_random = types.SimpleNamespace(uniform=mock.Mock(return_value=1.25))
     monkeypatch.setattr(client_module, "random", fake_random)
 

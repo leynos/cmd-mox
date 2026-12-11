@@ -1190,13 +1190,13 @@ timeout, once per request. The retry helpers are private:
 zero or tiny backoff still yields a real wait; `_RetryStrategy` supplies the
 per-attempt failure hook, the predicate that can narrow which failures are
 retried, and the sleep callable that tests replace; `_retry_with_backoff` runs
-the attempt callable until it returns and re-raises the last exception
-unchanged once the attempt limit is reached, so callers can still catch the
+the attempt callable until it returns. Once the attempt limit is reached, the
+final failure re-raises at once rather than sleeping once more, and it is the
+operation's own exception rather than a wrapper, so callers can still catch the
 specific error. The client binds `cmd_mox.ipc.client.random.uniform` into those
 helpers, so tests replace that module attribute rather than the process-wide
-`random` module. Exhaustion costs no extra delay: the final failure re-raises
-at once rather than sleeping once more, and the error is the operation's own
-exception rather than a wrapper. Neither client re-implements the retry loop.
+`random` module. The Unix socket client and the named-pipe client both call
+this helper rather than re-implementing the retry loop.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader
