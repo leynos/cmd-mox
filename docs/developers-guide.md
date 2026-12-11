@@ -98,7 +98,9 @@ for a fixture request, a `CmdMox` manager, and an exit spy, and
 `assert_teardown_sections` and `assert_lifecycle_calls` share the assertions
 those tests repeat. The helper keeps the manager test modules inside the
 module-size ceiling and gives every test one faithful stand-in for the objects
-pytest supplies at runtime.
+pytest supplies at runtime. The root `conftest.py` provides a `make_manager`
+factory that installs these stubs at the `CmdMox` seam, so a test can build a
+manager and assert its lifecycle decisions without starting a controller.
 
 The design rationale, including why fail-fast remains opt-in, is recorded in
 [the detailed design](python-native-command-mocking-design.md#91016-opt-in-fail-fast-handling-for-mismatched-mock-calls-2026-11-12).

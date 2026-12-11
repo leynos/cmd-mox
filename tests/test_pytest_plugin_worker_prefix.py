@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import dataclasses as dc
 import os
+import string
 import typing as typ
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from cmd_mox import pytest_plugin
 from cmd_mox.environment import EnvironmentManager
@@ -191,4 +194,22 @@ def test_sanitize_worker_id_collapses_disallowed_runs(
     """Sanitisation replaces each disallowed run with one dash."""
     assert pytest_plugin._sanitize_worker_id(value) == expected, (
         "sanitisation must preserve only filesystem-safe characters"
+    )
+
+
+_ALLOWED_WORKER_CHARS: typ.Final[frozenset[str]] = frozenset(
+    string.ascii_letters + string.digits + "_.-"
+)
+
+
+@given(st.text())
+def test_sanitize_worker_id_is_safe_and_idempotent(value: str) -> None:
+    """Sanitised identifiers use only safe characters and stabilise."""
+    sanitized = pytest_plugin._sanitize_worker_id(value)
+
+    assert set(sanitized) <= _ALLOWED_WORKER_CHARS, (
+        "sanitisation must leave only filesystem-safe characters"
+    )
+    assert pytest_plugin._sanitize_worker_id(sanitized) == sanitized, (
+        "sanitising an already sanitised identifier must be a no-op"
     )
