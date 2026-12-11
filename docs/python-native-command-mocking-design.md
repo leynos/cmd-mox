@@ -2652,8 +2652,9 @@ sequenceDiagram
 
     TestCode->>CommandDouble: invoke via shim
     CommandDouble->>ReplaySession: match(invocation)
-    ReplaySession->>InvocationMatcher: find_match(invocation, recordings, consumed)
-    InvocationMatcher-->>ReplaySession: index or None
+    ReplaySession->>ReplaySession: candidates = unconsumed indexed recordings
+    ReplaySession->>InvocationMatcher: find_match(invocation, candidates)
+    InvocationMatcher-->>ReplaySession: original index or None
     alt match found
         ReplaySession->>ReplaySession: mark_recording_consumed(index)
         ReplaySession-->>CommandDouble: recorded_response
@@ -3088,7 +3089,9 @@ classDiagram
     class InvocationMatcher {
         - bool strict
         + matches(invocation: Invocation, recording: RecordedInvocation) bool
-        + find_match(invocation: Invocation, recordings: list, consumed: set) int | None
+        + find_match(invocation: Invocation, candidates: Iterable~tuple~) int | None
+        - _stdin_matches(invocation: Invocation, recording: RecordedInvocation) bool
+        - _matching_env_pairs(invocation: Invocation, recording: RecordedInvocation) int
         - _env_match_stats(invocation: Invocation, recording: RecordedInvocation) tuple
     }
 ```
@@ -3119,6 +3122,11 @@ identical stats, the one with the lower `sequence` value wins; when the
 3. Size of env_subset (higher indicates more specificity)
 4. Lower recording `sequence` value (tie-breaker)
 5. Earlier position in the recordings list (final tie-break)
+
+`find_match()` ranks only the candidates its caller supplies: `ReplaySession`
+omits already-consumed recordings and passes the remaining
+`(original_index, recording)` pairs, so selection itself holds no consumption
+state and returns the caller's original index unchanged.
 
 #### 9.5.6 Record Module Class Relationships
 
@@ -3983,6 +3991,10 @@ invocation `env`, but extra keys in the live environment are allowed.
 lexicographic stats tuple `(stdin_match, matching_env_pairs, env_subset_size)`
 to rank candidates, with lower `sequence` as an explicit tie-breaker, to select
 the most appropriate recording when multiple candidates qualify.
+
+`ReplaySession` owns consumption: it filters out already-consumed indices and
+passes the remaining `(original_index, recording)` candidates to
+`find_match()`, which ranks them without any knowledge of consumption state.
 
 **Rationale:**
 
