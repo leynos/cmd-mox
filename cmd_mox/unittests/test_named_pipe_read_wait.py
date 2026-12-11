@@ -15,7 +15,7 @@ if typ.TYPE_CHECKING:
 
 import pytest
 
-from cmd_mox.ipc import _deadline
+from cmd_mox.ipc import deadline
 from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
 from cmd_mox.ipc.windows import ERROR_IO_PENDING
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
@@ -129,8 +129,8 @@ def test_a_capped_read_wait_rechecks_the_deadline_before_cancelling(
     assert data == b"hi", "the capped wait did not keep waiting for the read"
     assert status != ERROR_IO_PENDING, "the completed read still reported a status"
     assert [wait[2] for wait in event_fake.waits] == [
-        _deadline.MAX_FINITE_WAIT_MS,
-        _deadline.MAX_FINITE_WAIT_MS,
+        deadline.MAX_FINITE_WAIT_MS,
+        deadline.MAX_FINITE_WAIT_MS,
     ], "the capped slices did not use the largest finite wait"
     assert not file_fake.cancelled, "the read was cancelled with budget remaining"
 

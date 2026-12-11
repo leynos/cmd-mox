@@ -14,7 +14,6 @@ import pytest
 
 from cmd_mox import _path_utils as path_utils
 from cmd_mox.domain import Invocation, PassthroughResult, Response
-from cmd_mox.ipc import TimeoutConfig
 from cmd_mox.ipc.named_pipe import (
     CallbackNamedPipeServer,
     NamedPipeServer,
@@ -263,21 +262,40 @@ def test_stop_backend_forwards_the_server_timeout_to_the_join(
 
 @pytest.mark.usefixtures("windows_platform")
 @pytest.mark.parametrize(
-    "timeouts",
-    [None, TimeoutConfig(timeout=2.0, accept_timeout=0.25)],
+    ("timeout", "accept_timeout"),
+    [(5.0, None), (2.0, 0.25)],
     ids=["default-timeouts", "explicit-timeouts"],
 )
 def test_callback_named_pipe_server_wires_handlers(
-    tmp_path: pathlib.Path, timeouts: TimeoutConfig | None
+    tmp_path: pathlib.Path, timeout: float, accept_timeout: float | None
 ) -> None:
-    """The callback variant forwards handlers and timeout configuration."""
-    expected = timeouts or TimeoutConfig()
+    """The callback variant forwards handlers and timeout keywords."""
     server = CallbackNamedPipeServer(
-        tmp_path / "ipc.sock", _echo, _ack, timeouts=timeouts
+        tmp_path / "ipc.sock",
+        _echo,
+        _ack,
+        timeout=timeout,
+        accept_timeout=accept_timeout,
     )
 
     invocation = Invocation(command="whoami", args=[], stdin="", env={})
     result = PassthroughResult(invocation_id="id", stdout="", stderr="", exit_code=0)
     assert server.handle_invocation(invocation).stdout == "whoami", "handler not wired"
     assert server.handle_passthrough_result(result).stdout == "ack", "no passthrough"
-    assert server.timeout == expected.timeout, "timeout was not forwarded"
+    assert server.timeout == timeout, "timeout was not forwarded"
+
+
+def test_callback_named_pipe_server_checks_the_platform_before_timeouts(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Windows-only guard wins over timeout validation on POSIX."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
+
+    with pytest.raises(RuntimeError, match="only available on Windows"):
+        CallbackNamedPipeServer(
+            tmp_path / "ipc.sock",
+            _echo,
+            _ack,
+            timeout=0.0,
+            accept_timeout=0.0,
+        )
