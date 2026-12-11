@@ -19,14 +19,14 @@ from cmd_mox.errors import LifecycleError
 
 from .env_filter import filter_env_subset
 from .fixture import FixtureFile, FixtureMetadata, RecordedInvocation
-from .scrubber import RuleReportingScrubber
+from .scrubber import RuleReportingScrubber, ScrubbingRule
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from cmd_mox.ipc import Invocation, Response
 
-    from .scrubber import Scrubber, ScrubbingRule
+    from .scrubber import Scrubber
 
 
 def _normalize_command_filter(command_filter: str | list[str] | None) -> list[str]:
@@ -159,8 +159,23 @@ class RecordingSession:
 
     @staticmethod
     def _copy_rule(rule: ScrubbingRule) -> ScrubbingRule:
-        """Return a copy of *rule* with an independent ``applied_to`` list."""
-        return dc.replace(rule, applied_to=list(rule.applied_to))
+        """Return a plain copy of *rule* with an independent ``applied_to`` list.
+
+        Constructing the base type rather than using :func:`dataclasses.replace`
+        keeps a reported subclass's ``__post_init__`` and ``__eq__`` from
+        running under the session lock during a later copy or deduplication.
+
+        Returns
+        -------
+        ScrubbingRule
+            A base-class rule carrying the same field values.
+        """
+        return ScrubbingRule(
+            pattern=rule.pattern,
+            replacement=rule.replacement,
+            applied_to=list(rule.applied_to),
+            description=rule.description,
+        )
 
     def _merge_applied_rules(
         self, rules: cabc.Iterable[ScrubbingRule]
@@ -269,13 +284,14 @@ class RecordingSession:
         -----
         A scrubber satisfying
         :class:`~cmd_mox.record.scrubber.RuleReportingScrubber` reports the
-        rules it applied to this recording.  The session materializes and
-        copies the reported sequence outside its state lock, so iteration may
-        call back into the session without deadlocking.  It then merges the
-        copied rules, deduplicated by value in first-seen order, in the same
-        critical section that appends the recording.  A scrubber failure, an
-        iterator failure, or a ``finalize()`` that wins the race stores
-        neither the recording nor its rules.
+        rules it applied to this recording.  The session materializes the
+        reported sequence and normalizes each rule to a plain ``ScrubbingRule``
+        outside its state lock, so iteration and subclass hooks may call back
+        into the session without deadlocking.  It then merges the copied
+        rules, deduplicated by value in first-seen order, in the same critical
+        section that appends the recording.  A scrubber failure, an iterator
+        failure, or a ``finalize()`` that wins the race stores neither the
+        recording nor its rules.
 
         """  # ruff: ignore[docstring-extraneous-exception] - _validate_record_preconditions propagates these caller-visible failures.
         # Build under _lock so a concurrent finalize() cannot snapshot

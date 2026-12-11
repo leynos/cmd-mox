@@ -1294,10 +1294,13 @@ replayer.verify_all_consumed()  # passes: allow_unmatched tolerates the unused "
 - A session may be shared between threads. Concurrent `finalize()` calls write
   one fixture and return the same object. Scrubbers run outside the session's
   lock and must be thread-safe when the session is shared. A scrubber that
-  raises discards that recording. A rule-reporting scrubber must not call back
-  into the same session: re-entering `record()` recurses through the scrubber.
-  Rules it reports are saved in `scrubbing_rules`, deduplicated by value in
-  first-seen order.
+  raises discards that recording. A rule-reporting scrubber must not call
+  `record()` on the same session, either from `scrub_with_rules()` or while
+  iterating the rules it returns: that re-enters the scrubber and can recurse
+  without bound. Other calls, such as `start()`, are safe because rule
+  iteration happens outside the lock; `finalize()` from either place rejects
+  the pending recording. Rules it reports are saved in `scrubbing_rules`,
+  deduplicated by value in first-seen order.
 - `ReplaySession(fixture_path, *, strict_matching=True, allow_unmatched=False)`
   needs `load()` before `match()` or `verify_all_consumed()`, and `load()` may
   be called once; both misuses raise `LifecycleError`. `match()` returns a
