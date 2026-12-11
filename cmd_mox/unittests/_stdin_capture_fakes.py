@@ -17,6 +17,7 @@ from cmd_mox._stdin_system import (
     WindowsStdinSystem,
     _create_stdin_poller,
 )
+from cmd_mox.unittests._shim_test_support import _BufferedInput
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -286,14 +287,16 @@ class _ScriptedChunks:
         return self.chunks[index]
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class _ScriptedBufferedInput:
+class _ScriptedBufferedInput(_BufferedInput):
     """Buffered reader replaying data, empty results and captured exceptions."""
 
-    chunks: list[bytes | BaseException | None]
-    sizes: list[int] = dataclasses.field(default_factory=list)
+    def __init__(self, chunks: cabc.Iterable[bytes | BaseException | None]) -> None:
+        """Queue scripted results and start with no recorded calls."""
+        super().__init__([])
+        self.chunks = list(chunks)
+        self.sizes: list[int] = []
 
-    def read1(self, size: int) -> bytes | None:
+    def read1(self, _size: int) -> bytes | None:
         """Return the next scripted result, or raise the scripted exception.
 
         An exception stored in the script is raised verbatim, so a test can
@@ -310,7 +313,8 @@ class _ScriptedBufferedInput:
             When the reader asks for a result after the script is exhausted.
         """
         index = len(self.sizes)
-        self.sizes.append(size)
+        self.sizes.append(_size)
+        self.read_calls += 1
         if index >= len(self.chunks):
             msg = f"read {index + 1} times past {len(self.chunks)} scripted results"
             raise _ReadPastEofError(msg)
