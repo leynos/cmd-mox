@@ -6,6 +6,7 @@ import os
 import socketserver
 import subprocess
 import typing as typ
+from pathlib import Path
 
 import pytest
 
@@ -19,6 +20,25 @@ if typ.TYPE_CHECKING:
 
 class _StubUnixStreamServer(socketserver.BaseServer):
     """Stand-in Unix server base for socket-free backend tests."""
+
+
+@pytest.fixture
+def mutmut_pytester_config(pytester: pytest.Pytester) -> None:
+    """Supply the mutmut source path a nested subprocess imports.
+
+    Mutmut rewrites every mutated module to read its configuration when the
+    module is imported, and that reader looks only at the process working
+    directory. A pytester subprocess runs from its temporary project, where
+    no pyproject.toml exists, so name the mutable source path beside it.
+    Pytest ignores the ``[mutmut]`` section of setup.cfg.
+    """
+    if "MUTANT_UNDER_TEST" not in os.environ:
+        return
+    package_root = Path(__file__).resolve().parents[2]
+    (pytester.path / "setup.cfg").write_text(
+        f"[mutmut]\nsource_paths = {package_root / 'cmd_mox'}\n",
+        encoding="utf-8",
+    )
 
 
 @pytest.fixture

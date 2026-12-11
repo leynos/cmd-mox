@@ -272,6 +272,7 @@ def test_call_hook_does_not_warn_on_ordinary_test_failure(
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
     isolated_pytester_config_args: cabc.Callable[[Path], tuple[str, ...]],
+    mutmut_pytester_config: None,
 ) -> None:
     """Ordinary assertion failures must not escape hook-wrapper teardown."""
     monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
@@ -323,6 +324,7 @@ def test_call_hook_preserves_body_exception_during_verification_failure(
     monkeypatch: pytest.MonkeyPatch,
     test_case: BodyExceptionTestCase,
     isolated_pytester_config_args: cabc.Callable[[Path], tuple[str, ...]],
+    mutmut_pytester_config: None,
 ) -> None:
     """Test-body interrupts and worker exits remain primary at teardown."""
     monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
