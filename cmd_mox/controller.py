@@ -2,72 +2,84 @@
 
 from __future__ import annotations
 
-import dataclasses as dc
-import enum
 import logging
-import os
 import threading
 import typing as typ
 from collections import deque
 from pathlib import Path
 
-from . import _diagnostic_format, _lifecycle_checks, _path_utils, verifiers
-from ._mock_rejection import RejectionLedger, rejection_response
+from . import _lifecycle_checks, _path_utils
+from ._controller_dispatch import Phase, _DispatchRuntime
+from ._controller_verification import _VerificationRuntime
+from ._mock_rejection import RejectionLedger
 from .command_runner import CommandRunner
 from .environment import EnvironmentManager
-from .errors import (
-    ExpectationConfigurationError,
-    LifecycleError,
-    MissingEnvironmentError,
-    UnexpectedCommandError,
-)
-from .ipc import (
-    CallbackIPCServer,
-    CallbackNamedPipeServer,
-    Invocation,
-    PassthroughResult,
-    Response,
-)
-from .passthrough import PassthroughConfig, PassthroughCoordinator
-from .response_policy import (
-    ResponseStrategy,
-    apply_expectation_env,
-    select_response_strategy,
-)
-from .response_strategy import (
-    default_response,
-    execute_handler,
-    finalize_response_env,
-)
+from .errors import ExpectationConfigurationError, MissingEnvironmentError
+from .ipc import CallbackIPCServer, CallbackNamedPipeServer
+from .passthrough import PassthroughCoordinator
 from .shimgen import create_shims, ensure_shim, validate_command_uniqueness
 from .test_doubles import CommandDouble, DoubleKind
-from .verifiers import CountVerifier, OrderVerifier, UnexpectedCommandVerifier
 
 if typ.TYPE_CHECKING:
     import types
 
     from .expectations import Expectation
+    from .ipc import Invocation
 
 logger = logging.getLogger(__name__)
 
 
-class _Unset:
-    """Sentinel marking an omitted dispatch double."""
+class CmdMox(_DispatchRuntime, _VerificationRuntime):
+    r"""Central orchestrator implementing the record-replay-verify lifecycle.
 
+    Declare doubles with :meth:`stub`, :meth:`mock`, and :meth:`spy`, start
+    answering calls with :meth:`replay`, then check what ran with
+    :meth:`verify`. Constructor options are documented on :meth:`__init__`.
 
-_UNSET = _Unset()
+    Attributes
+    ----------
+    environment : EnvironmentManager
+        Manager that prepares the shim directory, ``PATH``, and IPC
+        environment variables.
+    journal : collections.deque of Invocation
+        Live diagnostic record of completed calls, oldest first. It is cleared
+        when :meth:`replay` starts and bounded when ``max_journal_entries`` is
+        set. Verification keeps its own record, so the bound never weakens a
+        check.
+    phase : Phase
+        Current lifecycle phase: record, replay, or verify.
+    stubs : dict[str, CommandDouble]
+        Registered stubs keyed by command name. Each access returns a new
+        dictionary.
+    mocks : dict[str, CommandDouble]
+        Registered mocks keyed by command name. Each access returns a new
+        dictionary.
+    spies : dict[str, CommandDouble]
+        Registered spies keyed by command name. Each access returns a new
+        dictionary.
 
+    Examples
+    --------
+    Leaving the block verifies by default:
 
-class Phase(enum.StrEnum):
-    """Lifecycle phases for :class:`CmdMox`."""
+    >>> import shutil
+    >>> import subprocess
+    >>> with CmdMox() as mox:
+    ...     _ = mox.mock("git").with_args("status").returns(stdout="clean\n")
+    ...     mox.replay()
+    ...     result = subprocess.run(
+    ...         [shutil.which("git"), "status"],
+    ...         capture_output=True,
+    ...         text=True,
+    ...         stdin=subprocess.DEVNULL,
+    ...         check=True,
+    ...     )
+    >>> result.stdout
+    'clean\n'
 
-    RECORD = "RECORD"
-    REPLAY = "REPLAY"
-    VERIFY = "VERIFY"
-
-
-class CmdMox:
-    """Central orchestrator implementing the record-replay-verify lifecycle."""
+    Construct with ``verify_on_exit=False`` and call :meth:`verify` yourself
+    when the test needs to inspect a failure instead.
+    """
 
     # These keyword-only options form one cohesive public API; grouping them
     # into an options object would fragment every caller's construction site.
@@ -197,13 +209,6 @@ class CmdMox:
         return self._phase
 
     # ------------------------------------------------------------------
-    # Internal helper accessors
-    # ------------------------------------------------------------------
-    def _registered_commands(self) -> set[str]:
-        """Return the names of every registered double."""
-        return set(self._doubles)
-
-    # ------------------------------------------------------------------
     # Context manager protocol
     # ------------------------------------------------------------------
     def __enter__(self) -> CmdMox:
@@ -291,12 +296,30 @@ class CmdMox:
         A failed late registration removes the name it added, so the same
         command can be registered again after the underlying problem is fixed.
 
+        Parameters
+        ----------
+        name : str
+            Command name to register. Late registration during replay also
+            requires a safe command filename; see
+            :func:`cmd_mox.shimgen.ensure_shim`.
+
         Raises
         ------
         ValueError
             If *name* differs only by case from an already registered command
-            on Windows.
-        """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator raises this caller-visible failure
+            on Windows, or if late registration during replay supplies a name
+            that is not a safe command filename.
+        OSError
+            If late registration during replay cannot create the shim, for
+            example because the shim template is missing, permission is
+            denied, an unreadable launcher is found, or a foreign entry
+            occupies the shim path. This includes :class:`FileExistsError` and
+            :class:`cmd_mox.shim_health.ShimInspectionError`.
+        FileExistsError
+            If late registration during replay finds a foreign entry at the
+            shim path. It is listed separately from :class:`OSError` for
+            callers that distinguish the collision.
+        """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator and ensure_shim raise these caller-visible failures
         self._validate_command_registration(name)
         was_registered = name in self._commands
         self._commands.add(name)
@@ -322,368 +345,6 @@ class CmdMox:
         if self._phase is not Phase.REPLAY or shim_dir is None:
             return
         ensure_shim(Path(shim_dir), name)
-
-    def _get_double(self, command_name: str, kind: DoubleKind) -> CommandDouble:
-        """Return or create the double for *command_name*, rejecting kind changes."""
-        dbl = self._doubles.get(command_name)
-        if dbl is None:
-            dbl = CommandDouble(command_name, self, kind)
-            # Publish first so an invocation racing shim creation resolves.
-            self._doubles[command_name] = dbl
-            try:
-                self.register_command(command_name)
-            except BaseException:
-                self._doubles.pop(command_name, None)
-                raise
-        elif dbl.kind is not kind:
-            msg = (
-                f"{command_name!r} already registered as {dbl.kind}; "
-                f"cannot register as {kind}"
-            )
-            raise ValueError(msg)
-        return dbl
-
-    def stub(self, command_name: str) -> CommandDouble:
-        """Create or retrieve a stub for *command_name*.
-
-        Returns
-        -------
-        CommandDouble
-            The registered stub double.
-        """
-        return self._get_double(command_name, DoubleKind.STUB)
-
-    def mock(self, command_name: str) -> CommandDouble:
-        """Create or retrieve a mock for *command_name*.
-
-        Returns
-        -------
-        CommandDouble
-            The registered mock double.
-        """
-        return self._get_double(command_name, DoubleKind.MOCK)
-
-    def spy(self, command_name: str) -> CommandDouble:
-        """Create or retrieve a spy for *command_name*.
-
-        Returns
-        -------
-        CommandDouble
-            The registered spy double.
-        """
-        return self._get_double(command_name, DoubleKind.SPY)
-
-    def replay(self) -> None:
-        """Transition to replay mode and start the IPC server.
-
-        Calling :meth:`replay` while the context is entered and the
-        controller is already in :class:`Phase.REPLAY` is a no-op so
-        helpers can safely guard replay transitions without extra phase
-        checks.  If the context has been exited (e.g. via
-        ``verify_on_exit=False``) the call falls through to the normal
-        precondition checks and raises :class:`LifecycleError`.
-        """
-        if self._phase is Phase.REPLAY and self._entered:
-            logger.debug("replay() called while already in REPLAY phase; ignoring")
-            return
-        self._check_replay_preconditions()
-        try:
-            self._start_ipc_server()
-        except BaseException:
-            # Clean up before re-raising so callers see the original failure.
-            self._cleanup_after_replay_error()
-            raise
-        self._phase = Phase.REPLAY
-
-    def verify(self) -> None:
-        """Stop the server and finalise the verification phase."""
-        self._check_verify_preconditions()
-        try:
-            self._run_verifiers()
-        finally:
-            # Quiesce the IPC server first so in-flight passthrough
-            # completions cannot race with recording session finalization.
-            # Both finalizers must always run; surface the first error.
-            first_error: BaseException | None = None
-            try:
-                self._finalize_verification()
-            except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
-                first_error = exc
-            try:
-                self._finalize_recording_sessions()
-            except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
-                if first_error is None:
-                    first_error = exc
-            if first_error is not None:
-                raise first_error
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _invoke_handler_with_overrides(
-        double: CommandDouble,
-        invocation: Invocation,
-        overrides: dict[str, str],
-    ) -> Response:
-        """Run ``double``'s handler with prevalidated expectation overrides.
-
-        Returns
-        -------
-        Response
-            The handler response with *overrides* merged into its environment.
-        """
-        resp = execute_handler(double, invocation)
-        finalize_response_env(resp, overrides)
-        return resp
-
-    def _response_for_regular(
-        self,
-        double: CommandDouble,
-        invocation: Invocation,
-        overrides: dict[str, str] | None = None,
-    ) -> Response:
-        """Handle a non-passthrough invocation, honouring fail-fast rejection.
-
-        Returns
-        -------
-        Response
-            The handler response, or a failure response for a rejected call.
-        """
-        if self._fail_fast and double.kind is DoubleKind.MOCK:
-            reason = double.expectation.definite_mismatch_reason(invocation)
-            if reason is not None:
-                return self._reject_mock_invocation(double, invocation, reason)
-        applied_overrides = (
-            apply_expectation_env(double, invocation)
-            if overrides is None
-            else overrides
-        )
-        resp = self._invoke_handler_with_overrides(
-            double, invocation, applied_overrides
-        )
-        double.record_invocation(invocation)
-        return resp
-
-    def _reject_mock_invocation(
-        self, double: CommandDouble, invocation: Invocation, reason: str
-    ) -> Response:
-        """Answer a mismatched mock call with a redacted failure response.
-
-        The call is recorded for verification, but the handler is not run.
-
-        Returns
-        -------
-        Response
-            The failure response sent to the caller.
-        """
-        double.record_invocation(invocation)
-        self._rejections.record(double, invocation, reason)
-        safe_args = double.expectation.redacted_arguments(invocation.args)
-        return rejection_response(invocation, reason, safe_args=safe_args)
-
-    def _response_for_replay(
-        self, double: CommandDouble, invocation: Invocation
-    ) -> Response:
-        """Handle a replay-backed invocation before normal spy behaviour.
-
-        Returns
-        -------
-        Response
-            The matched fixture response, or the regular spy response when
-            strict matching is disabled.
-
-        Raises
-        ------
-        RuntimeError
-            If the double has no attached replay session.
-        UnexpectedCommandError
-            If strict matching is enabled and no recording matches.
-        """
-        replay_session = double.replay_session
-        if replay_session is None:
-            msg = "Replay response requested without an attached replay session"
-            raise RuntimeError(msg)
-
-        overrides = apply_expectation_env(double, invocation)
-
-        if matched := replay_session.match(invocation):
-            finalize_response_env(matched, overrides)
-            double.record_invocation(invocation)
-            return matched
-
-        if replay_session.strict_matching:
-            invocation_text = _diagnostic_format.format_invocation_text(invocation)
-            msg = f"No fixture recording matches: {invocation_text}"
-            raise UnexpectedCommandError(msg)
-
-        return self._response_for_regular(double, invocation, overrides)
-
-    def _resolve_response(
-        self, double: CommandDouble | None, invocation: Invocation
-    ) -> Response:
-        """Resolve the response for non-replay invocation paths.
-
-        Returns
-        -------
-        Response
-            The response produced by the selected strategy.
-
-        Raises
-        ------
-        RuntimeError
-            If the selected strategy has no dispatch branch.
-        """
-        if double is None:
-            return default_response(invocation)
-
-        strategy = select_response_strategy(double)
-        match strategy:
-            case ResponseStrategy.PASSTHROUGH:
-                return self._prepare_passthrough(double, invocation)
-            case ResponseStrategy.REGULAR:
-                return self._response_for_regular(double, invocation)
-            case _:
-                msg = f"Unhandled response strategy: {strategy}"
-                raise RuntimeError(msg)
-
-    def _make_response(
-        self,
-        invocation: Invocation,
-        double: CommandDouble | _Unset | None = _UNSET,
-    ) -> Response:
-        """Build the response for an invocation using the appropriate strategy."""
-        if isinstance(double, _Unset):
-            double = self._doubles.get(invocation.command)
-
-        if double is not None and double.replay_session is not None:
-            resp = self._response_for_replay(double, invocation)
-        else:
-            resp = self._resolve_response(double, invocation)
-
-        invocation.apply(resp)
-        return resp
-
-    def _needs_verification_record(self, double: CommandDouble | None) -> bool:
-        """Return whether verification must retain a completed call."""
-        if self._max_journal_entries is None:
-            return True
-        if double is None or double.kind is not DoubleKind.STUB:
-            return True
-        return double.expectation.ordered
-
-    def _register_order(self, expectation: Expectation) -> None:
-        """Mark *expectation* ordered, rejecting unrecoverable late ordering.
-
-        The history lock makes the flag change atomic with recording, so an
-        in-flight stub call is retained when ordering is applied concurrently.
-
-        Raises
-        ------
-        ExpectationConfigurationError
-            If a bounded journal already discarded calls to this command.
-        """
-        with self._history_lock:
-            if expectation.name in self._discarded_stub_calls:
-                msg = (
-                    f"Cannot mark {expectation.name!r} in_order() after its calls "
-                    "were discarded; configure ordering before the first call or "
-                    "construct the controller with max_journal_entries=None"
-                )
-                raise ExpectationConfigurationError(msg)
-            expectation.in_order()
-
-    def _record_completed_invocation(
-        self, invocation: Invocation, double: CommandDouble | None
-    ) -> None:
-        """Append a completed invocation to both records under one lock."""
-        snapshot = dc.replace(
-            invocation, args=list(invocation.args), env=dict(invocation.env)
-        )
-        with self._history_lock:
-            self.journal.append(invocation)
-            if self._needs_verification_record(double):
-                self._verification_log.append(snapshot)
-                self._verification_doubles.append(double)
-            else:
-                self._discarded_stub_calls.add(invocation.command)
-
-    def _handle_invocation(self, invocation: Invocation) -> Response:
-        """Record *invocation* and return the configured response."""
-        double = self._doubles.get(invocation.command)
-        resp = self._make_response(invocation, double)
-        if resp.passthrough is None:
-            self._record_completed_invocation(invocation, double)
-        return resp
-
-    def _prepare_passthrough(
-        self, double: CommandDouble, invocation: Invocation
-    ) -> Response:
-        """Record passthrough intent and return instructions for the shim."""
-        overrides = apply_expectation_env(double, invocation)
-        lookup_path = self.environment.original_environment.get(
-            "PATH", os.environ.get("PATH", "")
-        )
-        # Keep overrides and lookup_path separate; the shim merges them.
-        config = PassthroughConfig(
-            lookup_path=lookup_path,
-            timeout=self._runner.timeout,
-            extra_env=overrides or None,
-        )
-        return self._passthrough_coordinator.prepare_request(
-            double, invocation, config, expectation_env=overrides
-        )
-
-    def _handle_passthrough_result(self, result: PassthroughResult) -> Response:
-        """Finalize a passthrough invocation once the shim reports results."""
-        double, invocation, resp = self._passthrough_coordinator.finalize_result(result)
-        double.record_invocation(invocation)
-        self._record_completed_invocation(invocation, double)
-        self._passthrough_coordinator.mark_recorded(invocation.invocation_id)
-        return resp
-
-    def _require_phase(self, expected: Phase, action: str) -> None:
-        """Ensure we're in ``expected`` phase before executing ``action``.
-
-        Raises
-        ------
-        LifecycleError
-            If the controller is not in the *expected* phase.
-        """
-        if self._phase != expected:
-            msg = (
-                f"Cannot call {action}(): not in '{expected.name.lower()}' phase "
-                f"(current phase: {self._phase.name.lower()})"
-            )
-            raise LifecycleError(
-                _lifecycle_checks.append_lifecycle_hint(self._lifecycle_hint, msg)
-            )
-
-    def _require_replay_environment(self) -> None:
-        """Ensure the replay environment attributes the run depends on exist."""
-        _lifecycle_checks.require_env_attrs(self.environment, "shim_dir", "socket_path")
-
-    def _check_replay_preconditions(self) -> None:
-        """Validate state and environment before starting replay.
-
-        Raises
-        ------
-        LifecycleError
-            If the controller is not in the record phase or the context has not
-            been entered.
-        MissingEnvironmentError
-            If the shim directory or socket path is unavailable.
-        """  # ruff: ignore[docstring-extraneous-exception] - _require_replay_environment propagates this caller-visible failure.
-        self._require_phase(Phase.RECORD, "replay")
-        if not self._entered:
-            msg = (
-                "replay() called without entering context "
-                f"(current phase: {self._phase.name.lower()})"
-            )
-            raise LifecycleError(
-                _lifecycle_checks.append_lifecycle_hint(self._lifecycle_hint, msg)
-            )
-        self._require_replay_environment()
 
     def _start_ipc_server(self) -> None:
         """Prepare shims and launch the IPC server.
@@ -720,70 +381,273 @@ class CmdMox:
         )
         self._server.start()
 
+    def _get_double(self, command_name: str, kind: DoubleKind) -> CommandDouble:
+        """Return or create the double for *command_name*, rejecting kind changes."""
+        dbl = self._doubles.get(command_name)
+        if dbl is None:
+            dbl = CommandDouble(command_name, self, kind)
+            # Publish first so an invocation racing shim creation resolves.
+            self._doubles[command_name] = dbl
+            try:
+                self.register_command(command_name)
+            except BaseException:
+                self._doubles.pop(command_name, None)
+                raise
+        elif dbl.kind is not kind:
+            msg = (
+                f"{command_name!r} already registered as {dbl.kind}; "
+                f"cannot register as {kind}"
+            )
+            raise ValueError(msg)
+        return dbl
+
+    # The three factories share one contract shape by design; only the
+    # DoubleKind differs. Parallel docstrings help readers compare them, so the
+    # structural similarity is intentional.
+    # @codescene(disable:"Code Duplication") 2026-12-11
+    def stub(self, command_name: str) -> CommandDouble:
+        """Create or retrieve a stub for *command_name*.
+
+        Parameters
+        ----------
+        command_name : str
+            Name of the command to double. Registration constraints are
+            described on :meth:`register_command`.
+
+        Returns
+        -------
+        CommandDouble
+            The registered stub double.
+
+        Raises
+        ------
+        ValueError
+            If *command_name* is already registered as a different kind.
+            Registration failures from :meth:`register_command`, such as a
+            case-insensitive name collision on Windows, propagate unchanged.
+        OSError
+            If late registration during :class:`Phase.REPLAY` cannot create
+            the shim. See :meth:`register_command`.
+        FileExistsError
+            If late registration during :class:`Phase.REPLAY` finds a foreign
+            entry at the shim path. See :meth:`register_command`.
+        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
+        return self._get_double(command_name, DoubleKind.STUB)
+
+    def mock(self, command_name: str) -> CommandDouble:
+        """Create or retrieve a mock for *command_name*.
+
+        Parameters
+        ----------
+        command_name : str
+            Name of the command to double. Registration constraints are
+            described on :meth:`register_command`.
+
+        Returns
+        -------
+        CommandDouble
+            The registered mock double.
+
+        Raises
+        ------
+        ValueError
+            If *command_name* is already registered as a different kind.
+            Registration failures from :meth:`register_command`, such as a
+            case-insensitive name collision on Windows, propagate unchanged.
+        OSError
+            If late registration during :class:`Phase.REPLAY` cannot create
+            the shim. See :meth:`register_command`.
+        FileExistsError
+            If late registration during :class:`Phase.REPLAY` finds a foreign
+            entry at the shim path. See :meth:`register_command`.
+        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
+        return self._get_double(command_name, DoubleKind.MOCK)
+
+    def spy(self, command_name: str) -> CommandDouble:
+        """Create or retrieve a spy for *command_name*.
+
+        Parameters
+        ----------
+        command_name : str
+            Name of the command to double. Registration constraints are
+            described on :meth:`register_command`.
+
+        Returns
+        -------
+        CommandDouble
+            The registered spy double.
+
+        Raises
+        ------
+        ValueError
+            If *command_name* is already registered as a different kind.
+            Registration failures from :meth:`register_command`, such as a
+            case-insensitive name collision on Windows, propagate unchanged.
+        OSError
+            If late registration during :class:`Phase.REPLAY` cannot create
+            the shim. See :meth:`register_command`.
+        FileExistsError
+            If late registration during :class:`Phase.REPLAY` finds a foreign
+            entry at the shim path. See :meth:`register_command`.
+        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
+        return self._get_double(command_name, DoubleKind.SPY)
+
+    def replay(self) -> None:
+        """Transition to replay mode and start the IPC server.
+
+        Calling :meth:`replay` while the context is entered and the
+        controller is already in :class:`Phase.REPLAY` is a no-op so
+        helpers can safely guard replay transitions without extra phase
+        checks.  If the context has been exited (e.g. via
+        ``verify_on_exit=False``) the call falls through to the normal
+        precondition checks and raises :class:`LifecycleError`.
+
+        Raises
+        ------
+        LifecycleError
+            If the controller is not in :class:`Phase.RECORD` or the context
+            has not been entered.
+        MissingEnvironmentError
+            If the shim directory or socket path is unavailable.
+        ValueError
+            If a command name is invalid or two names collide by case on
+            Windows while shims are created.
+        OSError
+            If shim creation or binding the IPC endpoint fails.
+        """  # ruff: ignore[docstring-extraneous-exception] - _check_replay_preconditions and _start_ipc_server raise these caller-visible failures
+        if self._phase is Phase.REPLAY and self._entered:
+            logger.debug("replay() called while already in REPLAY phase; ignoring")
+            return
+        self._check_replay_preconditions()
+        try:
+            self._start_ipc_server()
+        except BaseException:
+            # Clean up before re-raising so callers see the original failure.
+            self._cleanup_after_replay_error()
+            raise
+        self._phase = Phase.REPLAY
+
+    def verify(self) -> None:
+        """Stop the server, check recorded calls, and leave replay mode.
+
+        Verification is valid only while the controller is in
+        :class:`Phase.REPLAY` and the replay environment is available. It
+        compares the calls reported by the shims with the registered doubles,
+        then stops the IPC server, restores the environment, moves the
+        controller to :class:`Phase.VERIFY`, and persists recording fixtures.
+        A fixture-persistence failure leaves the controller in
+        :class:`Phase.VERIFY`.
+
+        Raises
+        ------
+        LifecycleError
+            If the controller is not in :class:`Phase.REPLAY`, including a
+            second call after a successful verification.
+        MissingEnvironmentError
+            If the shim directory or socket path is no longer available.
+        UnexpectedCommandError
+            If a call has no registered double, does not match its double's
+            expectation, exceeds the required count of a mock or
+            count-checked spy, breaks the ordered sequence, or was rejected
+            by fail-fast mode.
+        UnfulfilledExpectationError
+            If an ordered sequence received fewer calls than it requires, or
+            a count-checked double received fewer calls than its configured
+            count.
+        VerificationError
+            If a spy's attached replay fixture still holds a recording that no
+            call consumed.
+        OSError
+            If a recording session cannot persist its fixture. The atomic
+            writer raises ``AtomicWriteError``, an ``OSError`` subclass.
+        ValueError
+            If a recording session's fixture path names no file, for example
+            ``Path("/")``. An existing named directory instead reaches the
+            atomic writer and raises ``AtomicWriteError``.
+        RuntimeError
+            If teardown cannot remove the temporary shim directory. The
+            message lists the failures and chains the first ``OSError``.
+        ExpectationConfigurationError
+            If an ordered stub was marked ``in_order()`` only after a bounded
+            journal discarded its calls.
+
+        Notes
+        -----
+        Checks run in a fixed order: unexpected or mismatched calls, the
+        ordered sequence, counts for mocks and explicitly counted spies, then
+        replay-fixture consumption. The first failure wins and later checks do
+        not run.
+
+        Teardown always follows the checks, even when one fails. The IPC
+        server stops first, the environment is restored next, and the
+        controller moves to :class:`Phase.VERIFY`; recording sessions then
+        persist their fixtures in double registration order, and the first
+        session that fails stops later sessions from saving. A persistence
+        failure therefore leaves the controller in :class:`Phase.VERIFY`
+        rather than returning it to replay. Both finalizer helpers are
+        attempted even when the first raises, and the first finalizer error is
+        re-raised in place of a check failure, as Python raises the exception
+        from the ``finally`` block. If ``self._server.stop()`` raises, the
+        server reference is cleared but environment restoration is skipped,
+        because that call never returns. Precondition failures happen before
+        any teardown.
+
+        Mocks are always count-checked. A spy is count-checked only after an
+        explicit :meth:`CommandDouble.times_called` call, and an ordered stub
+        takes part in ordered verification without being count-checked.
+        """  # ruff: ignore[docstring-extraneous-exception] - every check delegates its raise to a verifier or finalizer helper
+        self._check_verify_preconditions()
+        try:
+            self._run_verifiers()
+        finally:
+            self._finalize_after_verify()
+
+    def _finalize_after_verify(self) -> None:
+        """Run both verification finalizers and re-raise the first failure.
+
+        The IPC server is quiesced before recording sessions finalise, so
+        in-flight passthrough completions cannot race with the snapshot.
+        """
+        first_error: BaseException | None = None
+        try:
+            self._finalize_verification()
+        except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+            first_error = exc
+        try:
+            self._finalize_recording_sessions()
+        except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+            if first_error is None:
+                first_error = exc
+        if first_error is not None:
+            raise first_error
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+    def _register_order(self, expectation: Expectation) -> None:
+        """Mark *expectation* ordered, rejecting unrecoverable late ordering.
+
+        The history lock makes the flag change atomic with recording, so an
+        in-flight stub call is retained when ordering is applied concurrently.
+
+        Raises
+        ------
+        ExpectationConfigurationError
+            If a bounded journal already discarded calls to this command.
+        """
+        with self._history_lock:
+            if expectation.name in self._discarded_stub_calls:
+                msg = (
+                    f"Cannot mark {expectation.name!r} in_order() after its calls "
+                    "were discarded; configure ordering before the first call or "
+                    "construct the controller with max_journal_entries=None"
+                )
+                raise ExpectationConfigurationError(msg)
+            expectation.in_order()
+
     def _cleanup_after_replay_error(self) -> None:
         """Stop the server and restore the environment after failure."""
         self.__exit__(None, None, None)
-
-    def _check_verify_preconditions(self) -> None:
-        """Ensure verify() is called in the correct phase."""
-        self._require_phase(Phase.REPLAY, "verify")
-        self._require_replay_environment()
-
-    def _raise_first_rejected_mock_call(self) -> None:
-        """Raise for the earliest call fail-fast rejected, if any."""
-        if (entry := self._rejections.first()) is not None:
-            verifiers.raise_rejected_mock_error(
-                entry.double.expectation, entry.invocation, entry.reason
-            )
-
-    def _run_verifiers(self) -> None:
-        """Execute the ordered verification checks."""
-        # Mocks always count; spies join only when a setter marked it explicit.
-        expectations = {
-            name: double.expectation
-            for name, double in self._doubles.items()
-            if double.kind is DoubleKind.MOCK
-            or (double.kind is DoubleKind.SPY and double.expectation.count_explicit)
-        }
-        # Snapshot unrecorded calls before reading the log so none are missed.
-        unrecorded = self._passthrough_coordinator.unrecorded_invocations()
-        with self._history_lock:
-            verification_log = list(self._verification_log)
-            dispatch_doubles = list(self._verification_doubles)
-            discarded = set(self._discarded_stub_calls)
-
-        # Read the rejection ledger only after the snapshot: a rejection is
-        # recorded before its call enters the verification log, so anything in
-        # the snapshot is visible here and gets the stdin-free fail-fast
-        # diagnostic instead of the ordinary mismatch formatter.
-        self._raise_first_rejected_mock_call()
-
-        dispatched = list(zip(verification_log, dispatch_doubles, strict=True))
-        inv_map = verifiers.build_count_map(
-            expectations, self._doubles, dispatched, unrecorded
-        )
-        # Creation order is authoritative; OrderVerifier filters on the flag.
-        registered_expectations = [d.expectation for d in self._doubles.values()]
-
-        UnexpectedCommandVerifier().verify(
-            verification_log, self._doubles, dispatch_doubles
-        )
-        OrderVerifier(registered_expectations, discarded).verify(verification_log)
-        CountVerifier().verify(expectations, inv_map)
-        self._verify_replay_sessions_consumed()
-
-    def _verify_replay_sessions_consumed(self) -> None:
-        """Verify attached replay sessions did not leave fixture entries unused."""
-        for double in self._doubles.values():
-            replay_session = double.replay_session
-            if replay_session is not None:
-                replay_session.verify_all_consumed()
-
-    def _finalize_recording_sessions(self) -> None:
-        """Finalize all active recording sessions and persist fixtures."""
-        for double in self._doubles.values():
-            if double._recording_session is not None:
-                double._recording_session.finalize()
 
     def _finalize_verification(self) -> None:
         """Stop the server, clean up the environment, and update phase."""

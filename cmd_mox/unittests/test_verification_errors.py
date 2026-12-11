@@ -160,3 +160,40 @@ def test_extra_invocation_reports_count(
         "Observed calls:\n  2",
         "Last call:\n  echo()",
     )
+
+
+def test_unused_ordered_stub_fails_verification() -> None:
+    """An ordered stub still occupies its place even when never called."""
+    with CmdMox(verify_on_exit=False) as mox:
+        mox.stub("orphan").returns(stdout="unused").in_order()
+        mox.replay()
+
+        with pytest.raises(UnfulfilledExpectationError):
+            mox.verify()
+
+
+def test_unused_ordinary_stub_passes_verification() -> None:
+    """Ordinary stubs answer calls but are never count-verified."""
+    with CmdMox(verify_on_exit=False) as mox:
+        mox.stub("orphan").returns(stdout="unused")
+        mox.replay()
+
+        mox.verify()
+
+
+def test_ordered_stub_order_is_enforced_when_counts_match(
+    run: cabc.Callable[..., subprocess.CompletedProcess[str]],
+) -> None:
+    """Ordered stubs fail on reversed order even when each was called once."""
+    with CmdMox(verify_on_exit=False) as mox:
+        mox.stub("first").returns(stdout="1").in_order()
+        mox.stub("second").returns(stdout="2").in_order()
+        mox.replay()
+
+        run([str(shim_path(mox.environment, "second"))], shell=False)
+        run([str(shim_path(mox.environment, "first"))], shell=False)
+
+        with pytest.raises(UnexpectedCommandError) as excinfo:
+            mox.verify()
+
+    _assert_message_contains(excinfo, "Ordered expectation violated.", "position 1")
