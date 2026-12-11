@@ -138,17 +138,24 @@ def _real_assertions(node: ast.AST) -> cabc.Iterator[ast.Assert]:
         yield from _real_assertions(child)
 
 
-def _collected_test_bodies(tree: ast.Module) -> cabc.Iterator[ast.AST]:
-    """Yield the functions pytest collects: ``test_*`` and ``Test*.test_*``."""
-    for node in tree.body:
+def _collected_test_bodies(
+    statements: cabc.Iterable[ast.stmt],
+) -> cabc.Iterator[ast.AST]:
+    """Yield the functions pytest collects from ``statements``.
+
+    Those are ``test_*`` functions and the ``test_*`` methods of ``Test*``
+    classes, including ``Test*`` classes nested inside them. Other classes are
+    not searched, because pytest collects nothing from them.
+
+    Yields
+    ------
+    ast.AST
+        Each collected test function or method.
+    """
+    for node in statements:
         match node:
             case ast.ClassDef(name=name, body=body) if name.startswith("Test"):
-                yield from (
-                    item
-                    for item in body
-                    if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
-                    and item.name.startswith("test_")
-                )
+                yield from _collected_test_bodies(body)
             case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) if (
                 name.startswith("test_")
             ):
@@ -172,7 +179,7 @@ def _has_outcome_assertion(code: str) -> bool:
         Whether the code executes at least one non-constant ``assert``.
     """
     tree = ast.parse(code)
-    scopes: list[ast.AST] = [tree, *_collected_test_bodies(tree)]
+    scopes: list[ast.AST] = [tree, *_collected_test_bodies(tree.body)]
     return any(next(_real_assertions(scope), None) is not None for scope in scopes)
 
 
