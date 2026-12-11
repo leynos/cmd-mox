@@ -530,6 +530,25 @@ def _child_environment() -> dict[str, str]:
     return env
 
 
+def _write_mutmut_child_config(workdir: Path) -> None:
+    """Give a child run the mutmut configuration a mutated import needs.
+
+    Mutmut rewrites every mutated module to import its trampoline runtime at
+    module scope, and that runtime reads mutmut's configuration from the
+    working directory. A child that imports the checkout from a temporary
+    directory therefore fails before the example runs unless the directory
+    names the source path. The child keeps ``MUTANT_UNDER_TEST`` so the
+    example observes the active mutant; without this file it cannot import
+    the package at all.
+    """
+    if "MUTANT_UNDER_TEST" not in os.environ:
+        return
+    (workdir / "setup.cfg").write_text(
+        f"[mutmut]\nsource_paths = {ROOT / 'cmd_mox'}\n",
+        encoding="utf-8",
+    )
+
+
 def run_example(
     example: Example, workdir: Path, conftest: str
 ) -> subprocess.CompletedProcess[str]:
@@ -552,6 +571,7 @@ def run_example(
     """
     module = workdir / f"test_{example.name.replace('-', '_')}.py"
     module.write_text(example.code, encoding="utf-8")
+    _write_mutmut_child_config(workdir)
     if example.is_pytest_module:
         (workdir / "conftest.py").write_text(conftest, encoding="utf-8")
         command = [

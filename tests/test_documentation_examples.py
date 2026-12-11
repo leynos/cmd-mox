@@ -21,6 +21,7 @@ from tests.helpers.documentation_examples import (
     ROOT,
     ExampleGateError,
     _child_environment,
+    _write_mutmut_child_config,
     conftest_for,
     describe_failure,
     documented_examples,
@@ -522,6 +523,22 @@ def test_child_environment_drops_session_variables(
     assert env["KEEP_ME"] == "yes", "unrelated variables must be inherited"
     assert env["PYTHONPATH"].split(os.pathsep) == [str(ROOT), "/elsewhere"], (
         "the checkout must come first on the child's PYTHONPATH"
+    )
+
+
+def test_mutmut_child_config_written_only_under_mutmut(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Only a mutation run supplies the config a mutated import needs."""
+    monkeypatch.delenv("MUTANT_UNDER_TEST", raising=False)
+    _write_mutmut_child_config(tmp_path)
+    assert not (tmp_path / "setup.cfg").exists()
+
+    monkeypatch.setenv("MUTANT_UNDER_TEST", "cmd_mox.environment.x_example__mutmut_1")
+    _write_mutmut_child_config(tmp_path)
+
+    assert (tmp_path / "setup.cfg").read_text(encoding="utf-8") == (
+        f"[mutmut]\nsource_paths = {ROOT / 'cmd_mox'}\n"
     )
 
 
