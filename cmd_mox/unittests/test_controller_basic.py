@@ -9,7 +9,7 @@ import pytest
 
 from cmd_mox.controller import CmdMox
 from cmd_mox.ipc import Invocation, PassthroughResult
-from cmd_mox.test_doubles import MockCommand, SpyCommand, StubCommand
+from cmd_mox.test_doubles import CommandDouble, DoubleKind
 from cmd_mox.unittests._env_helpers import shim_path
 
 pytestmark = pytest.mark.requires_unix_sockets
@@ -40,11 +40,18 @@ def test_cmdmox_stub_records_invocation(
 
 
 def test_factory_methods_create_distinct_objects() -> None:
-    """CmdMox exposes mock() and spy() alongside stub()."""
+    """CmdMox factories return CommandDouble instances tagged with their kind."""
     mox = CmdMox()
-    assert isinstance(mox.stub("a"), StubCommand)
-    assert isinstance(mox.mock("b"), MockCommand)
-    assert isinstance(mox.spy("c"), SpyCommand)
+    stub = mox.stub("a")
+    mock = mox.mock("b")
+    spy = mox.spy("c")
+
+    assert isinstance(stub, CommandDouble)
+    assert isinstance(mock, CommandDouble)
+    assert isinstance(spy, CommandDouble)
+    assert stub.kind is DoubleKind.STUB
+    assert mock.kind is DoubleKind.MOCK
+    assert spy.kind is DoubleKind.SPY
 
 
 def test_mock_idempotency() -> None:

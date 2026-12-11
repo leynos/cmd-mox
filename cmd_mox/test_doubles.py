@@ -5,6 +5,7 @@ from __future__ import annotations
 import enum
 import functools
 import typing as typ
+import warnings
 
 from ._argument_diagnostics import render_argument_side
 from .domain import format_args, mask_env_mapping
@@ -734,7 +735,59 @@ class CommandDouble:
     __str__ = __repr__
 
 
-# Backwards compatibility aliases
-StubCommand = CommandDouble
-MockCommand = CommandDouble
-SpyCommand = CommandDouble
+# Backwards compatibility aliases, kept for one release. They resolve through
+# the module __getattr__ below so each access warns and points callers at
+# ``CommandDouble`` and ``double.kind``.
+_DEPRECATED_ALIASES: typ.Final[dict[str, DoubleKind]] = {
+    "StubCommand": DoubleKind.STUB,
+    "MockCommand": DoubleKind.MOCK,
+    "SpyCommand": DoubleKind.SPY,
+}
+
+
+def _deprecated_alias_message(name: str, kind: DoubleKind) -> str:
+    """Return the deprecation warning text for the double alias *name*."""
+    return (
+        f"{name} is a deprecated alias of CommandDouble; use CommandDouble "
+        f"and check double.kind is DoubleKind.{kind.name} instead. The alias "
+        "is retained for one release and eligible for removal in the "
+        "following release."
+    )
+
+
+def __getattr__(name: str) -> type[CommandDouble]:
+    """Resolve a deprecated double alias and warn about its removal.
+
+    Parameters
+    ----------
+    name : str
+        Module attribute being resolved.
+
+    Returns
+    -------
+    type[CommandDouble]
+        The ``CommandDouble`` class for one of the deprecated alias names.
+        The result is deliberately not cached, so every access warns.
+
+    Raises
+    ------
+    AttributeError
+        If *name* is not a deprecated alias name.
+    """
+    kind = _DEPRECATED_ALIASES.get(name)
+    if kind is None:
+        raise AttributeError(name)
+    warnings.warn(
+        _deprecated_alias_message(name, kind),
+        DeprecationWarning,
+        stacklevel=2,
+    )
+    return CommandDouble
+
+
+if typ.TYPE_CHECKING:
+    # Type checkers resolve these statically; the runtime values come from
+    # __getattr__, which emits the deprecation warning on every access.
+    StubCommand = CommandDouble
+    MockCommand = CommandDouble
+    SpyCommand = CommandDouble
