@@ -56,8 +56,9 @@ original `ModuleNotFoundError` as its cause, when pytest is unavailable. The
 package caches the callable in its own namespace after the first access.
 
 Any other attribute that is not defined in `cmd_mox` is resolved as a submodule
-import (`cmd_mox.<name>`), cached on success, and reported as `AttributeError`
-when no such submodule or dependency exists. Unknown names must not acquire an
+import (`cmd_mox.<name>`) and cached on success. A missing requested submodule
+raises `AttributeError`; a dependency missing from inside an importable
+submodule propagates `ModuleNotFoundError`. Unknown names must not acquire an
 alias or a warning-only fallback.
 
 `cmd_mox.response_policy` is the only import location for `ResponseStrategy`,

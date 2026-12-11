@@ -248,17 +248,18 @@ The `CmdMox` controller instance provides three distinct factory methods for
 creating the different types of test doubles, each returning a chainable object
 for further configuration.
 
-- `mox.mock(command_name: str) -> MockCommand`: Creates a strict `MockCommand`
-  object. This is used for interactions that must be verified. The returned
-  object is used to build up a complete expectation using the fluent API.
+- `mox.mock(command_name: str) -> CommandDouble`: Creates a strict
+  `CommandDouble` whose `kind` is `DoubleKind.MOCK`. This is used for
+  interactions that must be verified. The returned object is used to build up a
+  complete expectation using the fluent API.
 
-- `mox.stub(command_name: str) -> StubCommand`: Creates a `StubCommand` object.
-  This is used to provide canned responses for dependencies that are not the
-  focus of the test.
+- `mox.stub(command_name: str) -> CommandDouble`: Creates a `CommandDouble`
+  whose `kind` is `DoubleKind.STUB`. This is used to provide canned responses
+  for dependencies that are not the focus of the test.
 
-- `mox.spy(command_name: str) -> SpyCommand`: Creates a `SpyCommand` object.
-  This is used to record invocations for later inspection without the strict
-  upfront expectations of a mock.
+- `mox.spy(command_name: str) -> CommandDouble`: Creates a `CommandDouble`
+  whose `kind` is `DoubleKind.SPY`. This is used to record invocations for
+  later inspection without the strict upfront expectations of a mock.
 
 Early iterations of the library exposed distinct `StubCommand`, `MockCommand`
 and `SpyCommand` classes. These have since been unified into a single
