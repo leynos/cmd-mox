@@ -157,14 +157,19 @@ class RecordingSession:
             return True
         return command.lower() in self._command_filter
 
+    @staticmethod
+    def _copy_rule(rule: ScrubbingRule) -> ScrubbingRule:
+        """Return a copy of *rule* with an independent ``applied_to`` list."""
+        return dc.replace(rule, applied_to=list(rule.applied_to))
+
     def _merge_applied_rules(
         self, rules: cabc.Iterable[ScrubbingRule]
     ) -> list[ScrubbingRule]:
-        """Return *rules* merged into a copy of the current rule list.
+        """Return already-copied *rules* merged into a copy of the current list.
 
         The caller must hold ``self._lock`` and commit the returned list only
-        after iteration completes.  Building a local list first means a rule
-        sequence that raises mid-iteration leaves the session unchanged.
+        after the merge completes.  Copying happens before the lock is taken,
+        so a lazy rule sequence cannot re-enter the session while it is held.
 
         Returns
         -------
@@ -174,9 +179,8 @@ class RecordingSession:
         """
         merged = list(self._applied_rules)
         for rule in rules:
-            copied = dc.replace(rule, applied_to=list(rule.applied_to))
-            if copied not in merged:
-                merged.append(copied)
+            if rule not in merged:
+                merged.append(rule)
         return merged
 
     def record(
@@ -214,12 +218,13 @@ class RecordingSession:
         -----
         A scrubber satisfying
         :class:`~cmd_mox.record.scrubber.RuleReportingScrubber` reports the
-        rules it applied to this recording.  The session copies and merges
-        those rules, deduplicated by value in first-seen order, in the same
-        critical section that appends the recording.  The reported sequence
-        is materialized before either collection changes.  A scrubber
-        failure, an iterator failure, or a ``finalize()`` that wins the race
-        stores neither the recording nor its rules.
+        rules it applied to this recording.  The session materializes and
+        copies the reported sequence outside its state lock, so iteration may
+        call back into the session without deadlocking.  It then merges the
+        copied rules, deduplicated by value in first-seen order, in the same
+        critical section that appends the recording.  A scrubber failure, an
+        iterator failure, or a ``finalize()`` that wins the race stores
+        neither the recording nor its rules.
 
         """  # ruff: ignore[docstring-extraneous-exception] - _validate_record_preconditions propagates these caller-visible failures.
         # Build under _lock so a concurrent finalize() cannot snapshot
@@ -261,14 +266,17 @@ class RecordingSession:
             else:
                 recording = self._scrubber.scrub(recording)
 
+        # Materialize and copy the reported rules outside _lock.  Iterating a
+        # lazy sequence may re-enter the session, and a failing iterator must
+        # discard the whole recording rather than commit a partial rule set.
+        copied_rules = [self._copy_rule(rule) for rule in reported_rules]
+
         with self._lock:
             # Finalization may have run while the scrubber held the recording.
             if self._finalized:
                 msg = "Cannot record after the session has been finalized"
                 raise LifecycleError(msg)
-            # Materialize and copy every reported rule before changing either
-            # collection, so a failing iterator rejects the whole recording.
-            merged_rules = self._merge_applied_rules(reported_rules)
+            merged_rules = self._merge_applied_rules(copied_rules)
             recording = dc.replace(recording, sequence=len(self._recordings))
             self._recordings.append(recording)
             self._applied_rules = merged_rules
@@ -317,8 +325,7 @@ class RecordingSession:
                     metadata=FixtureMetadata.create(),
                     recordings=list(self._recordings),
                     scrubbing_rules=[
-                        dc.replace(rule, applied_to=list(rule.applied_to))
-                        for rule in self._applied_rules
+                        self._copy_rule(rule) for rule in self._applied_rules
                     ],
                 )
 

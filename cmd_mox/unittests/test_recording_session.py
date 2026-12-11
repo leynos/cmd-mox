@@ -618,6 +618,43 @@ class TestRecordingSessionRuleReporting:
         assert fixture.recordings == []
         assert fixture.scrubbing_rules == []
 
+    def test_rule_iteration_can_take_the_session_lock(self, tmp_path: Path) -> None:
+        """The session iterates reported rules outside its state lock."""
+        rule = ScrubbingRule(pattern="secret", replacement="[redacted]")
+        holder: dict[str, RecordingSession] = {}
+
+        class _ReentrantIterable:
+            """Iterable that takes the session lock while being consumed."""
+
+            def __iter__(self) -> cabc.Iterator[ScrubbingRule]:
+                """Acquire the session lock, which would deadlock if held."""
+                holder["session"].start()
+                yield rule
+
+        class _ReentrantScrubber:
+            """Scrubber double returning a re-entrant rule sequence."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return the recording unchanged."""
+                return recording
+
+            def scrub_with_rules(
+                self, recording: RecordedInvocation
+            ) -> tuple[RecordedInvocation, cabc.Sequence[ScrubbingRule]]:
+                """Return the recording with a lock-taking rule sequence."""
+                rules = typ.cast("cabc.Sequence[ScrubbingRule]", _ReentrantIterable())
+                return recording, rules
+
+        session = RecordingSession(
+            tmp_path / "fixture.json", scrubber=_ReentrantScrubber()
+        )
+        holder["session"] = session
+        session.start()
+
+        session.record(_make_invocation(), _make_response())
+
+        assert session.finalize().scrubbing_rules == [rule]
+
     def test_mutating_reported_rule_after_recording_does_not_change_fixture(
         self, tmp_path: Path
     ) -> None:
