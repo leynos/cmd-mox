@@ -68,6 +68,9 @@ def test_register_worker_keeps_one_entry_per_live_worker() -> None:
     assert started.wait(5.0), "the registered worker did not start"
     saved = list(capture._WORKERS)
     try:
+        # An abandoned worker from an earlier test may still be alive; isolate
+        # this assertion from it and restore the saved entries afterwards.
+        capture._WORKERS.clear()
         capture._register_worker(worker)
         capture._register_worker(worker)
 
