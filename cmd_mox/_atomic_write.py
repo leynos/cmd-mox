@@ -24,7 +24,7 @@ import typing as typ
 from pathlib import Path
 
 from . import _path_utils as path_utils
-from .fs_retry import RetryConfig
+from .fs_retry import RemovalRetryPolicy
 
 _logger = logging.getLogger(__name__)
 
@@ -34,7 +34,7 @@ _FCHMOD = getattr(os, "fchmod", None)
 _MAX_TEMPORARY_STEM_BYTES: typ.Final[int] = 64
 _OWNER_READ_WRITE: typ.Final[int] = 0o600
 _MAX_MODE: typ.Final[int] = 0o777
-_WINDOWS_REPLACE_RETRY: typ.Final[RetryConfig] = RetryConfig(
+_WINDOWS_REPLACE_RETRY: typ.Final[RemovalRetryPolicy] = RemovalRetryPolicy(
     max_attempts=5, retry_delay=0.05
 )
 _UNSUPPORTED_DIRECTORY_SYNC_ERRNOS: typ.Final[frozenset[int]] = frozenset({
@@ -367,7 +367,9 @@ def _replace(temporary: Path, path: Path) -> None:
     _replace_with_retry(temporary, path, _WINDOWS_REPLACE_RETRY)
 
 
-def _replace_with_retry(temporary: Path, path: Path, config: RetryConfig) -> None:
+def _replace_with_retry(
+    temporary: Path, path: Path, config: RemovalRetryPolicy
+) -> None:
     """Retry the replacement while another process holds the target open."""
     # All but the last attempt are retried; the last one propagates so the
     # caller sees the real PermissionError. Windows only: antivirus scanners,

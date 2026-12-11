@@ -67,38 +67,6 @@ def _reset_fake_sockets() -> None:
     _AlwaysFailSocket.succeed_after = 10
 
 
-def test_retry_config_validates_inputs() -> None:
-    """RetryConfig should reject invalid values eagerly."""
-    with pytest.raises(ValueError, match="retries must be >= 1"):
-        RetryConfig(retries=0)
-    with pytest.raises(ValueError, match="backoff must be >= 0 and finite"):
-        RetryConfig(backoff=-1)
-    with pytest.raises(ValueError, match="jitter must be between 0 and 1"):
-        RetryConfig(jitter=2.0)
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        pytest.param(1.5, id="float"),
-        pytest.param("3", id="str"),
-        pytest.param(None, id="none"),
-        pytest.param(True, id="bool"),
-    ],
-)
-def test_retry_config_rejects_non_integer_retries(value: object) -> None:
-    """RetryConfig should reject non-integer retry counts eagerly."""
-    with pytest.raises(TypeError, match=r"^retries must be an integer$"):
-        RetryConfig(retries=value)  # type: ignore[arg-type, ty:invalid-argument-type] - the test deliberately supplies non-integer retry counts
-
-
-def test_retry_config_validate_checks_timeout() -> None:
-    """RetryConfig.validate should validate timeout in addition to fields."""
-    config = RetryConfig()
-    with pytest.raises(ValueError, match="timeout must be > 0 and finite"):
-        config.validate(0.0)
-
-
 def test_connect_unix_with_retries_eventually_succeeds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
 ) -> None:
@@ -107,7 +75,7 @@ def test_connect_unix_with_retries_eventually_succeeds(
     _FakeSocket.succeed_after = 2
     monkeypatch.setattr(socket, "socket", _FakeSocket)
 
-    retry_config = RetryConfig(retries=3, backoff=0.0, jitter=0.0)
+    retry_config = RetryConfig(attempts=3, backoff=0.0, jitter=0.0)
     sock = _connect_unix_with_retries(
         tmp_path / "ipc.sock",
         _ConnectionContext(timeout=0.1, retry_config=retry_config),
@@ -123,7 +91,7 @@ def test_connect_unix_with_retries_raises_after_exhaustion(
     """_connect_unix_with_retries should raise the final OSError."""
     tmp_path = pathlib.Path(tmp_path)
     monkeypatch.setattr(socket, "socket", _AlwaysFailSocket)
-    retry_config = RetryConfig(retries=2, backoff=0.0, jitter=0.0)
+    retry_config = RetryConfig(attempts=2, backoff=0.0, jitter=0.0)
 
     with pytest.raises(ConnectionRefusedError, match=r"^$"):
         _connect_unix_with_retries(
@@ -152,7 +120,7 @@ def test_invoke_server_uses_named_kind(monkeypatch: pytest.MonkeyPatch) -> None:
         """
         captured["kind"] = kind
         captured["data"] = data
-        assert context.retry_config.retries == 3, "Default retry config was not used"
+        assert context.retry_config.attempts == 3, "Default retry config was not used"
         return Response(stdout="ok")
 
     monkeypatch.setattr("cmd_mox.ipc.client._send_request", fake_send)
@@ -171,6 +139,39 @@ def test_invoke_server_uses_named_kind(monkeypatch: pytest.MonkeyPatch) -> None:
         "exit_code": 0,
     }
     assert captured["data"] == expected_payload, "Invocation payload changed"
+
+
+def test_dispatch_validates_the_timeout_once_per_request(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: pathlib.Path
+) -> None:
+    """The timeout is validated once at the transport boundary."""
+    validated: list[float] = []
+    monkeypatch.setattr(
+        ipc_client, "validate_positive_finite_timeout", validated.append
+    )
+    monkeypatch.setattr(ipc_client.path_utils, "IS_WINDOWS", False)
+    monkeypatch.setattr(
+        ipc_client, "_get_validated_socket_path", lambda: tmp_path / "ipc.sock"
+    )
+    monkeypatch.setattr(
+        ipc_client, "_send_unix_request", lambda *_args, **_kwargs: b"{}"
+    )
+    context = _ConnectionContext(timeout=2.0, retry_config=RetryConfig())
+
+    ipc_client._dispatch_request(b"payload", context)
+
+    assert validated == [2.0], "the timeout was not validated exactly once"
+
+
+def test_invoke_server_rejects_an_invalid_timeout_before_locating_the_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An invalid timeout fails before the missing socket path is reported."""
+    monkeypatch.delenv(CMOX_IPC_SOCKET_ENV, raising=False)
+    invocation = Invocation(command="cmd", args=[], stdin="", env={})
+
+    with pytest.raises(ValueError, match="timeout must be > 0 and finite"):
+        invoke_server(invocation, timeout=0.0)
 
 
 def test_invoke_server_forwards_absolute_deadline(
@@ -293,7 +294,7 @@ def test_invoke_server_bounds_fragmented_response_to_one_deadline(
             invoke_server(
                 invocation,
                 timeout=0.12,
-                retry_config=RetryConfig(retries=1, backoff=0.0, jitter=0.0),
+                retry_config=RetryConfig(attempts=1, backoff=0.0, jitter=0.0),
             )
 
         elapsed = time.monotonic() - started
@@ -354,7 +355,7 @@ def test_unix_connect_retry_sleep_is_capped_by_the_deadline(
     monkeypatch.setattr(ipc_client.socket, "socket", _ClockedSocket)
     context = _ConnectionContext(
         timeout=0.05,
-        retry_config=RetryConfig(retries=5, backoff=0.04, jitter=0.0),
+        retry_config=RetryConfig(attempts=5, backoff=0.04, jitter=0.0),
     )
 
     with pytest.raises(TimeoutError):
@@ -702,7 +703,7 @@ def test_unix_request_shares_deadline_across_generated_io_phases(
     context = _ConnectionContext(
         timeout=deadline,
         retry_config=RetryConfig(
-            retries=scenario.failed_connects + 1,
+            attempts=scenario.failed_connects + 1,
             backoff=scenario.backoff,
             jitter=0.0,
         ),

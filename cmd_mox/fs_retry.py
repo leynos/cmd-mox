@@ -20,9 +20,9 @@ _logger = logging.getLogger(__name__)
 
 
 @dc.dataclass(frozen=True, slots=True)
-class RetryConfig:
+class RemovalRetryPolicy:
     """
-    Configuration for retry loops.
+    Configuration for one bounded filesystem-removal retry loop.
 
     Attributes
     ----------
@@ -56,8 +56,8 @@ class RetryConfig:
             raise ValueError(msg)
 
 
-DEFAULT_UNLINK_RETRY = RetryConfig(max_attempts=3, retry_delay=0.5)
-DEFAULT_RMTREE_RETRY = RetryConfig(max_attempts=4, retry_delay=0.1)
+DEFAULT_UNLINK_RETRY = RemovalRetryPolicy(max_attempts=3, retry_delay=0.5)
+DEFAULT_RMTREE_RETRY = RemovalRetryPolicy(max_attempts=4, retry_delay=0.1)
 
 
 class RobustRmtreeError(OSError):
@@ -214,7 +214,7 @@ class _RemovalAttempt:
     ----------
     path : Path
         Path being removed, used for retry and failure logging.
-    config : RetryConfig
+    config : RemovalRetryPolicy
         Retry policy: maximum attempts and delay between them.
     log : logging.Logger
         Logger for retry attempts.
@@ -226,7 +226,7 @@ class _RemovalAttempt:
     """
 
     path: Path
-    config: RetryConfig
+    config: RemovalRetryPolicy
     log: logging.Logger
     handle_final_failure: cabc.Callable[[OSError], typ.NoReturn]
     is_missing: cabc.Callable[[OSError], bool]
@@ -276,7 +276,7 @@ def _removal_retry(
         else:
             return True
 
-    # Unreachable: ``RetryConfig`` guarantees at least one attempt and
+    # Unreachable: ``RemovalRetryPolicy`` guarantees at least one attempt and
     # ``handle_final_failure`` raises on the last one.
     return False
 
@@ -318,7 +318,7 @@ def _handle_unlink_failure(
 def retry_unlink(
     path: Path,
     *,
-    config: RetryConfig = DEFAULT_UNLINK_RETRY,
+    config: RemovalRetryPolicy = DEFAULT_UNLINK_RETRY,
     logger: logging.Logger | None = None,
     exc_factory: cabc.Callable[[Path, Exception], Exception] | None = None,
 ) -> None:
@@ -337,7 +337,7 @@ def retry_unlink(
     ----------
     path : Path
         The file path to remove.
-    config : RetryConfig, optional
+    config : RemovalRetryPolicy, optional
         Retry configuration (max attempts and delay). Defaults to DEFAULT_UNLINK_RETRY.
     logger : logging.Logger | None, optional
         Logger for retry attempts. Defaults to module logger.
@@ -370,7 +370,7 @@ def retry_unlink(
 def robust_rmtree(
     path: Path,
     *,
-    config: RetryConfig = DEFAULT_RMTREE_RETRY,
+    config: RemovalRetryPolicy = DEFAULT_RMTREE_RETRY,
     logger: logging.Logger | None = None,
 ) -> None:
     """
@@ -391,7 +391,7 @@ def robust_rmtree(
     ----------
     path : Path
         The directory path to remove.
-    config : RetryConfig, optional
+    config : RemovalRetryPolicy, optional
         Retry configuration (max attempts and delay). Defaults to DEFAULT_RMTREE_RETRY.
     logger : logging.Logger | None, optional
         Logger for retry attempts and outcomes. Defaults to module logger.

@@ -12,9 +12,9 @@ import dataclasses as dc
 import random
 import time
 import typing as typ
+import warnings
 
 from cmd_mox._validators import (
-    validate_positive_finite_timeout,
     validate_retry_attempts,
     validate_retry_backoff,
     validate_retry_jitter,
@@ -23,74 +23,128 @@ from cmd_mox._validators import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-DEFAULT_CONNECT_RETRIES: typ.Final[int] = 3
-DEFAULT_CONNECT_BACKOFF: typ.Final[float] = 0.05
-DEFAULT_CONNECT_JITTER: typ.Final[float] = 0.2
-MIN_RETRY_SLEEP: typ.Final[float] = 0.001
+_DEFAULT_CONNECT_RETRIES: typ.Final[int] = 3
+_DEFAULT_CONNECT_BACKOFF: typ.Final[float] = 0.05
+_DEFAULT_CONNECT_JITTER: typ.Final[float] = 0.2
+_MIN_RETRY_SLEEP: typ.Final[float] = 0.001
 
 
-@dc.dataclass(slots=True)
+class _Unset:
+    """Sentinel type distinguishing an omitted argument from a supplied one."""
+
+    __slots__ = ()
+
+
+_UNSET: typ.Final[_Unset] = _Unset()
+
+
+@dc.dataclass(frozen=True, slots=True, init=False)
 class RetryConfig:
-    """Configuration for one bounded retry sequence.
+    """Immutable configuration for one bounded retry sequence.
 
     Attributes
     ----------
-    retries:
+    attempts:
         Total number of attempts permitted, not the number of retries after
-        the first failure: ``retries=3`` allows three calls of the retried
+        the first failure: ``attempts=3`` allows three calls of the retried
         operation. Must be at least one.
     backoff:
         Base delay between attempts in seconds. Attempt *n* (zero-based)
         waits ``backoff * (n + 1)`` before jitter is applied, and never less
-        than :data:`MIN_RETRY_SLEEP`. Must be finite and non-negative.
+        than :data:`_MIN_RETRY_SLEEP`. Must be finite and non-negative.
     jitter:
         Fractional randomisation of each delay, in the inclusive range from
         ``0.0`` (no jitter) to ``1.0`` (up to twice the base delay). Must be
         finite.
     """
 
-    retries: int = DEFAULT_CONNECT_RETRIES
-    backoff: float = DEFAULT_CONNECT_BACKOFF
-    jitter: float = DEFAULT_CONNECT_JITTER
+    attempts: int = _DEFAULT_CONNECT_RETRIES
+    backoff: float = _DEFAULT_CONNECT_BACKOFF
+    jitter: float = _DEFAULT_CONNECT_JITTER
 
-    def __post_init__(self) -> None:
-        """Validate the retry fields as soon as the value is built.
-
-        Raises
-        ------
-        TypeError
-            If a field has the wrong type.
-        ValueError
-            If a field is outside its documented range.
-        """  # ruff: ignore[docstring-extraneous-exception] - the validators raise these caller-visible failures
-        validate_retry_attempts(self.retries)
-        validate_retry_backoff(self.backoff)
-        validate_retry_jitter(self.jitter)
-
-    def validate(self, timeout: float) -> None:
-        """Re-validate the configuration alongside a connection timeout.
-
-        Checking the pair together rejects a misconfigured timeout and retry
-        policy before the first connection attempt rather than mid-sequence.
+    def __init__(
+        self,
+        attempts: int | _Unset = _UNSET,
+        backoff: float = _DEFAULT_CONNECT_BACKOFF,
+        jitter: float = _DEFAULT_CONNECT_JITTER,
+        *,
+        retries: int | _Unset = _UNSET,
+    ) -> None:
+        """Build a validated retry configuration.
 
         Parameters
         ----------
-        timeout:
-            Connection timeout in seconds; must be positive and finite.
+        attempts:
+            Total number of attempts permitted, defaulting to three.
+        backoff:
+            Base delay between attempts in seconds, defaulting to 0.05.
+        jitter:
+            Fractional randomisation of each delay, defaulting to 0.2.
+        retries:
+            Deprecated alias for *attempts*, removed in 0.4.0.
 
         Raises
         ------
         TypeError
-            If *timeout* or a retry field has the wrong type.
+            If *attempts* and *retries* are both supplied, or a field has the
+            wrong type.
         ValueError
-            If *timeout* or a retry field is outside its documented range.
+            If a field is outside its documented range.
         """  # ruff: ignore[docstring-extraneous-exception] - the validators raise these caller-visible failures
-        validate_positive_finite_timeout(timeout)
-        self.__post_init__()
+        if attempts is not _UNSET and retries is not _UNSET:
+            msg = (
+                "RetryConfig() accepts either 'attempts' or the deprecated "
+                "'retries', not both"
+            )
+            raise TypeError(msg)
+        if retries is not _UNSET:
+            warnings.warn(
+                "RetryConfig(retries=...) is deprecated; use "
+                "RetryConfig(attempts=...) instead. The keyword will be "
+                "removed in 0.4.0.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            attempts = retries
+        if isinstance(attempts, _Unset):
+            resolved_attempts = _DEFAULT_CONNECT_RETRIES
+        else:
+            resolved_attempts = attempts
+        # Assign before validating so the final object is built once, with the
+        # frozen dataclass contract intact even if a validator raises.
+        object.__setattr__(self, "attempts", resolved_attempts)
+        object.__setattr__(self, "backoff", backoff)
+        object.__setattr__(self, "jitter", jitter)
+        validate_retry_attempts(resolved_attempts)
+        validate_retry_backoff(backoff)
+        validate_retry_jitter(jitter)
+
+    @property
+    def retries(self) -> int:
+        """The deprecated alias for :attr:`attempts`.
+
+        Returns
+        -------
+        int
+            The configured attempt limit.
+
+        Warns
+        -----
+        DeprecationWarning
+            Always; use :attr:`attempts` instead. The alias is removed in
+            0.4.0.
+        """
+        warnings.warn(
+            "RetryConfig.retries is deprecated; use RetryConfig.attempts "
+            "instead. The property will be removed in 0.4.0.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.attempts
 
 
 @dc.dataclass(slots=True)
-class RetryStrategy:
+class _RetryStrategy:
     """Hooks that observe and gate one retry sequence.
 
     Attributes
@@ -106,7 +160,7 @@ class RetryStrategy:
         limit: the final attempt always re-raises. ``None`` retries every
         failure until that limit.
     sleep:
-        Waits for the delay from :func:`calculate_retry_delay`, defaulting to
+        Waits for the delay from :func:`_calculate_retry_delay`, defaulting to
         :func:`time.sleep`. Tests inject a recorder here.
     """
 
@@ -115,7 +169,7 @@ class RetryStrategy:
     sleep: cabc.Callable[[float], None] = time.sleep
 
 
-def calculate_retry_delay(
+def _calculate_retry_delay(
     attempt: int,
     backoff: float,
     jitter: float,
@@ -124,7 +178,7 @@ def calculate_retry_delay(
 ) -> float:
     """Return the sleep delay for a 0-based *attempt*.
 
-    Never shorter than :data:`MIN_RETRY_SLEEP`. *uniform* draws the jitter
+    Never shorter than :data:`_MIN_RETRY_SLEEP`. *uniform* draws the jitter
     factor, so a caller can inject a seeded or recording source instead of
     replacing the process-wide :mod:`random` module.
 
@@ -139,7 +193,7 @@ def calculate_retry_delay(
         # thundering herds if many clients retry simultaneously.
         factor = uniform(1.0 - jitter, 1.0 + jitter)
         delay *= factor
-    return max(delay, MIN_RETRY_SLEEP)
+    return max(delay, _MIN_RETRY_SLEEP)
 
 
 @dc.dataclass(slots=True)
@@ -149,7 +203,7 @@ class _RetryContext:
     attempt: int
     max_attempts: int
     retry_config: RetryConfig
-    strategy: RetryStrategy
+    strategy: _RetryStrategy
 
 
 def _handle_retry_failure(
@@ -183,7 +237,7 @@ def _handle_retry_failure(
     if not retry_decider(exc, context.attempt, context.max_attempts):
         raise
 
-    return calculate_retry_delay(
+    return _calculate_retry_delay(
         context.attempt,
         context.retry_config.backoff,
         context.retry_config.jitter,
@@ -191,11 +245,11 @@ def _handle_retry_failure(
     )
 
 
-def retry_with_backoff[T](
+def _retry_with_backoff[T](
     func: cabc.Callable[[int], T],
     *,
     retry_config: RetryConfig,
-    strategy: RetryStrategy | None = None,
+    strategy: _RetryStrategy | None = None,
     uniform: cabc.Callable[[float, float], float] = random.uniform,  # ruff: ignore[suspicious-non-cryptographic-random-usage] - non-cryptographic jitter for retry backoff
 ) -> T:
     """Execute *func* until it succeeds or retries are exhausted.
@@ -205,7 +259,7 @@ def retry_with_backoff[T](
     logging). The strategy's ``should_retry`` decides whether to try again,
     defaulting to retrying until the configured maximum attempts. The delay
     between attempts is calculated from ``retry_config.backoff`` and
-    ``retry_config.jitter`` using :func:`calculate_retry_delay`, and the wait
+    ``retry_config.jitter`` using :func:`_calculate_retry_delay`, and the wait
     is performed via ``strategy.sleep`` (defaulting to :func:`time.sleep` when
     *strategy* is ``None``).
 
@@ -219,8 +273,8 @@ def retry_with_backoff[T](
     When the attempts run out, the last exception ``func`` raised propagates
     unchanged, so callers can still catch the specific error they expect.
     """
-    max_attempts = retry_config.retries
-    strat = strategy if strategy is not None else RetryStrategy()
+    max_attempts = retry_config.attempts
+    strat = strategy if strategy is not None else _RetryStrategy()
 
     attempt = 0
     while True:
@@ -239,13 +293,4 @@ def retry_with_backoff[T](
             attempt += 1
 
 
-__all__ = [
-    "DEFAULT_CONNECT_BACKOFF",
-    "DEFAULT_CONNECT_JITTER",
-    "DEFAULT_CONNECT_RETRIES",
-    "MIN_RETRY_SLEEP",
-    "RetryConfig",
-    "RetryStrategy",
-    "calculate_retry_delay",
-    "retry_with_backoff",
-]
+__all__ = ["RetryConfig"]

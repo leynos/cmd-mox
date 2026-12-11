@@ -26,7 +26,7 @@ def _context(
     """Build a valid connection context for transport tests."""
     return _ConnectionContext(
         timeout=timeout,
-        retry_config=RetryConfig(retries=1, backoff=0.0, jitter=0.0),
+        retry_config=RetryConfig(attempts=1, backoff=0.0, jitter=0.0),
         correlation_id="corr-1",
         deadline=deadline,
     )

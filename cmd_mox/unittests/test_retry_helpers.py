@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses as dc
 import types
 from unittest import mock
 
@@ -10,19 +11,83 @@ import pytest
 from cmd_mox.ipc import client as client_module
 from cmd_mox.ipc.client import (
     RetryConfig,
-    RetryStrategy,
-    calculate_retry_delay,
-    retry_with_backoff,
+    _calculate_retry_delay,
+    _retry_with_backoff,
+    _RetryStrategy,
 )
+
+
+def test_retry_config_validates_inputs() -> None:
+    """RetryConfig should reject invalid values eagerly."""
+    with pytest.raises(ValueError, match="attempts must be >= 1"):
+        RetryConfig(attempts=0)
+    with pytest.raises(ValueError, match="backoff must be >= 0 and finite"):
+        RetryConfig(backoff=-1)
+    with pytest.raises(ValueError, match="jitter must be between 0 and 1"):
+        RetryConfig(jitter=2.0)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(1.5, id="float"),
+        pytest.param("3", id="str"),
+        pytest.param(None, id="none"),
+        pytest.param(True, id="bool"),
+    ],
+)
+def test_retry_config_rejects_non_integer_attempts(value: object) -> None:
+    """RetryConfig should reject non-integer attempt counts eagerly."""
+    with pytest.raises(TypeError, match=r"^attempts must be an integer$"):
+        RetryConfig(attempts=value)  # type: ignore[arg-type, ty:invalid-argument-type] - the test deliberately supplies non-integer attempt counts
+
+
+def test_retry_config_is_frozen() -> None:
+    """A constructed retry policy cannot be mutated."""
+    config = RetryConfig()
+
+    with pytest.raises(dc.FrozenInstanceError):
+        config.attempts = 5  # type: ignore[misc, ty:invalid-assignment] - the test proves the frozen contract
+
+
+def test_retry_config_accepts_the_deprecated_retries_keyword() -> None:
+    """The old keyword still sets attempts, with a deprecation warning."""
+    with pytest.warns(DeprecationWarning, match="attempts"):
+        config = RetryConfig(retries=4)
+
+    assert config.attempts == 4, "the deprecated keyword did not set attempts"
+
+
+def test_retry_config_deprecated_retries_property_warns() -> None:
+    """The old read-only property still returns attempts and warns."""
+    config = RetryConfig(attempts=2)
+
+    with pytest.warns(DeprecationWarning, match="attempts"):
+        assert config.retries == 2, "the deprecated property changed the value"
+
+
+def test_retry_config_rejects_attempts_and_retries_together() -> None:
+    """Supplying both spellings is ambiguous and must fail."""
+    with pytest.raises(TypeError, match="not both"):
+        RetryConfig(attempts=2, retries=2)
+
+
+def test_retry_config_accepts_positional_fields() -> None:
+    """Attempts, backoff, and jitter remain positional."""
+    config = RetryConfig(4, 0.1, 0.3)
+
+    assert (config.attempts, config.backoff, config.jitter) == (4, 0.1, 0.3), (
+        "positional construction changed"
+    )
 
 
 def test_calculate_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Retry delay scales linearly and applies jitter bounds."""
-    assert calculate_retry_delay(1, 0.1, 0.0) == pytest.approx(0.2)
+    assert _calculate_retry_delay(1, 0.1, 0.0) == pytest.approx(0.2)
     fake_random = types.SimpleNamespace(uniform=mock.Mock(return_value=1.25))
     monkeypatch.setattr(client_module, "random", fake_random)
 
-    delay = calculate_retry_delay(0, 1.0, 0.5)
+    delay = _calculate_retry_delay(0, 1.0, 0.5)
 
     assert delay == pytest.approx(1.25)
     fake_random.uniform.assert_called_once_with(0.5, 1.5)
@@ -39,14 +104,14 @@ def test_retry_with_backoff_retries_then_succeeds() -> None:
             raise OSError("temporary")
         return "ok"
 
-    strategy = RetryStrategy(
+    strategy = _RetryStrategy(
         on_failure=lambda attempt_idx, exc: failures.append((attempt_idx, exc)),
         sleep=sleeps.append,
     )
 
-    result = retry_with_backoff(
+    result = _retry_with_backoff(
         attempt,
-        retry_config=RetryConfig(retries=2, backoff=0.1, jitter=0.0),
+        retry_config=RetryConfig(attempts=2, backoff=0.1, jitter=0.0),
         strategy=strategy,
     )
 
@@ -65,16 +130,16 @@ def test_retry_with_backoff_respects_should_retry() -> None:
         """Raise RuntimeError on every call so the retry policy decides what happens."""
         raise RuntimeError("boom")
 
-    strategy = RetryStrategy(
+    strategy = _RetryStrategy(
         on_failure=lambda attempt_idx, _exc: failures.append(attempt_idx),
         should_retry=lambda _exc, _attempt, _max: False,
         sleep=sleeps.append,
     )
 
     with pytest.raises(RuntimeError):
-        retry_with_backoff(
+        _retry_with_backoff(
             attempt,
-            retry_config=RetryConfig(retries=3, backoff=0.1, jitter=0.0),
+            retry_config=RetryConfig(attempts=3, backoff=0.1, jitter=0.0),
             strategy=strategy,
         )
 
@@ -98,15 +163,15 @@ def test_retry_with_backoff_passes_the_configured_jitter_through(
         """Fail every attempt so the backoff delay is observable."""
         raise OSError("temporary")
 
-    strategy = RetryStrategy(sleep=sleeps.append)
+    strategy = _RetryStrategy(sleep=sleeps.append)
 
     fake_random = types.SimpleNamespace(uniform=mock.Mock(return_value=1.5))
     monkeypatch.setattr(client_module, "random", fake_random)
 
     with pytest.raises(OSError, match="temporary"):
-        retry_with_backoff(
+        _retry_with_backoff(
             attempt,
-            retry_config=RetryConfig(retries=2, backoff=0.2, jitter=0.5),
+            retry_config=RetryConfig(attempts=2, backoff=0.2, jitter=0.5),
             strategy=strategy,
         )
 
@@ -131,15 +196,15 @@ def test_retry_with_backoff_reraises_the_final_failure_when_the_policy_retries()
         """Fail every attempt so the attempt limit, not the policy, ends the loop."""
         raise failure
 
-    strategy = RetryStrategy(
+    strategy = _RetryStrategy(
         should_retry=lambda _exc, _attempt, _max: True,
         sleep=sleeps.append,
     )
 
     with pytest.raises(OSError, match="temporary") as excinfo:
-        retry_with_backoff(
+        _retry_with_backoff(
             attempt,
-            retry_config=RetryConfig(retries=2, backoff=0.1, jitter=0.0),
+            retry_config=RetryConfig(attempts=2, backoff=0.1, jitter=0.0),
             strategy=strategy,
         )
 
@@ -160,15 +225,15 @@ def test_retry_with_backoff_reraises_a_single_retryable_failure_without_sleeping
         """Fail the only attempt with a retryable error."""
         raise failure
 
-    strategy = RetryStrategy(
+    strategy = _RetryStrategy(
         should_retry=lambda exc, _attempt, _max: isinstance(exc, ConnectionError),
         sleep=sleeps.append,
     )
 
     with pytest.raises(ConnectionError) as excinfo:
-        retry_with_backoff(
+        _retry_with_backoff(
             attempt,
-            retry_config=RetryConfig(retries=1, backoff=0.1, jitter=0.0),
+            retry_config=RetryConfig(attempts=1, backoff=0.1, jitter=0.0),
             strategy=strategy,
         )
 

@@ -33,7 +33,7 @@ if typ.TYPE_CHECKING:  # pragma: no cover - typing helpers only
     import collections.abc as cabc
     import subprocess
 
-    from cmd_mox.fs_retry import RetryConfig
+    from cmd_mox.fs_retry import RemovalRetryPolicy
 
 
 def _assert_is_shim(path: pathlib.Path) -> None:
@@ -211,12 +211,12 @@ def test_create_windows_shim_uses_shared_retry_config(
     launcher = tmp_path / "git.cmd"
     launcher.write_text("old")
 
-    calls: list[tuple[pathlib.Path, RetryConfig]] = []
+    calls: list[tuple[pathlib.Path, RemovalRetryPolicy]] = []
 
     def fake_retry_unlink(
         path: pathlib.Path,
         *,
-        config: RetryConfig,
+        config: RemovalRetryPolicy,
         logger: object | None = None,
         exc_factory: object | None = None,
     ) -> None:

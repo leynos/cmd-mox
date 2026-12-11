@@ -15,6 +15,7 @@ from pathlib import Path
 
 from cmd_mox import _bounded_thread
 from cmd_mox import _path_utils as path_utils
+from cmd_mox._validators import validate_positive_finite_timeout
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
 from cmd_mox.ipc.windows import (
     ERROR_FILE_NOT_FOUND,
@@ -30,22 +31,9 @@ from cmd_mox.ipc.windows import (
     write_pipe_payload,
 )
 
-from . import _client_events, _observability, wire
+from . import _client_events, _observability, _retry, wire
 from ._limits import MAX_MESSAGE_SIZE
-from ._retry import (
-    DEFAULT_CONNECT_BACKOFF,
-    DEFAULT_CONNECT_JITTER,
-    DEFAULT_CONNECT_RETRIES,
-    MIN_RETRY_SLEEP,
-    RetryConfig,
-    RetryStrategy,
-)
-from ._retry import (
-    calculate_retry_delay as _calculate_retry_delay,
-)
-from ._retry import (
-    retry_with_backoff as _retry_with_backoff,
-)
+from ._retry import RetryConfig, _RetryStrategy
 from .constants import KIND_INVOCATION, KIND_PASSTHROUGH_RESULT
 from .deadline import (
     compute_deadline,
@@ -70,7 +58,7 @@ IO_CANCEL_GRACE: typ.Final[float] = 1.0
 _SENTINEL: typ.Final[object] = object()
 
 
-def calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
+def _calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
     """Return the retry delay drawn from this module's jitter source.
 
     Binding the draw here keeps the process-wide :mod:`random` module out of
@@ -91,7 +79,7 @@ def calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
     float
         The bounded, optionally jittered retry delay in seconds.
     """
-    return _calculate_retry_delay(
+    return _retry._calculate_retry_delay(
         attempt,
         backoff,
         jitter,
@@ -99,11 +87,11 @@ def calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
     )
 
 
-def retry_with_backoff[T](
+def _retry_with_backoff[T](
     func: cabc.Callable[[int], T],
     *,
     retry_config: RetryConfig,
-    strategy: RetryStrategy | None = None,
+    strategy: _RetryStrategy | None = None,
 ) -> T:
     """Run *func* with the backoff policy and this module's jitter source.
 
@@ -121,7 +109,7 @@ def retry_with_backoff[T](
     T
         The value returned by the first successful invocation of *func*.
     """
-    return _retry_with_backoff(
+    return _retry._retry_with_backoff(
         func,
         retry_config=retry_config,
         strategy=strategy,
@@ -139,8 +127,8 @@ class _ConnectionContext:
     deadline: float | None = None
 
     def validate(self) -> None:
-        """Re-validate the retry configuration against the timeout."""
-        self.retry_config.validate(self.timeout)
+        """Reject an unusable timeout before any transport work begins."""
+        validate_positive_finite_timeout(self.timeout)
 
 
 def _pipe_handle_closer(handle: object) -> _bounded_thread.HandleCloser:
@@ -371,10 +359,10 @@ def _connect_unix_with_retries(
         """Limit retry backoff to the remaining request deadline."""
         time.sleep(min(delay, remaining(request_deadline)))
 
-    return retry_with_backoff(
+    return _retry_with_backoff(
         attempt_connect,
         retry_config=context.retry_config,
-        strategy=RetryStrategy(
+        strategy=_RetryStrategy(
             on_failure=partial(_log_connect_retry, "unix", context=context),
             sleep=bounded_sleep,
         ),
@@ -425,7 +413,6 @@ def _send_unix_request(
     context: _ConnectionContext,
 ) -> bytes:
     """Send one payload over a retried Unix connection and return the full reply."""
-    context.validate()
     deadline = resolve_deadline(
         context.timeout, fallback=context.deadline, compute=compute_deadline
     )
@@ -554,10 +541,10 @@ def _connect_pipe_with_retries(
             deadline=connect_deadline,
         )
 
-    return retry_with_backoff(
+    return _retry_with_backoff(
         open_handle,
         retry_config=context.retry_config,
-        strategy=RetryStrategy(
+        strategy=_RetryStrategy(
             on_failure=partial(_log_connect_retry, "named_pipe", context=context),
             should_retry=_should_retry_pipe_error,
             sleep=sleep,
@@ -786,15 +773,4 @@ def report_passthrough_result(
     )
 
 
-__all__ = [
-    "DEFAULT_CONNECT_BACKOFF",
-    "DEFAULT_CONNECT_JITTER",
-    "DEFAULT_CONNECT_RETRIES",
-    "MIN_RETRY_SLEEP",
-    "RetryConfig",
-    "RetryStrategy",
-    "calculate_retry_delay",
-    "invoke_server",
-    "report_passthrough_result",
-    "retry_with_backoff",
-]
+__all__ = ["RetryConfig", "invoke_server", "report_passthrough_result"]

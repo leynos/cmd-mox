@@ -463,6 +463,9 @@ reason = "nose matches the import prelude the two modules must share: __future__
 [[tool.duplication_gate.allow]]
 members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/_named_pipe_reply.py"]
 reason = "The adapter from wait_with_budget to each transport is intentionally parallel: the request read raises PipeReadCancelled with a timed_out flag, while reply delivery cancels the overlapped write and raises TimeoutError. Extracting it would need injected cancel and error-factory callbacks that obscure both outcomes; the shared wait, recheck, and finite-cap policy already lives in _deadline.wait_with_budget."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/ipc/_server_core.py", "cmd_mox/ipc/client.py"]
+reason = "Both modules validate one configured timeout with the same single call: TimeoutConfig.__post_init__ and _ConnectionContext.validate. The shared call is the whole contract, and a common helper would only rename validate_positive_finite_timeout. TimeoutConfig itself is retired when the callback servers take scalar timeout keywords, at which point this exception becomes stale and is removed."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"

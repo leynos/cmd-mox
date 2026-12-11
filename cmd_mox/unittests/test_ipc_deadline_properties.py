@@ -114,10 +114,10 @@ def test_retry_delay_stays_between_its_floor_and_jittered_ceiling(
 ) -> None:
     """A retry delay never falls below its floor or exceeds its jitter bound."""
     bounded_jitter = min(jitter, 1.0)
-    delay = _retry.calculate_retry_delay(attempt, backoff, bounded_jitter)
+    delay = _retry._calculate_retry_delay(attempt, backoff, bounded_jitter)
 
     ceiling = backoff * (attempt + 1) * (1.0 + bounded_jitter)
-    assert delay >= _retry.MIN_RETRY_SLEEP, "the retry delay fell below its floor"
-    assert delay <= max(_retry.MIN_RETRY_SLEEP, ceiling), (
+    assert delay >= _retry._MIN_RETRY_SLEEP, "the retry delay fell below its floor"
+    assert delay <= max(_retry._MIN_RETRY_SLEEP, ceiling), (
         "the retry delay exceeded its jittered ceiling"
     )

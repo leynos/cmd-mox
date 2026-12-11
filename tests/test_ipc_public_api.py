@@ -9,13 +9,9 @@ import typing as typ
 #: Every deliberate removal or addition must update this snapshot so an
 #: accidental re-export cannot quietly rejoin the package namespace.
 _EXPECTED_EXPORTS: typ.Final[tuple[str, ...]] = (
-    "DEFAULT_CONNECT_BACKOFF",
-    "DEFAULT_CONNECT_JITTER",
-    "DEFAULT_CONNECT_RETRIES",
     "KIND_INVOCATION",
     "KIND_PASSTHROUGH_RESULT",
     "MESSAGE_KINDS",
-    "MIN_RETRY_SLEEP",
     "CallbackIPCServer",
     "CallbackNamedPipeServer",
     "IPCHandlers",
@@ -26,12 +22,9 @@ _EXPECTED_EXPORTS: typ.Final[tuple[str, ...]] = (
     "PassthroughResult",
     "Response",
     "RetryConfig",
-    "RetryStrategy",
     "TimeoutConfig",
-    "calculate_retry_delay",
     "invoke_server",
     "report_passthrough_result",
-    "retry_with_backoff",
 )
 
 

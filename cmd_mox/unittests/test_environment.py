@@ -23,7 +23,7 @@ from cmd_mox.environment import (
     ensure_dir_exists,
 )
 from cmd_mox.errors import MissingEnvironmentError
-from cmd_mox.fs_retry import RetryConfig, RobustRmtreeError, robust_rmtree
+from cmd_mox.fs_retry import RemovalRetryPolicy, RobustRmtreeError, robust_rmtree
 from cmd_mox.unittests._env_helpers import (
     require_shim_dir,
     require_socket_path,
@@ -256,7 +256,9 @@ def test_robust_rmtree_retry_on_failure(tmp_path: Path) -> None:
         # Simulate transient failure followed by success
         mock_rmtree.side_effect = [OSError("Permission denied"), None]
 
-        robust_rmtree(test_dir, config=RetryConfig(max_attempts=3, retry_delay=0.01))
+        robust_rmtree(
+            test_dir, config=RemovalRetryPolicy(max_attempts=3, retry_delay=0.01)
+        )
 
         assert mock_rmtree.call_count == 2
 
@@ -271,7 +273,7 @@ def test_robust_rmtree_max_attempts_exceeded(tmp_path: Path) -> None:
 
         with pytest.raises(RobustRmtreeError) as exc:
             robust_rmtree(
-                test_dir, config=RetryConfig(max_attempts=2, retry_delay=0.01)
+                test_dir, config=RemovalRetryPolicy(max_attempts=2, retry_delay=0.01)
             )
 
         assert mock_rmtree.call_count == 2  # Initial + 1 retry
