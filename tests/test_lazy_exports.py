@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import builtins
 import importlib
+import importlib.abc
+import importlib.machinery
 import pkgutil
 import sys
 import typing as typ
@@ -18,7 +19,6 @@ from cmd_mox._lazy_exports import load_cmd_mox_fixture
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_REAL_IMPORT = builtins.__import__
 _ABSENT = object()
 _SUBMODULE_NAMES = tuple(
     sorted(info.name for info in pkgutil.iter_modules(cmd_mox.__path__))
@@ -28,18 +28,26 @@ _RESERVED_NAMES = (
 )
 
 
-def _blocked_import(
-    name: str,
-    globals_: cabc.Mapping[str, object] | None = None,
-    locals_: cabc.Mapping[str, object] | None = None,
-    fromlist: cabc.Sequence[str] | None = (),
-    level: int = 0,
-) -> object:
-    """Reject the pytest import so callers take their missing-dependency path."""
-    if name == "pytest":
-        msg = "No module named 'pytest'"
-        raise ModuleNotFoundError(msg, name="pytest")
-    return _REAL_IMPORT(name, globals_, locals_, fromlist, level)
+class _MissingPytestFinder(importlib.abc.MetaPathFinder):
+    """Meta-path finder that reports pytest as unavailable."""
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: cabc.Sequence[str] | None = None,
+        target: object = None,
+    ) -> importlib.machinery.ModuleSpec | None:
+        """Raise for pytest and defer every other module to later finders."""
+        if fullname == "pytest":
+            msg = "No module named 'pytest'"
+            raise ModuleNotFoundError(msg, name="pytest")
+
+
+def _block_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make a fresh pytest import fail as if pytest were not installed."""
+    monkeypatch.delitem(sys.modules, "cmd_mox.pytest_plugin", raising=False)
+    monkeypatch.delitem(sys.modules, "pytest", raising=False)
+    monkeypatch.setattr(sys, "meta_path", [_MissingPytestFinder(), *sys.meta_path])
 
 
 def _restore_module_attribute(request: pytest.FixtureRequest, name: str) -> None:
@@ -70,8 +78,7 @@ def test_load_cmd_mox_fixture_requires_pytest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A missing pytest import becomes a RuntimeError with its cause."""
-    monkeypatch.delitem(sys.modules, "cmd_mox.pytest_plugin", raising=False)
-    monkeypatch.setattr(builtins, "__import__", _blocked_import)
+    _block_pytest(monkeypatch)
 
     with pytest.raises(RuntimeError, match="requires pytest") as excinfo:
         load_cmd_mox_fixture()
@@ -139,8 +146,7 @@ def test_missing_transitive_dependency_is_not_converted(
     """A missing dependency inside a submodule propagates ModuleNotFoundError."""
     name = "pytest_plugin"
     _restore_module_attribute(request, name)
-    monkeypatch.delitem(sys.modules, "cmd_mox.pytest_plugin", raising=False)
-    monkeypatch.setattr(builtins, "__import__", _blocked_import)
+    _block_pytest(monkeypatch)
 
     with pytest.raises(ModuleNotFoundError, match="pytest"):
         getattr(cmd_mox, name)
