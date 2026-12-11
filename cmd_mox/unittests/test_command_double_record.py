@@ -7,7 +7,7 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.controller import CmdMox
+from cmd_mox.controller import CmdMox, Phase
 from cmd_mox.record.session import RecordingSession
 
 if typ.TYPE_CHECKING:
@@ -166,11 +166,12 @@ class TestRecordingSessionProperty:
 class TestFinalizationOrder:
     """Tests that recording finalization follows double registration order."""
 
-    def test_finalizes_in_double_registration_order(
+    @pytest.mark.requires_unix_sockets
+    def test_finalizes_in_double_registration_order_through_verify(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Recording configuration order does not reorder finalization."""
-        mox = CmdMox()
+        """verify() finalizes in registration order after teardown completes."""
+        mox = CmdMox(verify_on_exit=False)
         first = mox.spy("first")
         second = mox.spy("second")
         second.passthrough().record(tmp_path / "second.json")
@@ -182,11 +183,16 @@ class TestFinalizationOrder:
         seen: list[RecordingSession] = []
 
         def record_finalize(self: RecordingSession) -> None:
-            """Record which session finalization reached."""
+            """Record the session and the teardown state at finalization."""
             seen.append(self)
+            assert mox._server is None, "the server should be stopped first"
+            assert not mox._entered, "the environment should be restored first"
+            assert mox.phase is Phase.VERIFY, "the phase should advance first"
 
         monkeypatch.setattr(RecordingSession, "finalize", record_finalize)
-        mox._finalize_recording_sessions()
+        with mox:
+            mox.replay()
+            mox.verify()
 
         assert seen == [first_session, second_session], (
             "doubles finalize in registration order, not recording order"

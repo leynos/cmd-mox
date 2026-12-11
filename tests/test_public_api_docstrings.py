@@ -25,6 +25,7 @@ RAISES_CONTRACTS = [
             "LifecycleError",
             "MissingEnvironmentError",
             "OSError",
+            "RuntimeError",
             "UnexpectedCommandError",
             "UnfulfilledExpectationError",
             "ValueError",

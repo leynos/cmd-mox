@@ -345,6 +345,31 @@ slots from being quietly bypassed. The user-facing contract is in
 [0.3.0 migration guide](v0-3-0-migration-guide.md#6-treat-commanddouble-as-a-plain-class)
 covers upgrading existing tests.
 
+## Controller runtime mixins
+
+`cmd_mox/controller.py` owns the public `CmdMox` lifecycle and the
+shim-registration and replay-startup path. `_start_ipc_server` remains there so
+`cmd_mox.controller.create_shims` remains the patch point used by
+`tests/test_replay_error.py`; moving the method would move that seam with it.
+
+Two private mixins hold dispatch and verification mechanics so the expanded
+public NumPy docstrings do not push `cmd_mox/controller.py` past the DF12
+`max-module-lines = 800` ceiling. Keep each module below that limit when adding
+code.
+
+`cmd_mox/_controller_dispatch.py` owns `Phase`, the `_Unset` sentinel, and
+`_DispatchRuntime`: invocation dispatch, response selection for regular,
+replay-backed, and passthrough doubles, fail-fast rejection recording,
+completed-invocation recording, and the bounded-journal decision about
+retaining a stub call.
+
+`cmd_mox/_controller_verification.py` owns `_VerificationRuntime`: lifecycle
+preconditions, ordered verifier execution and rejected-call reporting,
+replay-session consumption checks, and recording-session finalization.
+
+`CmdMox(_DispatchRuntime, _VerificationRuntime)` inherits both mixins. Private
+method names are unchanged, so internal callers and tests keep working.
+
 ## Coverage ownership
 
 Pull-request CI generates coverage with the ratchet (`with-ratchet: 'true'`)
@@ -1150,8 +1175,8 @@ discarded, and preserves the supplied order for the remaining checks.
 
 `CommandDouble.record_invocation(invocation)` owns the per-double
 `is_recording` rule. The regular, rejected, matched-replay, and passthrough
-dispatch paths in `cmd_mox/controller.py` all call it; stubs never append to
-`double.invocations`. `CommandDouble.in_order()` keeps the private
+dispatch paths in `cmd_mox/_controller_dispatch.py` all call it; stubs never
+append to `double.invocations`. `CommandDouble.in_order()` keeps the private
 `controller._register_order()` guard so the flag change is atomic with
 recording and a bounded journal raises immediately after discarded stub
 history. Direct `Expectation.in_order()` sets the same flag but defers that
@@ -1611,6 +1636,12 @@ precise function and generated class types in
 reaches them in each reason. Run `df12-skylos validate-config` (through the
 `$(SKYLOS)` macro) after changing these rules.
 
+Skylos does not follow attribute calls made through inherited mixin state, so
+four typed `[[tool.skylos.dead_code.entrypoints]]` rules name
+`RejectionLedger.record`, `RejectionLedger.first`,
+`PassthroughCoordinator.mark_recorded`, and `PassthroughCoordinator.reset`.
+Each rule carries its mixin caller and the reason the call cannot be followed.
+
 Skylos parses source with the AST implementation of its own runtime. The tool
 environment therefore pins Python 3.14 (`python = "3.14"` in
 `[tool.df12_skylos]`) to prevent newer syntax from producing phantom findings.
@@ -1690,6 +1721,11 @@ describe the entry as protection against every new clone. Never use a
 repository-wide wildcard, mass-generated reasons, or an automatic allowlisting
 of the initial scan. No exceptions were copied from the reference repository;
 each one here was adjudicated against this tree.
+
+`cmd_mox/test_doubles.py` and `cmd_mox/_controller_verification.py` each
+declare an independent `TYPE_CHECKING`-only import block. A reasoned
+`[[tool.duplication_gate.allow]]` entry records why sharing the block would
+create a module that exists only to re-export unrelated type names.
 
 The gate prints allow entries that matched no finding. Absence from a capped
 ranked report means "unmatched in this scan"; it is not proof the duplication

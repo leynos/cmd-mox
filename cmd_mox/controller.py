@@ -296,6 +296,13 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         A failed late registration removes the name it added, so the same
         command can be registered again after the underlying problem is fixed.
 
+        Parameters
+        ----------
+        name : str
+            Command name to register. Late registration during replay also
+            requires a safe command filename; see
+            :func:`cmd_mox.shimgen.ensure_shim`.
+
         Raises
         ------
         ValueError
@@ -401,6 +408,12 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
     def stub(self, command_name: str) -> CommandDouble:
         """Create or retrieve a stub for *command_name*.
 
+        Parameters
+        ----------
+        command_name : str
+            Name of the command to double. Registration constraints are
+            described on :meth:`register_command`.
+
         Returns
         -------
         CommandDouble
@@ -424,6 +437,12 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
     def mock(self, command_name: str) -> CommandDouble:
         """Create or retrieve a mock for *command_name*.
 
+        Parameters
+        ----------
+        command_name : str
+            Name of the command to double. Registration constraints are
+            described on :meth:`register_command`.
+
         Returns
         -------
         CommandDouble
@@ -446,6 +465,12 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
 
     def spy(self, command_name: str) -> CommandDouble:
         """Create or retrieve a spy for *command_name*.
+
+        Parameters
+        ----------
+        command_name : str
+            Name of the command to double. Registration constraints are
+            described on :meth:`register_command`.
 
         Returns
         -------
@@ -508,9 +533,10 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         Verification is valid only while the controller is in
         :class:`Phase.REPLAY` and the replay environment is available. It
         compares the calls reported by the shims with the registered doubles,
-        then stops the IPC server, restores the environment, persists
-        recording fixtures, and moves the controller to
-        :class:`Phase.VERIFY` when teardown succeeds.
+        then stops the IPC server, restores the environment, moves the
+        controller to :class:`Phase.VERIFY`, and persists recording fixtures.
+        A fixture-persistence failure leaves the controller in
+        :class:`Phase.VERIFY`.
 
         Raises
         ------
@@ -538,6 +564,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             If a recording session's fixture path names no file, for example
             ``Path("/")``. An existing named directory instead reaches the
             atomic writer and raises ``AtomicWriteError``.
+        RuntimeError
+            If teardown cannot remove the temporary shim directory. The
+            message lists the failures and chains the first ``OSError``.
         ExpectationConfigurationError
             If an ordered stub was marked ``in_order()`` only after a bounded
             journal discarded its calls.
@@ -545,19 +574,23 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         Notes
         -----
         Checks run in a fixed order: unexpected or mismatched calls, the
-        ordered sequence, mock counts, then replay-fixture consumption. The
-        first failure wins and later checks do not run.
+        ordered sequence, counts for mocks and explicitly counted spies, then
+        replay-fixture consumption. The first failure wins and later checks do
+        not run.
 
         Teardown always follows the checks, even when one fails. The IPC
-        server stops first, the environment is restored next, and recording
-        sessions then persist their fixtures in double registration order; the
-        first session that fails stops later sessions from saving. Both
-        finalizer helpers are attempted even when the first raises, and the
-        first finalizer error is re-raised in place of a check failure, as
-        Python raises the exception from the ``finally`` block. If
-        ``self._server.stop()`` raises, the server reference is cleared but
-        environment restoration is skipped, because that call never returns.
-        Precondition failures happen before any teardown.
+        server stops first, the environment is restored next, and the
+        controller moves to :class:`Phase.VERIFY`; recording sessions then
+        persist their fixtures in double registration order, and the first
+        session that fails stops later sessions from saving. A persistence
+        failure therefore leaves the controller in :class:`Phase.VERIFY`
+        rather than returning it to replay. Both finalizer helpers are
+        attempted even when the first raises, and the first finalizer error is
+        re-raised in place of a check failure, as Python raises the exception
+        from the ``finally`` block. If ``self._server.stop()`` raises, the
+        server reference is cleared but environment restoration is skipped,
+        because that call never returns. Precondition failures happen before
+        any teardown.
 
         Mocks are always count-checked. A spy is count-checked only after an
         explicit :meth:`CommandDouble.times_called` call, and an ordered stub
