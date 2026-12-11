@@ -87,13 +87,14 @@ class _BufferedInput:
         self._after_read = after_read
         self.read_calls = 0
 
-    def read1(self, _size: int) -> bytes:
+    def read1(self, _size: int) -> bytes | None:
         """Return one queued chunk and count the read attempt.
 
         Returns
         -------
-        bytes
-            The next byte chunk from the configured input.
+        bytes or None
+            The next byte chunk from the configured input. Subclasses may
+            report ``None`` for a no-progress read, as ``read1`` allows.
         """
         self.read_calls += 1
         if self._after_read is not None:
