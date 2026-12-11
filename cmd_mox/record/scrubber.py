@@ -190,12 +190,13 @@ class RuleReportingScrubber(Scrubber, typ.Protocol):
     recording nor its rules are stored.
 
     Rules are merged in report order and deduplicated by value equality,
-    keeping the first occurrence.  The session copies each rule and its
-    ``applied_to`` list before storing it, so mutating the reported objects
-    afterwards cannot change the persisted fixture.  The sequence is
-    materialized and copied before the session acquires its state lock, so
-    iteration may call back into the session without deadlocking; an iterator
-    that raises part-way discards both the recording and every rule.
+    keeping the first occurrence.  The session normalizes each rule to a plain
+    :class:`ScrubbingRule` with its own ``applied_to`` list before storing it,
+    so mutating the reported objects afterwards cannot change the persisted
+    fixture, and a subclass hook never runs under the session lock.  The
+    sequence is materialized and copied before the session acquires its state
+    lock, so iteration may call back into the session without deadlocking; an
+    iterator that raises part-way discards both the recording and every rule.
 
     Do not call ``record()`` on the same session from this method or while
     iterating the returned sequence: it re-enters the scrubber and can recurse

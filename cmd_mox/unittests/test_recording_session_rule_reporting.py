@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+import threading
 import typing as typ
 
 import pytest
@@ -231,10 +232,62 @@ class TestRecordingSessionRuleReporting:
         )
         holder["session"] = session
         session.start()
+        errors: list[Exception] = []
+
+        def _record() -> None:
+            """Record one invocation, capturing any failure."""
+            try:
+                session.record(_make_invocation(), _make_response())
+            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+                errors.append(exc)
+
+        thread = threading.Thread(target=_record, daemon=True)
+        thread.start()
+        thread.join(timeout=10)
+
+        assert not thread.is_alive(), "rule iteration deadlocked on the session lock"
+        assert errors == []
+        assert session.finalize().scrubbing_rules == [rule]
+
+    def test_rule_subclass_hooks_do_not_run_under_the_session_lock(
+        self, tmp_path: Path
+    ) -> None:
+        """A reported subclass is normalized before the locked finalize copy."""
+        holder: dict[str, RecordingSession] = {}
+
+        @dc.dataclass(slots=True)
+        class _ReentrantRule(ScrubbingRule):
+            """Rule subclass that takes the session lock when constructed."""
+
+            def __post_init__(self) -> None:
+                """Acquire the session lock, which would deadlock if held."""
+                holder["session"].start()
+
+        class _SubclassReportingScrubber:
+            """Scrubber double that reports a re-entrant rule subclass."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return the recording unchanged."""
+                return recording
+
+            def scrub_with_rules(
+                self, recording: RecordedInvocation
+            ) -> tuple[RecordedInvocation, tuple[ScrubbingRule, ...]]:
+                """Construct and report the re-entrant subclass."""
+                rule = _ReentrantRule(pattern="secret", replacement="[redacted]")
+                return recording, (rule,)
+
+        session = RecordingSession(
+            tmp_path / "fixture.json", scrubber=_SubclassReportingScrubber()
+        )
+        holder["session"] = session
+        session.start()
 
         session.record(_make_invocation(), _make_response())
 
-        assert session.finalize().scrubbing_rules == [rule]
+        (saved,) = session.finalize().scrubbing_rules
+        assert type(saved) is ScrubbingRule
+        assert saved == ScrubbingRule(pattern="secret", replacement="[redacted]")
 
     def test_mutating_reported_rule_after_recording_does_not_change_fixture(
         self, tmp_path: Path

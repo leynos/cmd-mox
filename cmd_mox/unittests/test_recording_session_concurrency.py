@@ -11,6 +11,7 @@ import pytest
 from cmd_mox._atomic_write import AtomicWriteError, AtomicWriteStage
 from cmd_mox.errors import LifecycleError
 from cmd_mox.record.fixture import FixtureFile, RecordedInvocation
+from cmd_mox.record.scrubber import ScrubbingRule
 from cmd_mox.record.session import RecordingSession
 from cmd_mox.unittests.test_recording_session import (
     _make_invocation,
@@ -283,6 +284,118 @@ class TestRecordingSessionConcurrency:
         assert session._recordings == []
         assert scrubber.fixture is not None
         assert scrubber.fixture.recordings == []
+
+    def test_finalize_during_rule_reporting_rejects_rules_too(
+        self, tmp_path: Path
+    ) -> None:
+        """A finalize that wins the race stores neither recording nor rules."""
+        path = tmp_path / "out.json"
+        scrub_entered = threading.Event()
+        scrub_release = threading.Event()
+        rule = ScrubbingRule(pattern="secret", replacement="[redacted]")
+
+        class _BlockingReportingScrubber:
+            """Reporting scrubber that blocks before returning its rule."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return the scrubbed recording without exposing the rule."""
+                return self.scrub_with_rules(recording)[0]
+
+            def scrub_with_rules(
+                self, recording: RecordedInvocation
+            ) -> tuple[RecordedInvocation, tuple[ScrubbingRule, ...]]:
+                """Signal entry, wait for release, then report the rule."""
+                scrub_entered.set()
+                assert scrub_release.wait(timeout=10)
+                return recording, (rule,)
+
+        session = RecordingSession(path, scrubber=_BlockingReportingScrubber())
+        session.start()
+        errors: list[Exception] = []
+
+        def _record() -> None:
+            """Record one invocation, capturing the expected lifecycle error."""
+            try:
+                session.record(_make_invocation(), _make_response())
+            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+                errors.append(exc)
+
+        thread = threading.Thread(target=_record, daemon=True)
+        thread.start()
+        assert scrub_entered.wait(timeout=5), "the scrubber never started"
+
+        fixture = session.finalize()
+        assert fixture.recordings == []
+        assert fixture.scrubbing_rules == []
+
+        scrub_release.set()
+        _join_all([thread])
+
+        assert len(errors) == 1
+        assert isinstance(errors[0], LifecycleError)
+        assert session._recordings == []
+        assert session._applied_rules == []
+        loaded = FixtureFile.load(path)
+        assert loaded.recordings == []
+        assert loaded.scrubbing_rules == []
+
+    def test_concurrent_reporting_keeps_every_distinct_rule(
+        self, tmp_path: Path
+    ) -> None:
+        """Concurrent record() calls lose no reported rule."""
+        path = tmp_path / "out.json"
+        worker_count = 8
+        barrier = threading.Barrier(worker_count)
+
+        class _CommandRuleScrubber:
+            """Reporting scrubber that derives a distinct rule per command."""
+
+            def scrub(self, recording: RecordedInvocation) -> RecordedInvocation:
+                """Return the scrubbed recording without exposing the rule."""
+                return self.scrub_with_rules(recording)[0]
+
+            def scrub_with_rules(
+                self, recording: RecordedInvocation
+            ) -> tuple[RecordedInvocation, tuple[ScrubbingRule, ...]]:
+                """Report one rule whose pattern is the invocation command."""
+                rule = ScrubbingRule(
+                    pattern=recording.command,
+                    replacement="<redacted>",
+                )
+                return recording, (rule,)
+
+        session = RecordingSession(path, scrubber=_CommandRuleScrubber())
+        session.start()
+        errors: list[Exception] = []
+
+        def _record(index: int) -> None:
+            """Record one uniquely named invocation, capturing failures."""
+            try:
+                barrier.wait(timeout=5)
+                session.record(
+                    _make_invocation(command=f"cmd-{index}"), _make_response()
+                )
+            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=_record, args=(index,), daemon=True)
+            for index in range(worker_count)
+        ]
+        for thread in threads:
+            thread.start()
+        _join_all(threads)
+
+        assert errors == []
+        fixture = session.finalize()
+        loaded = FixtureFile.load(path)
+        expected_patterns = {f"cmd-{index}" for index in range(worker_count)}
+
+        assert len(fixture.recordings) == worker_count
+        assert len(fixture.scrubbing_rules) == worker_count
+        assert {rule.pattern for rule in fixture.scrubbing_rules} == expected_patterns
+        assert len(loaded.scrubbing_rules) == worker_count
+        assert {rule.pattern for rule in loaded.scrubbing_rules} == expected_patterns
 
     def test_scrubber_exception_propagates_without_consuming_a_sequence(
         self, tmp_path: Path
