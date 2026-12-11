@@ -68,7 +68,9 @@ FENCE_DELIMITERS = ("```", "~~~")
 # A fence nested in a blockquote, or opened on a list-item line, cannot carry
 # a marker beside it, so the gate rejects it rather than letting it pass as
 # prose. Fences indented under a list item on their own lines are supported.
-NESTED_FENCE_OPENER = re.compile(r"^\s*(?:(?:>\s*)+|(?:[-*+]|\d+[.)])\s+)(?:```|~~~)")
+NESTED_FENCE_OPENER = re.compile(
+    r"^\s*(?:(?:>\s*)|(?:(?:[-*+]|\d+[.)])\s+))+(?:```|~~~)"
+)
 # Variables that would leak the outer pytest session into a child run.
 _INHERITED_PREFIXES = ("PYTEST_", "CMOX_", "CMD_MOX_")
 # A child pytest run that collects nothing exits with this status.
@@ -126,25 +128,43 @@ def _is_collected_test(node: ast.stmt) -> bool:
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
 
 
-def _real_assertions(
-    node: ast.AST, *, enter_definitions: bool
-) -> cabc.Iterator[ast.Assert]:
-    """Yield non-constant ``assert`` statements below ``node``."""
+def _real_assertions(node: ast.AST) -> cabc.Iterator[ast.Assert]:
+    """Yield non-constant ``assert`` statements below ``node``, skipping definitions."""
     for child in ast.iter_child_nodes(node):
-        if isinstance(child, _DEFINITIONS) and not enter_definitions:
+        if isinstance(child, _DEFINITIONS):
             continue
         if isinstance(child, ast.Assert) and not isinstance(child.test, ast.Constant):
             yield child
-        yield from _real_assertions(child, enter_definitions=enter_definitions)
+        yield from _real_assertions(child)
+
+
+def _collected_test_bodies(tree: ast.Module) -> cabc.Iterator[ast.AST]:
+    """Yield the functions pytest collects: ``test_*`` and ``Test*.test_*``."""
+    for node in tree.body:
+        match node:
+            case ast.ClassDef(name=name, body=body) if name.startswith("Test"):
+                yield from (
+                    item
+                    for item in body
+                    if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
+                    and item.name.startswith("test_")
+                )
+            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) if (
+                name.startswith("test_")
+            ):
+                yield node
+            case _:
+                pass
 
 
 def _has_outcome_assertion(code: str) -> bool:
     """Return whether running ``code`` checks something that can actually fail.
 
-    An ``assert`` on a constant, such as ``assert True``, proves nothing. In a
-    pytest module the collected tests run, so assertions inside definitions
-    count; a script runs only its module-level statements, so an assertion
-    inside a function or class it never calls does not.
+    Only assertions that execute count: module-level statements, and the
+    bodies of the tests pytest collects. An ``assert`` on a constant, such as
+    ``assert True``, proves nothing, and one inside a helper function, a class
+    body, or a nested definition counts only if something runs it, which the
+    gate does not try to prove, so it is not accepted as the outcome check.
 
     Returns
     -------
@@ -152,8 +172,8 @@ def _has_outcome_assertion(code: str) -> bool:
         Whether the code executes at least one non-constant ``assert``.
     """
     tree = ast.parse(code)
-    collected = any(_is_collected_test(node) for node in tree.body)
-    return next(_real_assertions(tree, enter_definitions=collected), None) is not None
+    scopes: list[ast.AST] = [tree, *_collected_test_bodies(tree)]
+    return any(next(_real_assertions(scope), None) is not None for scope in scopes)
 
 
 def _dedent_body(lines: list[str], indent: str) -> str:

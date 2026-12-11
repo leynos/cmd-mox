@@ -342,7 +342,19 @@ def test_an_assertion_in_an_uncalled_function_is_not_an_outcome_check() -> None:
         parse_examples("doc.md", text)
 
 
-@pytest.mark.parametrize("marker", ["- ", "* ", "1. ", "2) "])
+def test_an_assertion_in_an_uncalled_pytest_helper_is_not_an_outcome_check() -> None:
+    """A collected test that asserts nothing cannot borrow a helper's assert."""
+    text = (
+        "<!-- tested-example: helper -->\n```python\n"
+        "def helper():\n    assert 1 == 2\n\n\ndef test_example():\n    pass\n```\n"
+    )
+    with pytest.raises(ExampleGateError, match="example has no outcome check"):
+        parse_examples("doc.md", text)
+
+
+@pytest.mark.parametrize(
+    "marker", ["- ", "* ", "1. ", "2) ", "- > ", "> - ", "1. > > "]
+)
 def test_fences_opening_on_a_list_item_line_are_rejected(marker: str) -> None:
     """An unterminated fence on a list-item line must not pass as prose."""
     text = f"Intro.\n\n{marker}```python\n  assert False\n"
