@@ -44,13 +44,14 @@ exception and passes it to `_CmdMoxManager.exit()` as `body_exception`.
 `pytest_runtest_makereport` stores a failed call-stage exception in
 `STASH_CALL_EXCEPTION`, next to the `STASH_CALL_FAILED` boolean. It records
 every failed call because `request.getfixturevalue("cmd_mox")` can request the
-fixture dynamically without adding it to `item.fixturenames`; the manager reads
-the entry only when the fixture entered. `pytest_runtest_call` stores the same
-exception for call-stage `KeyboardInterrupt` and `SystemExit`, which pytest can
-propagate before the reporting hook runs. `pytest_runtest_teardown` deletes any
-remaining call-failure entries after fixture teardown, so a failing test that
-never uses the fixture does not retain its traceback for the rest of the
-session.
+fixture dynamically without adding it to `item.fixturenames`.
+`_CmdMoxManager.exit()` reads and clears the entry at its start, before the
+`_entered` check, so the unentered exit path consumes it too.
+`pytest_runtest_call` stores the same exception for call-stage
+`KeyboardInterrupt` and `SystemExit`, which pytest can propagate before the
+reporting hook runs. `pytest_runtest_teardown` deletes any remaining
+call-failure entries after fixture teardown, so a failing test that never uses
+the fixture does not retain its traceback for the rest of the session.
 
 During teardown, `_CmdMoxManager.exit()` consumes both stash entries and
 combines them with `body_failed`. The exception thrown through the fixture wins
@@ -973,7 +974,7 @@ The pytest-plugin lifecycle tests share their own helpers outside
   exception type, notes, and teardown sections.
 - `tests/helpers/controller.py` exports `enter_replay_and_raise()` for the
   controller note tests.
-- `tests/conftest.py` defines the `make_manager()` fixture, which builds a
+- The root `conftest.py` defines the `make_manager()` fixture, which builds a
   plugin manager backed by a stub `CmdMox`;
   `tests/helpers/pytest_plugin_stubs.py` holds the stubs and
   `ExitSpyCmdMoxManager`.
