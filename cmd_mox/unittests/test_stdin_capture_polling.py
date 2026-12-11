@@ -19,10 +19,10 @@ from cmd_mox import _stdin_system as stdin_system
 from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.unittests._shim_test_support import _BufferedInput, _DescriptorStdin
 from cmd_mox.unittests._stdin_capture_fakes import (
+    _AdvancingPoller,
     _budgeted_poller_system,
     _Clock,
     _DescriptorStream,
-    _NeverReadyPoller,
     _NoFileno,
     _open_pipe_stream,
     _ScriptedBufferedInput,
@@ -351,14 +351,21 @@ def test_wait_for_readiness_uses_the_remaining_deadline() -> None:
     ("poller_kind", "clock_now", "timeout", "expected_waits"),
     [
         pytest.param(
-            "never-ready",
+            "no-readiness",
             0.0,
             0.25,
             [1_000],
-            id="readiness-at-the-deadline",
+            id="deadline-reached-without-readiness",
         ),
         pytest.param(
-            "ready",
+            "ready-at-deadline",
+            0.0,
+            0.25,
+            [1_000],
+            id="readiness-reported-at-the-deadline",
+        ),
+        pytest.param(
+            "already-expired",
             1.0,
             0.5,
             [],
@@ -372,11 +379,13 @@ def test_wait_for_readiness_expires(
     timeout: float,
     expected_waits: list[int],
 ) -> None:
-    """An expired deadline raises instead of accepting readiness."""
+    """An expired deadline raises even when readiness is reported."""
     clock = _Clock(now=clock_now)
-    poller: _ScriptedPoller | _NeverReadyPoller
-    if poller_kind == "never-ready":
-        poller = _NeverReadyPoller(clock, advance=1.0)
+    poller: _ScriptedPoller | _AdvancingPoller
+    if poller_kind == "ready-at-deadline":
+        poller = _AdvancingPoller(clock, advance=1.0, events=[(9, _READY_EVENT)])
+    elif poller_kind == "no-readiness":
+        poller = _AdvancingPoller(clock, advance=1.0)
     else:
         poller = _ScriptedPoller(events=[(9, _READY_EVENT)])
 
@@ -405,6 +414,18 @@ def test_wait_for_readiness_keeps_a_one_millisecond_remainder() -> None:
 
     assert poller.timeouts == [1], (
         "a one-millisecond remainder must not round up to two ticks"
+    )
+
+
+def test_wait_for_readiness_rounds_a_sub_millisecond_remainder_up() -> None:
+    """A sub-millisecond remainder still polls for at least one tick."""
+    clock = _Clock()
+    poller = _ScriptedPoller(events=[(9, _READY_EVENT)])
+
+    capture._wait_for_readiness(capture._PollContext(9, poller, 1.0, 0.0004, clock))
+
+    assert poller.timeouts == [1], (
+        "a sub-millisecond remainder must round up to one millisecond"
     )
 
 

@@ -23,7 +23,7 @@ from cmd_mox.unittests._shim_test_support import (
 )
 from cmd_mox.unittests._stdin_capture_fakes import (
     _Clock,
-    _NeverReadyPoller,
+    _AdvancingPoller,
     _PollBudgetExceededError,
     _poller_system,
     _RecordingNativePoller,
@@ -162,7 +162,7 @@ def test_create_invocation_reports_stdin_timeout(
     stream = _DescriptorStdin(stdin_pipe_descriptor, buffer=buffer)
     clock = _Clock()
     system = _SystemDouble(
-        create_poller_override=lambda _descriptor: _NeverReadyPoller(
+        create_poller_override=lambda _descriptor: _AdvancingPoller(
             clock, advance=0.01
         ),
     )

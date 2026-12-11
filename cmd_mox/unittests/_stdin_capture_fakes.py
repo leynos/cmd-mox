@@ -234,11 +234,12 @@ class _ScriptedPoller:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _NeverReadyPoller:
-    """Poller double that advances a fake clock and never reports readiness."""
+class _AdvancingPoller:
+    """Poller double that advances a fake clock and reports scripted events."""
 
     clock: _Clock
     advance: float
+    events: list[tuple[int, int]] = dataclasses.field(default_factory=list)
     gate: _ScriptedPoller = dataclasses.field(default_factory=_ScriptedPoller)
 
     @property
@@ -247,12 +248,12 @@ class _NeverReadyPoller:
         return self.gate.timeouts
 
     def poll(self, timeout: int, /) -> list[tuple[int, int]]:
-        """Charge *advance* seconds to the clock and report no events.
+        """Charge *advance* seconds to the clock and report *events*.
 
         Returns
         -------
         list[tuple[int, int]]
-            Always empty, so the caller keeps waiting.
+            The scripted readiness events, empty to model a stalled poller.
 
         Notes
         -----
@@ -261,7 +262,43 @@ class _NeverReadyPoller:
         """
         self.clock.now += self.advance
         self.gate.poll(timeout)
-        return []
+        return list(self.events)
+
+
+def _finite_eof_reader() -> cabc.Callable[[object, int], tuple[int, bytes]]:
+    """Return a ``ReadFile`` script yielding one EOF, then failing on reuse."""
+    calls = 0
+
+    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
+        """Yield one EOF, then fail if the reader asks again."""
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            msg = "read after EOF"
+            raise _ReadPastEofError(msg)
+        return 0, b""
+
+    return read_file
+
+
+def _stalled_eof_reader(
+    started: threading.Event, release: threading.Event
+) -> cabc.Callable[[object, int], tuple[int, bytes]]:
+    """Return a ``ReadFile`` script that stalls once, then yields one EOF."""
+    read = False
+
+    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
+        """Block until released, yield EOF, then fail if read again."""
+        nonlocal read
+        if read:
+            msg = "read after EOF"
+            raise _ReadPastEofError(msg)
+        started.set()
+        release.wait(5.0)
+        read = True
+        return 0, b""
+
+    return read_file
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
