@@ -2002,20 +2002,14 @@ uv run --python 3.13 --with mutmut==3.6.0 mutmut run
 The sandbox is a copy, not a checkout. Mutmut copies `source_paths`,
 `also_copy`, and a fixed set of test directories into `mutants/`, then runs the
 suite there through `uv run`. A repository file a test reads must therefore be
-listed in `also_copy`; the committed spelling policy (`typos.local.toml`) and
-the gated documentation (`README.md`, and `docs/` for the user guide and
-migration guide) are copied for that reason.
-`tests/test_mutation_sandbox_contract.py` pins that property for every gated
-document.
+listed in `also_copy`; the committed spelling policy (`typos.local.toml`) is
+copied for that reason. `tests/test_mutation_sandbox_contract.py` pins that
+property.
 
-The sandbox also instruments `cmd_mox` with mutmut's trampoline, which a child
-process cannot import unless it runs from the sandbox root. The documentation
-examples deliberately run pytest from a temporary project, so the
-subprocess-backed example checks skip while `mutmut` is imported; the
-in-process parser checks still run. The platform deprecation tests keep their
-warning-count and message assertions under mutation, but omit the fixed
-`stacklevel` caller attribution, because the trampoline necessarily inserts
-frames between the helper and its caller.
+The platform deprecation tests keep their warning-count, category and message
+assertions under mutation, but omit the fixed `stacklevel` caller attribution,
+because the trampoline necessarily inserts frames between the helper and its
+caller.
 
 The gated documents are also read at collection time: `DOCUMENTS` in
 `tests/helpers/documentation_examples.py` names `README.md`,
