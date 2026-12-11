@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0-beta1] - 2026-12-10
+## [0.3.0-beta1] - 2026-12-11
 
 _If you are upgrading: please see the
 [0.3.0 migration guide](docs/v0-3-0-migration-guide.md)._
