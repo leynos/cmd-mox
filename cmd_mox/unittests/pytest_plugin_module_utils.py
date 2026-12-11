@@ -1,4 +1,13 @@
-"""Utilities for constructing synthetic pytest modules in plugin tests."""
+"""Utilities for synthetic pytest modules and pytester projects.
+
+The module builds the generated test-module bodies and ``LifecyclePhase``
+markers used by the plugin tests, and provides the mutation-only
+``write_mutmut_pytester_config`` helper. That helper writes a ``[mutmut]``
+``source_paths`` ``setup.cfg`` into a pytester project, and only when
+``MUTANT_UNDER_TEST`` is set, so a nested subprocess can import the mutated
+package. Its consumers are ``cmd_mox/unittests/test_pytest_plugin.py`` and
+``cmd_mox/unittests/test_pytest_plugin_module_utils_unit.py``.
+"""
 
 from __future__ import annotations
 

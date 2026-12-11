@@ -242,10 +242,12 @@ class _FakeGetShortPathNameW:
     """Callable ``GetShortPathNameW`` following its buffer contract."""
 
     def __init__(self, api: FakeWindowsPathApi) -> None:
-        """Create a function double with unset ctypes metadata."""
+        """Create a function double with ctypes' default metadata."""
         self._api = api
         self.argtypes: tuple[object, ...] = ()
-        self.restype: object = None
+        # ctypes defaults a foreign function's result to C int; None would
+        # declare a void result, which is what an explicit assignment does.
+        self.restype: object = ctypes.c_int
 
     def __call__(self, path: str, buffer: UnicodeBuffer, size: int) -> int | None:
         """Resolve *path* into *buffer*, reporting the size it would need.
