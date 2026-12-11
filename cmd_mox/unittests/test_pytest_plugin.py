@@ -276,6 +276,7 @@ def test_call_hook_does_not_warn_on_ordinary_test_failure(
     """Ordinary assertion failures must not escape hook-wrapper teardown."""
     monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    plugin_utils.write_mutmut_pytester_config(pytester.path)
     inner_ini = pytester.makeini("[pytest]\n")
     pytester.makeconftest('pytest_plugins = ("cmd_mox.pytest_plugin",)')
     pytester.makepyfile(
@@ -327,6 +328,7 @@ def test_call_hook_preserves_body_exception_during_verification_failure(
     """Test-body interrupts and worker exits remain primary at teardown."""
     monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    plugin_utils.write_mutmut_pytester_config(pytester.path)
     inner_ini = pytester.makeini("[pytest]\n")
     exception_name = test_case.exception_type.__name__
     pytester.makeconftest(

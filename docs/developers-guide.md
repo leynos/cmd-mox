@@ -1993,6 +1993,29 @@ one only when none exists, so the write happens at a visible call site. The root
 `nodeid`, but only while `mutmut` is imported and the alias is absent, so an
 ordinary test run keeps pytest's public interface.
 
+Two more mutation-only accommodations live beside that alias. Mutmut rewrites
+every mutated module to read its configuration when imported, and the reader
+looks only at the process working directory. Pytester subprocesses run from
+their temporary project and inherit the parent's `mutants/` directory on
+`PYTHONPATH`, so `write_mutmut_pytester_config` in
+`cmd_mox/unittests/pytest_plugin_module_utils.py` writes a `setup.cfg` naming
+the absolute, percent-escaped source path beside the subprocess project. It
+writes nothing outside a mutation run. Mutmut also runs its statistics suite
+and clean suite as two `pytest.main` sessions in one process; Hypothesis's
+`differing_executors` check reads the second session's fresh test instance as a
+different executor, so the compatibility module loads a profile that disables
+just that check and the Hypothesis deadline while `MUTANT_UNDER_TEST` is set.
+The deadline is a timing bound, not a behavioural one; one trip in a heavily
+loaded fork aborts the whole mutation baseline.
+
+`cmd_mox/unittests/_windows_path_fakes.py` supplies the `ctypes` and
+`kernel32.GetShortPathNameW` double used by the Windows environment tests. It
+mirrors the buffer contract (required size including the terminator, copied
+length excluding it), captures the last error only when `use_last_error` is
+requested, rejects a retry that does not grow the buffer and an `argtypes`
+tuple longer than the call, and treats a null path as an invalid parameter.
+Tests can therefore exercise the FFI, growth, and error paths on any host.
+
 Reproduce the clean baseline and mutation run with:
 
 ```bash

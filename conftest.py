@@ -15,7 +15,10 @@ import cmd_mox.environment
 from cmd_mox import pytest_plugin
 from cmd_mox.controller import Phase
 from cmd_mox.pytest_plugin import _CmdMoxManager
-from tests._mutmut_pytest_compat import _install_mutmut_pytest_item_compatibility
+from tests._mutmut_pytest_compat import (
+    _install_mutmut_pytest_item_compatibility,
+    _suppress_mutmut_hypothesis_executor_check,
+)
 from tests.helpers.pytest_plugin_stubs import (
     StubMox,
     StubMoxBehaviorConfig,
@@ -108,6 +111,7 @@ def anchor_mutmut_source_paths_for_test(
 def pytest_configure(config: pytest.Config) -> None:
     """Register custom markers and cache platform capability checks."""
     _install_mutmut_pytest_item_compatibility()
+    _suppress_mutmut_hypothesis_executor_check()
     config.addinivalue_line(
         "markers",
         "requires_unix_sockets: mark test as requiring Unix domain socket support",

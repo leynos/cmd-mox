@@ -1,9 +1,45 @@
-"""Utilities for constructing synthetic pytest modules in plugin tests."""
+"""Utilities for synthetic pytest modules and pytester projects.
+
+The module builds the generated test-module bodies and ``LifecyclePhase``
+markers used by the plugin tests, and provides the mutation-only
+``write_mutmut_pytester_config`` helper. That helper writes a ``[mutmut]``
+``source_paths`` ``setup.cfg`` into a pytester project, and only when
+``MUTANT_UNDER_TEST`` is set, so a nested subprocess can import the mutated
+package. Its consumers are ``cmd_mox/unittests/test_pytest_plugin.py`` and
+``cmd_mox/unittests/test_pytest_plugin_module_utils_unit.py``.
+"""
 
 from __future__ import annotations
 
 import enum
+import os
 import textwrap
+from pathlib import Path
+
+
+def write_mutmut_pytester_config(directory: Path) -> None:
+    """Write the mutmut source path a nested pytest subprocess imports.
+
+    Mutmut rewrites every mutated module to read its configuration from the
+    process working directory when the module is imported. A pytester
+    subprocess runs from its temporary project, where no pyproject.toml
+    exists, so name the mutable source beside it. Pytest ignores the
+    ``[mutmut]`` section, and nothing is written unless ``MUTANT_UNDER_TEST``
+    is set.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Temporary project directory that receives the configuration file.
+    """
+    if "MUTANT_UNDER_TEST" not in os.environ:
+        return
+    package_root = Path(__file__).resolve().parents[2]
+    source_path = str(package_root / "cmd_mox").replace("%", "%%")
+    (directory / "setup.cfg").write_text(
+        f"[mutmut]\nsource_paths = {source_path}\n",
+        encoding="utf-8",
+    )
 
 
 class LifecyclePhase(enum.StrEnum):

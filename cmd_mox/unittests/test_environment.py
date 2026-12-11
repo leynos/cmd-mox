@@ -174,9 +174,12 @@ def test_export_ipc_environment_clears_missing_timeout(
 
 
 def test_export_ipc_environment_rejects_inactive_manager() -> None:
-    """Calling export_ipc_environment before entering raises."""
+    """Calling export_ipc_environment before entering raises the exact error."""
     mgr = EnvironmentManager()
-    with pytest.raises(RuntimeError, match="Cannot export IPC settings"):
+    with pytest.raises(
+        RuntimeError,
+        match=r"^Cannot export IPC settings before entering the environment$",
+    ):
         mgr.export_ipc_environment(timeout=1.0)
 
 
@@ -329,7 +332,9 @@ def test_environment_manager_cleanup_robust_error() -> None:
     assert os.environ == original_env
 
 
-def test_environment_manager_cleanup_error_during_exception() -> None:
+def test_environment_manager_cleanup_error_during_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """Test cleanup errors are logged but don't mask original exceptions.
 
     Raises
@@ -339,7 +344,10 @@ def test_environment_manager_cleanup_error_during_exception() -> None:
     """
     original_env = os.environ.copy()
 
-    with mock.patch("cmd_mox.environment.robust_rmtree") as mock_rmtree:
+    with (
+        mock.patch("cmd_mox.environment.robust_rmtree") as mock_rmtree,
+        caplog.at_level(logging.ERROR),
+    ):
         mock_rmtree.side_effect = OSError("Cleanup failed")
 
         # Original exception should be preserved, cleanup error logged
@@ -351,6 +359,14 @@ def test_environment_manager_cleanup_error_during_exception() -> None:
             raise ValueError(msg)
 
     assert os.environ == original_env
+    assert [
+        record.message for record in caplog.records if record.levelno == logging.ERROR
+    ] == [
+        (
+            "EnvironmentManager cleanup encountered errors: "
+            "Directory cleanup failed: Cleanup failed"
+        )
+    ], "the cleanup failure must be logged while the body error propagates"
 
 
 @dc.dataclass(frozen=True)
@@ -537,11 +553,14 @@ def test_cleanup_temporary_directory_skip_logic(
                 assert replacement is not None
                 assert replacement.exists()
                 assert mgr.shim_dir is None
+                expected_warning = (
+                    "Skipping cleanup for original temporary directory "
+                    f"{created} because shim_dir now points to {replacement}; "
+                    "leftover directories may remain."
+                )
                 assert any(
                     record.levelno == logging.WARNING
-                    and record.message.startswith(
-                        "Skipping cleanup for original temporary directory"
-                    )
+                    and record.message == expected_warning
                     for record in caplog.records
                 ), caplog.text
             case "uninitialized":
