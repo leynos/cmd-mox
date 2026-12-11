@@ -4,6 +4,9 @@
   troubleshooting, and the public API reference.
 - [0.3.0 Migration Guide](./v0-3-0-migration-guide.md): Upgrade a suite from
   CmdMox 0.2 to 0.3.0, including pre-release record-mode changes.
+- [IPC Surface Migration Note](./ipc-surface-migration-note.md): Migrate to the
+  0.4.0 `cmd_mox.ipc` surface, including `RetryConfig`, callback timeouts, and
+  `cmd_mox.fs_retry`.
 - [Changelog](../CHANGELOG.md): Notable changes in each release.
 - [Developer Guide](./developers-guide.md): Local checks, linting policy, IPC
   and shim internals, mutation testing, and release publishing.

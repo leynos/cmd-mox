@@ -441,7 +441,9 @@ These names were never part of the documented API, but were importable:
 - `SENSITIVE_ENV_KEY_TOKENS` moved from `cmd_mox.expectations` to
   `cmd_mox.domain`.
 - `cmd_mox.ipc.models` now re-exports the domain values from `cmd_mox.domain`;
-  imports through `cmd_mox.ipc` are unaffected.
+  imports through `cmd_mox.ipc` are unaffected. From 0.4.0, importing this
+  module warns; see the
+  [IPC surface migration note](ipc-surface-migration-note.md).
 - The internal `execute_handler()` no longer accepts an `overrides` argument;
   pass the values through `Invocation.env`.
 - The installed distribution no longer contains top-level `tests`, `scripts`,
@@ -460,7 +462,9 @@ review only tools that send very large messages or hold many shims open.
 On the server side, `TimeoutConfig.timeout` is now one budget per connection,
 shared by reading the request and delivering the reply, and `accept_timeout` is
 the accept loop's polling interval rather than a limit on clients; on Unix it
-bounds how quickly an idle `stop()` is noticed.
+bounds how quickly an idle `stop()` is noticed. (0.4.0 replaces `TimeoutConfig`
+with scalar `timeout` and `accept_timeout` keywords; see the
+[IPC surface migration note](ipc-surface-migration-note.md).)
 
 ## 14. Replace `create_shim_symlinks` with `create_shims`
 

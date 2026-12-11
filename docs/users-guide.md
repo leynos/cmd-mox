@@ -1489,12 +1489,15 @@ exception propagate unchanged; over IPC it becomes a failure response instead.
 `CallbackIPCServer` and `CallbackNamedPipeServer` take the two callbacks as
 constructor arguments.
 
-All servers accept `timeouts=TimeoutConfig(timeout=5.0, accept_timeout=None)`.
-`timeout` is one budget per connection, shared by reading the request and
-delivering the reply, so a slow client cannot earn a second budget for the
-reply. `accept_timeout` is the accept loop's polling interval; it never limits
-how long a client may take to connect, but on Unix it bounds how quickly an idle
-`stop()` is noticed. Leaving it `None` derives it from `timeout`.
+All servers accept `timeout=` and `accept_timeout=` keyword arguments; the
+defaults are `timeout=5.0` and `accept_timeout=None`. `timeout` is one budget
+per connection, shared by reading the request and delivering the reply, so a
+slow client cannot earn a second budget for the reply. `accept_timeout` is the
+accept loop's polling interval; it never limits how long a client may take to
+connect, but on Unix it bounds how quickly an idle `stop()` is noticed. Leaving
+it `None` derives it from `timeout`. The
+[IPC surface migration note](ipc-surface-migration-note.md) covers the 0.4.0
+changes to this layer.
 
 Both transports accept messages of up to 8 MiB and serve up to 64 clients at
 once, and emit bounded, structured observability events with correlation
