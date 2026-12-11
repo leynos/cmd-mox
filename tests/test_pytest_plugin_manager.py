@@ -21,7 +21,6 @@ from tests.helpers.pytest_plugin_stubs import (
     StubConfig,
     StubMarker,
     StubMox,
-    StubMoxBehaviorConfig,
     StubNode,
     StubRequest,
     assert_lifecycle_calls,
@@ -49,121 +48,6 @@ def reset_exit_spy_manager_state() -> cabc.Iterator[None]:
     ExitSpyCmdMoxManager.last_instance = None
     yield
     ExitSpyCmdMoxManager.last_instance = None
-
-
-@pytest.fixture
-def make_manager(
-    monkeypatch: pytest.MonkeyPatch,
-) -> cabc.Callable[..., _CmdMoxManager]:
-    """Provide a factory building managers backed by a stub CmdMox.
-
-    Returns
-    -------
-    cabc.Callable[..., _CmdMoxManager]
-        Factory taking a stub request plus stub keyword arguments and
-        returning a manager whose CmdMox dependency has been substituted.
-    """
-
-    def _make(request: StubRequest, **stub_kwargs: object) -> _CmdMoxManager:
-        """Build a manager whose CmdMox is a stub configured by ``stub_kwargs``."""
-
-        def _factory(
-            *,
-            verify_on_exit: bool = False,
-            environment: EnvironmentManager | None = None,
-            lifecycle_hint: str | None = None,
-            fail_fast: bool = False,
-        ) -> StubMox:
-            """Build a stub CmdMox that accepts the real constructor keywords."""
-            behavior_config = StubMoxBehaviorConfig(
-                verify_on_exit=verify_on_exit,
-                raise_on_exit=typ.cast("bool", stub_kwargs.get("raise_on_exit", False)),
-                raise_on_verify=typ.cast(
-                    "bool", stub_kwargs.get("raise_on_verify", False)
-                ),
-            )
-            phase = typ.cast("Phase", stub_kwargs.get("phase", Phase.REPLAY))
-            return StubMox(
-                phase=phase,
-                behavior=behavior_config,
-                environment=environment,
-                lifecycle_hint=lifecycle_hint,
-                fail_fast=fail_fast,
-            )
-
-        monkeypatch.setattr(pytest_plugin, "CmdMox", _factory)
-        manager = _CmdMoxManager(typ.cast("pytest.FixtureRequest", request))
-        assert isinstance(manager.mox, StubMox), "Assertion failed"
-        return manager
-
-    return _make
-
-
-@dc.dataclass(slots=True, frozen=True)
-class _WorkerPrefixCase:
-    """Input and expected result for worker-prefix generation."""
-
-    env_var: str | None
-    workerinput: object
-    expected_prefix: str
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            _WorkerPrefixCase(
-                env_var=None,
-                workerinput={"workerid": "gw-dict"},
-                expected_prefix="cmdmox-gw-dict-",
-            ),
-            id="mapping-workerinput",
-        ),
-        pytest.param(
-            _WorkerPrefixCase(
-                env_var="env-worker",
-                workerinput={"workerid": "gw-dict"},
-                expected_prefix="cmdmox-env-worker-",
-            ),
-            id="env-override",
-        ),
-        pytest.param(
-            _WorkerPrefixCase(
-                env_var=None,
-                workerinput=object(),
-                expected_prefix="cmdmox-main-",
-            ),
-            id="unexpected-workerinput",
-        ),
-        pytest.param(
-            _WorkerPrefixCase(
-                env_var="env worker*!",
-                workerinput={"workerid": "gw/unsafe"},
-                expected_prefix="cmdmox-env-worker--",
-            ),
-            id="sanitised-worker",
-        ),
-    ],
-)
-def test_worker_prefix_generation(
-    monkeypatch: pytest.MonkeyPatch,
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-    case: _WorkerPrefixCase,
-) -> None:
-    """Ensure worker prefix generation from various input sources."""
-    if case.env_var is None:
-        monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
-    else:
-        monkeypatch.setenv("PYTEST_XDIST_WORKER", case.env_var)
-
-    config = StubConfig(workerinput=case.workerinput)
-    request = StubRequest(config=config)
-
-    manager = make_manager(request)
-
-    env = manager.mox.environment
-    assert isinstance(env, EnvironmentManager), "Assertion failed"
-    assert env._prefix.startswith(case.expected_prefix), "Assertion failed"
 
 
 def test_cmd_mox_fixture_restores_path_on_replay_failure(
@@ -288,6 +172,34 @@ def test_enter_cmd_mox_replays_when_enabled(
 
     stub = typ.cast("StubMox", manager.mox)
     assert_lifecycle_calls(stub, enter=1, replay=1)
+    assert stub.lifecycle_hint == pytest_plugin._AUTO_LIFECYCLE_HINT, (
+        "automatic mode must supply the lifecycle hint"
+    )
+    assert stub.verify_on_exit is False, "verification must stay in the manager"
+
+
+def test_manager_constructs_the_controller_from_resolved_flags(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The manager forwards the worker environment and resolved flags."""
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    request = StubRequest(
+        config=StubConfig(workerinput={"workerid": "gw-ctor"}),
+        param={"auto_lifecycle": True, "fail_fast": True},
+    )
+    manager = make_manager(request)
+
+    stub = typ.cast("StubMox", manager.mox)
+    assert stub.verify_on_exit is False, "verify_on_exit must stay disabled"
+    assert stub.fail_fast is True, "fail_fast must be forwarded"
+    environment = stub.environment
+    assert isinstance(environment, EnvironmentManager), (
+        "the manager must inject an EnvironmentManager"
+    )
+    assert environment._prefix == f"cmdmox-gw-ctor-{os.getpid()}-", (
+        "the manager must inject its worker-scoped environment"
+    )
 
 
 @pytest.mark.parametrize(
@@ -487,32 +399,208 @@ def test_fail_fast_resolution_precedence(
     assert stub.fail_fast is case.expected, "fail_fast must follow the precedence order"
 
 
-def test_non_boolean_marker_value_is_rejected(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """A marker value that only looks boolean must not be coerced."""
-    request = StubRequest(
-        config=StubConfig(),
-        node=StubNode(marker=StubMarker(auto_lifecycle="yes")),
-    )
+_NO_PARAM: typ.Final[object] = object()
 
-    with pytest.raises(
-        TypeError, match="marker keyword 'auto_lifecycle' must be a bool"
-    ):
+
+@dc.dataclass(slots=True, frozen=True)
+class _RejectedOverrideCase:
+    """One invalid override source and its expected error message."""
+
+    marker_kwargs: dict[str, object]
+    param: object
+    expected: str
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _RejectedOverrideCase(
+                marker_kwargs={"auto_lifecycle": "yes"},
+                param=_NO_PARAM,
+                expected=(
+                    "cmd_mox marker keyword 'auto_lifecycle' must be a bool, got str"
+                ),
+            ),
+            id="marker-string",
+        ),
+        pytest.param(
+            _RejectedOverrideCase(
+                marker_kwargs={"auto_lifecycle": None},
+                param=_NO_PARAM,
+                expected=(
+                    "cmd_mox marker keyword 'auto_lifecycle' must be a bool, "
+                    "got NoneType"
+                ),
+            ),
+            id="marker-none",
+        ),
+        pytest.param(
+            _RejectedOverrideCase(
+                marker_kwargs={},
+                param={"fail_fast": "False"},
+                expected=(
+                    "cmd_mox fixture parameter 'fail_fast' must be a bool, got str"
+                ),
+            ),
+            id="parameter-string",
+        ),
+    ],
+)
+def test_invalid_override_values_are_rejected(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+    case: _RejectedOverrideCase,
+) -> None:
+    """Values that only look boolean must not be coerced."""
+    node = StubNode(marker=StubMarker(**case.marker_kwargs))
+    if case.param is _NO_PARAM:
+        request = StubRequest(config=StubConfig(), node=node)
+    else:
+        request = StubRequest(config=StubConfig(), node=node, param=case.param)
+
+    with pytest.raises(TypeError) as excinfo:
         make_manager(request)
 
-
-def test_non_boolean_parameter_value_is_rejected(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """A parameter value of ``"False"`` must not enable the setting."""
-    request = StubRequest(
-        config=StubConfig(),
-        param=typ.cast("dict[str, bool]", {"fail_fast": "False"}),
+    assert str(excinfo.value) == case.expected, (
+        "the message must name the rejected source and its type"
     )
 
-    with pytest.raises(TypeError, match="fixture parameter 'fail_fast' must be a bool"):
+
+@pytest.mark.parametrize(
+    ("param", "type_name"),
+    [
+        pytest.param(1, "int", id="int"),
+        pytest.param("True", "str", id="str"),
+        pytest.param(1.5, "float", id="float"),
+    ],
+)
+def test_unsupported_fixture_param_type_is_rejected(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+    param: object,
+    type_name: str,
+) -> None:
+    """A parameter that is neither a bool nor a dict names its type."""
+    request = StubRequest(config=StubConfig(), param=param)
+
+    with pytest.raises(TypeError) as excinfo:
         make_manager(request)
+
+    expected = (
+        "cmd_mox fixture param must be a bool or dict with 'auto_lifecycle' "
+        f"or 'fail_fast' key, got {type_name}"
+    )
+    assert str(excinfo.value) == expected, (
+        "the message must name the unsupported parameter type"
+    )
+
+
+@pytest.mark.parametrize("source", ["marker", "cli", "ini"])
+def test_explicit_none_param_falls_back_to_lower_precedence(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+    source: str,
+) -> None:
+    """An explicit ``param=None`` is present but still defers to other sources."""
+    match source:
+        case "marker":
+            request = StubRequest(
+                config=StubConfig(),
+                node=StubNode(marker=StubMarker(auto_lifecycle=False)),
+                param=None,
+            )
+        case "cli":
+            request = StubRequest(config=StubConfig(cli=False), param=None)
+        case _:
+            request = StubRequest(config=StubConfig(ini=False), param=None)
+
+    manager = make_manager(request)
+
+    assert manager.auto_lifecycle is False, "None must not override a lower source"
+    manager.enter()
+    manager.exit(body_failed=False)
+    stub = typ.cast("StubMox", manager.mox)
+    assert_lifecycle_calls(stub, enter=1, replay=0)
+    assert stub.verify_calls == 0, "manual mode must not verify"
+
+
+@pytest.mark.parametrize(
+    ("param", "expect_automatic"),
+    [
+        pytest.param({"auto_lifecycle": True}, True, id="true"),
+        pytest.param({"auto_lifecycle": False}, False, id="false"),
+    ],
+)
+def test_param_dict_auto_lifecycle_controls_lifecycle(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+    *,
+    param: dict[str, bool],
+    expect_automatic: bool,
+) -> None:
+    """The parameter's boolean value decides replay and verification."""
+    request = StubRequest(config=StubConfig(ini=False), param=param)
+    manager = make_manager(request)
+
+    assert manager.auto_lifecycle is expect_automatic, (
+        "the fixture parameter must decide the automatic lifecycle"
+    )
+    manager.enter()
+    manager.exit(body_failed=False)
+
+    stub = typ.cast("StubMox", manager.mox)
+    expected_calls = int(expect_automatic)
+    assert_lifecycle_calls(stub, enter=1, replay=expected_calls)
+    assert stub.verify_calls == expected_calls, "verification must follow the flag"
+
+
+@pytest.mark.parametrize(
+    ("ini_enabled", "expect_automatic"),
+    [
+        pytest.param(True, True, id="ini-defaults-on"),
+        pytest.param(False, False, id="ini-defaults-off"),
+    ],
+)
+def test_bare_marker_inherits_the_ini_default(
+    make_manager: cabc.Callable[..., _CmdMoxManager],
+    *,
+    ini_enabled: bool,
+    expect_automatic: bool,
+) -> None:
+    """A marker with no arguments must not select a value of its own."""
+    request = StubRequest(
+        config=StubConfig(ini=ini_enabled),
+        node=StubNode(marker=StubMarker()),
+    )
+
+    manager = make_manager(request)
+
+    assert manager.auto_lifecycle is expect_automatic, (
+        "a bare marker must inherit the ini default"
+    )
+
+
+@pytest.mark.requires_unix_sockets
+def test_manual_lifecycle_defers_verification_to_the_test(
+    pytester: pytest.Pytester,
+    run_nested_pytester: cabc.Callable[..., RunResult],
+) -> None:
+    """A manual-mode test may replay without the fixture verifying it later."""
+    test_file = pytester.makepyfile(
+        test_manual=textwrap.dedent(
+            """
+            import pytest
+
+            pytest_plugins = ("cmd_mox.pytest_plugin",)
+
+            @pytest.mark.parametrize("cmd_mox", [False], indirect=True)
+            def test_replays_without_verifying(cmd_mox):
+                cmd_mox.mock("never-called").returns(stdout="nope")
+                cmd_mox.replay()
+            """
+        )
+    )
+
+    result = run_nested_pytester(test_path=test_file)
+
+    result.assert_outcomes(passed=1)
 
 
 def test_fail_fast_only_param_keeps_lifecycle_default(
@@ -552,8 +640,13 @@ def test_param_dict_ignores_extra_keys(
     )
     manager = make_manager(request)
 
+    manager.enter()
+    manager.exit(body_failed=False)
+
     stub = typ.cast("StubMox", manager.mox)
     assert stub.fail_fast, "recognised keys must still be applied"
+    assert_lifecycle_calls(stub, enter=1, replay=1)
+    assert stub.verify_calls == 1, "auto lifecycle must keep its ini default"
 
 
 def test_param_dict_without_recognised_key_is_rejected(
@@ -562,8 +655,13 @@ def test_param_dict_without_recognised_key_is_rejected(
     """A dictionary with no recognised key remains a configuration error."""
     request = StubRequest(config=StubConfig(), param={"unexpected": True})
 
-    with pytest.raises(TypeError, match="auto_lifecycle"):
+    with pytest.raises(TypeError) as excinfo:
         make_manager(request)
+
+    assert str(excinfo.value) == (
+        "cmd_mox fixture param dict must contain 'auto_lifecycle' or "
+        "'fail_fast' key, got keys: ['unexpected']"
+    ), "the message must list the unrecognised keys"
 
 
 def test_auto_lifecycle_hint_explains_override_precedence(
@@ -589,143 +687,3 @@ def test_auto_lifecycle_hint_explains_override_precedence(
         "the ini option."
     )
     assert hint == expected_hint, "auto lifecycle hint must explain precedence"
-
-
-@pytest.mark.parametrize("mode", ["explicit-node", "request-node"])
-def test_exit_cmd_mox_cleanup_error_handling(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-    mode: str,
-) -> None:
-    """Cleanup errors fail the test and emit teardown sections across scenarios."""
-    if mode == "explicit-node":
-        node = StubNode()
-        request = StubRequest(config=StubConfig(), node=node)
-    else:
-        request = StubRequest(config=StubConfig())
-        node = request.node
-
-    manager = make_manager(request, raise_on_exit=True)
-
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception) as excinfo:
-        manager.exit(body_failed=True)
-
-    message = str(excinfo.value)
-    assert "cmd_mox fixture cleanup failed" in message, "Assertion failed"
-    assert node.nodeid in message, "Assertion failed"
-    assert "OSError: exit boom" in message, "Assertion failed"
-    assert_teardown_sections(
-        node, ("teardown", "cmd_mox cleanup", "OSError: exit boom")
-    )
-
-
-def test_exit_cmd_mox_fails_on_verify_error_when_body_passes(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """Verification errors fail the test when the body succeeded."""
-    request = StubRequest(config=StubConfig())
-    node = request.node
-    manager = make_manager(request, raise_on_verify=True)
-
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception) as excinfo:
-        manager.exit(body_failed=False)
-
-    expected = f"cmd_mox verification for {node.nodeid} RuntimeError: verify boom"
-    assert expected in str(excinfo.value), "Assertion failed"
-    assert_teardown_sections(
-        node, ("teardown", "cmd_mox verification", "RuntimeError: verify boom")
-    )
-
-
-def test_exit_cmd_mox_reports_both_verify_and_cleanup_errors(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """Combined teardown failures report both verification and cleanup issues."""
-    request = StubRequest(config=StubConfig())
-    node = request.node
-    manager = make_manager(request, raise_on_exit=True, raise_on_verify=True)
-
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception) as excinfo:
-        manager.exit(body_failed=False)
-
-    message = str(excinfo.value)
-    assert "verification RuntimeError: verify boom" in message, "Assertion failed"
-    assert f"cleanup for {node.nodeid} OSError: exit boom" in message, (
-        "Assertion failed"
-    )
-    assert_teardown_sections(
-        node,
-        ("teardown", "cmd_mox verification", "RuntimeError: verify boom"),
-        ("teardown", "cmd_mox cleanup", "OSError: exit boom"),
-    )
-
-
-def test_exit_cmd_mox_logs_verification_context(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Verification failures include node context in logs."""
-    caplog.set_level("ERROR")
-    request = StubRequest(config=StubConfig())
-    manager = make_manager(request, raise_on_verify=True)
-
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception):
-        manager.exit(body_failed=False)
-
-    message = f"cmd_mox verification failed for {request.node.nodeid}"
-    assert message in caplog.text, "Assertion failed"
-
-
-def test_exit_cmd_mox_logs_cleanup_context(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Cleanup failures include node context in logs."""
-    caplog.set_level("ERROR")
-    request = StubRequest(config=StubConfig())
-    manager = make_manager(request, raise_on_exit=True)
-
-    manager.enter()
-
-    with pytest.raises(pytest.fail.Exception):
-        manager.exit(body_failed=False)
-
-    message = f"Error during cmd_mox fixture cleanup for {request.node.nodeid}"
-    assert message in caplog.text, "Assertion failed"
-
-
-def test_exit_cmd_mox_is_idempotent_without_enter(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """Calling exit before a successful enter is a no-op."""
-    request = StubRequest(config=StubConfig())
-    manager = make_manager(request)
-
-    manager.exit(body_failed=False)
-
-    stub = typ.cast("StubMox", manager.mox)
-    assert stub.exit_calls == [], "Assertion failed"
-
-
-def test_exit_cmd_mox_is_idempotent_after_teardown(
-    make_manager: cabc.Callable[..., _CmdMoxManager],
-) -> None:
-    """Repeated exit calls after teardown keep succeeding."""
-    request = StubRequest(config=StubConfig())
-    manager = make_manager(request)
-
-    manager.enter()
-    manager.exit(body_failed=False)
-
-    # A second exit should be a no-op and not trigger additional cleanup.
-    manager.exit(body_failed=False)
-
-    stub = typ.cast("StubMox", manager.mox)
-    assert len(stub.exit_calls) == 1, "Assertion failed"
