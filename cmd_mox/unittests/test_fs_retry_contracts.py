@@ -172,6 +172,10 @@ def test_robust_rmtree_logs_retry_then_success(
         f"Attempt 1 to remove {target} failed. Retrying in 0.5s...",
         f"Successfully removed temporary directory: {target}",
     ], "the supplied logger should receive both outcome records"
+    assert [record.levelno for record in harness.records()] == [
+        logging.DEBUG,
+        logging.DEBUG,
+    ], "both outcome records belong at DEBUG level"
     assert not target.exists(), "the retried removal should succeed"
     assert harness.sleeps == [0.5]
 
@@ -471,3 +475,46 @@ def test_robust_rmtree_repairs_permissions_on_every_retry(
         "the repair should run on every attempt"
     )
     assert sleeps == [0.5], "the first failure should trigger one retry delay"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode inspection only")
+def test_windows_repair_sets_write_mode_and_removes_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repaired entry is writable at removal and is actually deleted."""
+    monkeypatch.setattr(fs_retry.path_utils, "IS_WINDOWS", True)
+    target = tmp_path / "tree"
+    nested = target / "nested"
+    nested.mkdir(parents=True)
+    locked = nested / "locked.txt"
+    locked.write_text("locked", encoding="utf-8")
+    locked.chmod(0o444)
+    real_unlink = os.unlink
+    modes_at_removal: list[int] = []
+
+    def recording_unlink(path: str) -> None:
+        """Record the mode of the entry the repair is about to remove."""
+        modes_at_removal.append(stat.S_IMODE(os.lstat(path).st_mode))
+        real_unlink(path)
+
+    def fake_rmtree(
+        path: Path, *, onexc: cabc.Callable[..., None] | None = None
+    ) -> None:
+        """Report one Windows-style failure, then empty the tree."""
+        assert onexc is not None, "robust_rmtree must pass an onexc handler"
+        onexc(recording_unlink, os.fspath(locked), PermissionError("locked"))
+        nested.rmdir()
+        target.rmdir()
+
+    monkeypatch.setattr(fs_retry.os, "unlink", recording_unlink)
+    monkeypatch.setattr(fs_retry.shutil, "rmtree", fake_rmtree)
+
+    fs_retry.robust_rmtree(
+        target, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+    )
+
+    assert modes_at_removal == [stat.S_IWRITE], (
+        "the repair should make the entry writable before removing it"
+    )
+    assert not locked.exists(), "the repaired entry should be removed"
+    assert not target.exists(), "the emptied tree should be removed"
