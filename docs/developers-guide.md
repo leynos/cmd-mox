@@ -1210,21 +1210,21 @@ Connection retries live in `cmd_mox/ipc/_retry.py`, not in either transport.
 `RetryConfig` is frozen and carries `attempts` (total attempts, default 3),
 `backoff` (default 0.05 s, the base of the linear delay
 `backoff * (attempt + 1)`) and `jitter` (default 0.2, scaling each delay by a
-uniform factor in `[1 - jitter, 1 + jitter]`). The deprecated `retries` keyword
-and property warn and are removed in 0.4.0. Construction validates the fields
-once; there is no `validate()` method, and the client validates only the
-timeout, once per request. The retry helpers are private:
-`_calculate_retry_delay` floors every delay at `_MIN_RETRY_SLEEP` (1 ms), so a
-zero or tiny backoff still yields a real wait; `_RetryStrategy` supplies the
-per-attempt failure hook, the predicate that can narrow which failures are
-retried, and the sleep callable that tests replace; `_retry_with_backoff` runs
-the attempt callable until it returns. Once the attempt limit is reached, the
-final failure re-raises at once rather than sleeping once more, and it is the
-operation's own exception rather than a wrapper, so callers can still catch the
-specific error. The client binds `cmd_mox.ipc.client.random.uniform` into those
-helpers, so tests replace that module attribute rather than the process-wide
-`random` module. The Unix socket client and the named-pipe client both call
-this helper rather than re-implementing the retry loop.
+uniform factor in `[1 - jitter, 1 + jitter]`). There is no `retries` keyword or
+property; use `attempts`. Construction validates the fields once; there is no
+`validate()` method, and the client validates only the timeout, once per
+request. The retry helpers are private: `_calculate_retry_delay` floors every
+delay at `_MIN_RETRY_SLEEP` (1 ms), so a zero or tiny backoff still yields a
+real wait; `_RetryStrategy` supplies the per-attempt failure hook, the
+predicate that can narrow which failures are retried, and the sleep callable
+that tests replace; `_retry_with_backoff` runs the attempt callable until it
+returns. Once the attempt limit is reached, the final failure re-raises at once
+rather than sleeping once more, and it is the operation's own exception rather
+than a wrapper, so callers can still catch the specific error. The client binds
+`cmd_mox.ipc.client.random.uniform` into those helpers, so tests replace that
+module attribute rather than the process-wide `random` module. The Unix socket
+client and the named-pipe client both call this helper rather than
+re-implementing the retry loop.
 
 On the server side, one per-connection deadline is anchored when the connection
 begins and shared by the request read and the reply delivery, so a slow reader

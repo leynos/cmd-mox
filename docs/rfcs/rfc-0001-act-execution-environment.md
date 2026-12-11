@@ -40,7 +40,7 @@ The source baseline for this proposal is CmdMox commit
   the client side. However, its lookup configuration originates in the
   controller, and shim-directory discovery assumes the socket shares that
   directory.
-- [Invocation models](../../cmd_mox/ipc/models.py) lack a working directory and
+- [Invocation models](../../cmd_mox/domain.py) lack a working directory and
   an execution-target identity.
 
 These are deployment and execution-context problems, not a need for a second
