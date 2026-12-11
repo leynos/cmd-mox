@@ -115,10 +115,18 @@ class RetryStrategy:
     sleep: cabc.Callable[[float], None] = time.sleep
 
 
-def calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
+def calculate_retry_delay(
+    attempt: int,
+    backoff: float,
+    jitter: float,
+    *,
+    uniform: cabc.Callable[[float, float], float] = random.uniform,  # ruff: ignore[suspicious-non-cryptographic-random-usage] - non-cryptographic jitter for retry backoff
+) -> float:
     """Return the sleep delay for a 0-based *attempt*.
 
-    Never shorter than :data:`MIN_RETRY_SLEEP`.
+    Never shorter than :data:`MIN_RETRY_SLEEP`. *uniform* draws the jitter
+    factor, so a caller can inject a seeded or recording source instead of
+    replacing the process-wide :mod:`random` module.
 
     Returns
     -------
@@ -129,7 +137,7 @@ def calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
     if jitter:
         # Randomise the linear backoff within the jitter bounds to avoid
         # thundering herds if many clients retry simultaneously.
-        factor = random.uniform(1.0 - jitter, 1.0 + jitter)  # ruff: ignore[suspicious-non-cryptographic-random-usage] - non-cryptographic jitter for retry backoff
+        factor = uniform(1.0 - jitter, 1.0 + jitter)
         delay *= factor
     return max(delay, MIN_RETRY_SLEEP)
 
@@ -147,6 +155,8 @@ class _RetryContext:
 def _handle_retry_failure(
     exc: Exception,
     context: _RetryContext,
+    *,
+    uniform: cabc.Callable[[float, float], float],
 ) -> float:
     """Process a failure from a retry attempt and return the backoff delay.
 
@@ -177,6 +187,7 @@ def _handle_retry_failure(
         context.attempt,
         context.retry_config.backoff,
         context.retry_config.jitter,
+        uniform=uniform,
     )
 
 
@@ -185,6 +196,7 @@ def retry_with_backoff[T](
     *,
     retry_config: RetryConfig,
     strategy: RetryStrategy | None = None,
+    uniform: cabc.Callable[[float, float], float] = random.uniform,  # ruff: ignore[suspicious-non-cryptographic-random-usage] - non-cryptographic jitter for retry backoff
 ) -> T:
     """Execute *func* until it succeeds or retries are exhausted.
 
@@ -221,7 +233,7 @@ def retry_with_backoff[T](
                 retry_config=retry_config,
                 strategy=strat,
             )
-            strat.sleep(_handle_retry_failure(exc, context))
+            strat.sleep(_handle_retry_failure(exc, context, uniform=uniform))
             # ``_handle_retry_failure`` raises on the final attempt, so the
             # counter never passes ``max_attempts``.
             attempt += 1

@@ -91,7 +91,7 @@ from cmd_mox.ipc import (  # ruff: ignore[module-import-not-at-top-of-file] - sh
     invoke_server,
     report_passthrough_result,
 )
-from cmd_mox.ipc._deadline import remaining  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+from cmd_mox.ipc.deadline import remaining  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
 
 CMOX_SHIM_COMMAND_ENV = "CMOX_SHIM_COMMAND"
 _SHIM_STDIN_READ_OPERATION = "ipc.shim.stdin_read"

@@ -6,10 +6,10 @@ import time
 
 import pytest
 
-from cmd_mox.ipc import _deadline
+from cmd_mox.ipc import deadline
 
 #: Largest finite millisecond wait a Win32 wait call accepts.
-_MAX_WAIT_MS = _deadline.MAX_FINITE_WAIT_MS
+_MAX_WAIT_MS = deadline.MAX_FINITE_WAIT_MS
 
 
 class _FakeClock:
@@ -28,18 +28,18 @@ def test_compute_deadline_offsets_the_injected_clock() -> None:
     """A deadline is the injected reading plus the timeout."""
     clock = _FakeClock(now=5.0)
 
-    deadline = _deadline.compute_deadline(2.5, clock=clock)
+    computed = deadline.compute_deadline(2.5, clock=clock)
 
-    assert deadline == pytest.approx(7.5), "the timeout was not added to the clock"
+    assert computed == pytest.approx(7.5), "the timeout was not added to the clock"
 
 
 def test_compute_deadline_defaults_to_the_monotonic_clock() -> None:
     """Without an injected clock the reading comes from ``time.monotonic``."""
     before = time.monotonic()
 
-    deadline = _deadline.compute_deadline(1.0)
+    computed = deadline.compute_deadline(1.0)
 
-    assert before + 1.0 <= deadline <= time.monotonic() + 1.0, (
+    assert before + 1.0 <= computed <= time.monotonic() + 1.0, (
         "the default clock did not bound the deadline"
     )
 
@@ -55,7 +55,7 @@ def test_remaining_returns_the_positive_budget(now: float, expected: float) -> N
     """Every unexpired reading yields the time left."""
     clock = _FakeClock(now)
 
-    assert _deadline.remaining(5.0, clock=clock) == pytest.approx(expected), (
+    assert deadline.remaining(5.0, clock=clock) == pytest.approx(expected), (
         "the remaining budget was misreported"
     )
 
@@ -66,9 +66,9 @@ def test_remaining_raises_at_and_after_expiry(now: float) -> None:
     clock = _FakeClock(now)
 
     with pytest.raises(TimeoutError) as excinfo:
-        _deadline.remaining(5.0, clock=clock)
+        deadline.remaining(5.0, clock=clock)
 
-    assert str(excinfo.value) == _deadline.TIMEOUT_MESSAGE, (
+    assert str(excinfo.value) == deadline.TIMEOUT_MESSAGE, (
         "the fixed timeout diagnostic changed"
     )
 
@@ -87,7 +87,7 @@ def test_remaining_or_none_reports_absence_without_raising(
     """Expiry is reported as ``None`` rather than an exception."""
     clock = _FakeClock(now)
 
-    assert _deadline.remaining_or_none(5.0, clock=clock) == expected, (
+    assert deadline.remaining_or_none(5.0, clock=clock) == expected, (
         "expiry was not reported as absence"
     )
 
@@ -110,7 +110,7 @@ def test_remaining_ms_reserves_one_millisecond_while_budget_remains(
     """Positive remainders wait at least one millisecond; spent ones wait zero."""
     clock = _FakeClock(now)
 
-    assert _deadline.remaining_ms(5.0, clock=clock) == expected, (
+    assert deadline.remaining_ms(5.0, clock=clock) == expected, (
         "the millisecond conversion or clamp changed"
     )
 
@@ -127,7 +127,7 @@ def test_remaining_ms_reserves_one_millisecond_while_budget_remains(
 )
 def test_timeout_ms_clamps_to_at_least_one(timeout: float, expected: int) -> None:
     """A relative timeout always becomes a wait of at least one millisecond."""
-    assert _deadline.timeout_ms(timeout) == expected, "the clamp or conversion changed"
+    assert deadline.timeout_ms(timeout) == expected, "the clamp or conversion changed"
 
 
 @pytest.mark.parametrize("timeout", [1e308, 1e10], ids=["finite-overflow", "huge"])
@@ -138,7 +138,7 @@ def test_timeout_ms_caps_a_timeout_beyond_the_win32_range(timeout: float) -> Non
     1000 can reach ``inf``. Converting that to an integer would raise
     ``OverflowError`` out of the accept loop instead of waiting.
     """
-    assert _deadline.timeout_ms(timeout) == _MAX_WAIT_MS, (
+    assert deadline.timeout_ms(timeout) == _MAX_WAIT_MS, (
         "an unbounded timeout was not capped at the Win32 wait limit"
     )
 
@@ -147,7 +147,7 @@ def test_remaining_ms_caps_a_budget_beyond_the_win32_range() -> None:
     """A deadline far in the future yields the capped wait, not an error."""
     clock = _FakeClock(now=0.0)
 
-    assert _deadline.remaining_ms(1e308, clock=clock) == _MAX_WAIT_MS, (
+    assert deadline.remaining_ms(1e308, clock=clock) == _MAX_WAIT_MS, (
         "an unbounded remainder was not capped at the Win32 wait limit"
     )
 
@@ -166,7 +166,7 @@ def test_wait_with_budget_reevaluates_every_timeout() -> None:
     # A budget beyond the cap waits a capped slice, then the remainder.
     beyond_cap = _MAX_WAIT_MS / 1000 + 1.0
     assert (
-        _deadline.wait_with_budget(
+        deadline.wait_with_budget(
             beyond_cap,
             waiting_out,
             signals=(0, 258),
@@ -182,7 +182,7 @@ def test_wait_with_budget_reevaluates_every_timeout() -> None:
     calls.clear()
     clock.now = 0.0
     assert (
-        _deadline.wait_with_budget(0.0015, waiting_out, signals=(0, 258), clock=clock)
+        deadline.wait_with_budget(0.0015, waiting_out, signals=(0, 258), clock=clock)
         == 258
     ), "the fractional wait did not reach the deadline"
     assert calls == [2], "a 1.5 ms budget did not wait two whole milliseconds"
@@ -198,7 +198,7 @@ def test_wait_with_budget_reevaluates_every_timeout() -> None:
         return next(results)
 
     assert (
-        _deadline.wait_with_budget(5.0, early_timeout, signals=(0, 258), clock=clock)
+        deadline.wait_with_budget(5.0, early_timeout, signals=(0, 258), clock=clock)
         == 0
     ), "a timeout with budget remaining ended the wait"
     assert calls == [5000, 5000], "the retry did not re-wait on the same deadline"
@@ -223,7 +223,7 @@ def test_wait_with_budget_accepts_a_completion_only_before_expiry(
         clock.now = finish_at
         return 0
 
-    result = _deadline.wait_with_budget(5.0, completing, signals=(0, 258), clock=clock)
+    result = deadline.wait_with_budget(5.0, completing, signals=(0, 258), clock=clock)
 
     assert result == (0 if accepted else 258), (
         "a completion outside the budget was accepted or a timely one rejected"

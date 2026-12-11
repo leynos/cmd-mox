@@ -13,7 +13,6 @@ import typing as typ
 from functools import cache, partial
 
 from . import _observability
-from ._deadline import compute_deadline, remaining
 from ._limits import (
     MAX_ACTIVE_CLIENTS,
     MAX_MESSAGE_SIZE,
@@ -28,6 +27,7 @@ from ._server_core import (
     _request_pipeline,
 )
 from ._unix_server_base import _selection_mode, resolve_unix_server_base
+from .deadline import compute_deadline, remaining
 from .socket_utils import (
     ReadOptions,
     cleanup_stale_socket,

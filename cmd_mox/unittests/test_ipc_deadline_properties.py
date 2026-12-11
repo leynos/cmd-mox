@@ -14,7 +14,7 @@ import math
 import hypothesis.strategies as st
 from hypothesis import given, settings
 
-from cmd_mox.ipc import _deadline, _retry
+from cmd_mox.ipc import _retry, deadline
 
 # The suite runs under xdist, so the default 200 ms deadline is noise rather
 # than a signal. Generated values are cheap and repeatable.
@@ -31,7 +31,7 @@ _NON_NEGATIVE = st.floats(
     allow_infinity=False,
 )
 
-_MAX_WAIT_SECONDS = _deadline.MAX_FINITE_WAIT_MS / 1000
+_MAX_WAIT_SECONDS = deadline.MAX_FINITE_WAIT_MS / 1000
 
 
 class _Clock:
@@ -50,10 +50,10 @@ class _Clock:
 @given(_NON_NEGATIVE)
 def test_timeout_ms_is_a_bounded_positive_wait(timeout: float) -> None:
     """A configured timeout converts to between one millisecond and the cap."""
-    wait = _deadline.timeout_ms(timeout)
+    wait = deadline.timeout_ms(timeout)
 
-    assert 1 <= wait <= _deadline.MAX_FINITE_WAIT_MS, "the wait left its range"
-    assert wait >= min(math.floor(timeout * 1000), _deadline.MAX_FINITE_WAIT_MS), (
+    assert 1 <= wait <= deadline.MAX_FINITE_WAIT_MS, "the wait left its range"
+    assert wait >= min(math.floor(timeout * 1000), deadline.MAX_FINITE_WAIT_MS), (
         "the wait was shorter than the whole milliseconds in the timeout"
     )
 
@@ -68,22 +68,22 @@ def test_remaining_ms_never_shortens_a_live_budget(left: float) -> None:
     from becoming a zero-length check.
     """
     clock = _Clock()
-    wait = _deadline.remaining_ms(left, clock=clock)
+    wait = deadline.remaining_ms(left, clock=clock)
 
     if left <= 0:
         assert wait == 0, "a spent budget produced a wait"
         return
     whole = math.ceil(min(left, _MAX_WAIT_SECONDS) * 1000)
-    expected = min(_deadline.MAX_FINITE_WAIT_MS, max(1, whole))
+    expected = min(deadline.MAX_FINITE_WAIT_MS, max(1, whole))
 
     assert wait == expected, "the rounded-up millisecond budget changed"
-    assert 1 <= wait <= _deadline.MAX_FINITE_WAIT_MS, "the wait left its range"
+    assert 1 <= wait <= deadline.MAX_FINITE_WAIT_MS, "the wait left its range"
 
 
 @_PROPERTY_SETTINGS
 @given(_FINITE, _FINITE)
 def test_wait_with_budget_accepts_completions_only_before_expiry(
-    finish_at: float, deadline: float
+    finish_at: float, budget: float
 ) -> None:
     """A completion is accepted exactly when it lands before the deadline."""
     clock = _Clock()
@@ -95,14 +95,14 @@ def test_wait_with_budget_accepts_completions_only_before_expiry(
         clock.now = finish_at
         return completed
 
-    result = _deadline.wait_with_budget(
-        deadline,
+    result = deadline.wait_with_budget(
+        budget,
         wait,
         (completed, timeout),
         clock=clock,
     )
 
-    assert result == (completed if finish_at < deadline else timeout), (
+    assert result == (completed if finish_at < budget else timeout), (
         "a completion outside the budget was accepted or a timely one refused"
     )
 

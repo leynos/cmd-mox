@@ -31,7 +31,6 @@ from cmd_mox.ipc.windows import (
 )
 
 from . import _observability
-from ._deadline import compute_deadline, remaining, timeout_ms, wait_with_budget
 from ._named_pipe_limits import (
     MAX_ACTIVE_CLIENTS,
     ClientSlot,
@@ -49,6 +48,7 @@ from ._server_core import (
     _request_pipeline,
 )
 from ._win32_named_pipe_backend import Win32NamedPipeBackend
+from .deadline import compute_deadline, remaining, timeout_ms, wait_with_budget
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

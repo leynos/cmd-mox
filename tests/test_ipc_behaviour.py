@@ -24,9 +24,8 @@ from cmd_mox.environment import (
     CMOX_IPC_TIMEOUT_ENV,
     temporary_env,
 )
-from cmd_mox.ipc import _observability
+from cmd_mox.ipc import Invocation, PassthroughResult, Response, _observability
 from cmd_mox.ipc._server_core import TimeoutConfig, _encode_response
-from cmd_mox.ipc.models import Invocation, PassthroughResult, Response
 from cmd_mox.ipc.server import CallbackIPCServer
 from cmd_mox.ipc.wire import response_from_payload
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path

@@ -15,6 +15,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
+from cmd_mox.ipc import Invocation, PassthroughResult, Response
 from cmd_mox.ipc import client as ipc_client
 from cmd_mox.ipc.client import (
     RetryConfig,
@@ -24,7 +25,6 @@ from cmd_mox.ipc.client import (
     report_passthrough_result,
 )
 from cmd_mox.ipc.constants import KIND_INVOCATION, KIND_PASSTHROUGH_RESULT
-from cmd_mox.ipc.models import Invocation, PassthroughResult, Response
 
 
 class _FakeSocket:

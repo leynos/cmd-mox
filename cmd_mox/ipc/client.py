@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses as dc
 import json
 import os
+import random
 import socket
 import threading
 import time
@@ -30,7 +31,6 @@ from cmd_mox.ipc.windows import (
 )
 
 from . import _client_events, _observability, wire
-from ._deadline import compute_deadline, remaining, remaining_or_none, timeout_ms
 from ._limits import MAX_MESSAGE_SIZE
 from ._retry import (
     DEFAULT_CONNECT_BACKOFF,
@@ -39,10 +39,21 @@ from ._retry import (
     MIN_RETRY_SLEEP,
     RetryConfig,
     RetryStrategy,
-    calculate_retry_delay,
-    retry_with_backoff,
+)
+from ._retry import (
+    calculate_retry_delay as _calculate_retry_delay,
+)
+from ._retry import (
+    retry_with_backoff as _retry_with_backoff,
 )
 from .constants import KIND_INVOCATION, KIND_PASSTHROUGH_RESULT
+from .deadline import (
+    compute_deadline,
+    remaining,
+    remaining_or_none,
+    resolve_deadline,
+    timeout_ms,
+)
 from .json_utils import parse_json_safely
 from .socket_utils import ReadOptions, read_until_eof
 
@@ -57,6 +68,65 @@ if typ.TYPE_CHECKING:
 IO_CANCEL_GRACE: typ.Final[float] = 1.0
 
 _SENTINEL: typ.Final[object] = object()
+
+
+def calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
+    """Return the retry delay drawn from this module's jitter source.
+
+    Binding the draw here keeps the process-wide :mod:`random` module out of
+    the retry policy, so tests can replace ``cmd_mox.ipc.client.random`` with a
+    recorder without affecting every other user of :mod:`random`.
+
+    Parameters
+    ----------
+    attempt:
+        Zero-based index of the failed attempt.
+    backoff:
+        Base delay between attempts in seconds.
+    jitter:
+        Fractional randomisation of the delay, from ``0.0`` to ``1.0``.
+
+    Returns
+    -------
+    float
+        The bounded, optionally jittered retry delay in seconds.
+    """
+    return _calculate_retry_delay(
+        attempt,
+        backoff,
+        jitter,
+        uniform=random.uniform,  # ruff: ignore[suspicious-non-cryptographic-random-usage] - non-cryptographic jitter for retry backoff
+    )
+
+
+def retry_with_backoff[T](
+    func: cabc.Callable[[int], T],
+    *,
+    retry_config: RetryConfig,
+    strategy: RetryStrategy | None = None,
+) -> T:
+    """Run *func* with the backoff policy and this module's jitter source.
+
+    Parameters
+    ----------
+    func:
+        Callable receiving the zero-based attempt index.
+    retry_config:
+        Attempt limit, backoff, and jitter policy.
+    strategy:
+        Optional hooks observing and gating the retry sequence.
+
+    Returns
+    -------
+    T
+        The value returned by the first successful invocation of *func*.
+    """
+    return _retry_with_backoff(
+        func,
+        retry_config=retry_config,
+        strategy=strategy,
+        uniform=random.uniform,  # ruff: ignore[suspicious-non-cryptographic-random-usage] - non-cryptographic jitter for retry backoff
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -277,9 +347,12 @@ def _connect_unix_with_retries(
         The connected Unix domain socket.
     """
     address = str(sock_path)
-    request_deadline = deadline if deadline is not None else context.deadline
-    if request_deadline is None:
-        request_deadline = compute_deadline(context.timeout)
+    request_deadline = resolve_deadline(
+        context.timeout,
+        deadline=deadline,
+        fallback=context.deadline,
+        compute=compute_deadline,
+    )
     remaining(request_deadline)
 
     def attempt_connect(_attempt: int) -> socket.socket:
@@ -353,9 +426,9 @@ def _send_unix_request(
 ) -> bytes:
     """Send one payload over a retried Unix connection and return the full reply."""
     context.validate()
-    deadline = context.deadline
-    if deadline is None:
-        deadline = compute_deadline(context.timeout)
+    deadline = resolve_deadline(
+        context.timeout, fallback=context.deadline, compute=compute_deadline
+    )
     remaining(deadline)
     with _connect_unix_with_retries(sock_path, context, deadline=deadline) as client:
         client.settimeout(remaining(deadline))
@@ -460,9 +533,12 @@ def _connect_pipe_with_retries(
         The opaque pywin32 handle to the connected pipe.
     """
     pipe_name_str = os.fspath(pipe_name)
-    connect_deadline = deadline if deadline is not None else context.deadline
-    if connect_deadline is None:
-        connect_deadline = compute_deadline(context.timeout)
+    connect_deadline = resolve_deadline(
+        context.timeout,
+        deadline=deadline,
+        fallback=context.deadline,
+        compute=compute_deadline,
+    )
     remaining(connect_deadline)
 
     def open_handle(_attempt: int) -> object:
@@ -511,9 +587,9 @@ def _send_pipe_request(
         Every byte of the server's reply.
     """
     pipe_name = derive_pipe_name(sock_path)
-    deadline = context.deadline
-    if deadline is None:
-        deadline = compute_deadline(context.timeout)
+    deadline = resolve_deadline(
+        context.timeout, fallback=context.deadline, compute=compute_deadline
+    )
     handle = _connect_pipe_with_retries(
         pipe_name,
         context,

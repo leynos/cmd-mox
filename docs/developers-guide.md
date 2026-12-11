@@ -1159,7 +1159,7 @@ write, and read, so the three cannot each renew the full budget.
 `_connect_pipe_with_retries` and `_wait_for_pipe_availability` re-read the
 remainder before every attempt and before the fallback sleep.
 
-Every deadline contract lives in `cmd_mox/ipc/_deadline.py`: `compute_deadline`,
+Every deadline contract lives in `cmd_mox/ipc/deadline.py`: `compute_deadline`,
 `remaining`, `remaining_or_none`, `remaining_ms`, `timeout_ms` and
 `wait_with_budget`. `remaining` raises once the budget is spent, a remainder of
 exactly `0.0` counts as expired, and callers that treat an absent deadline as

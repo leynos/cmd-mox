@@ -13,9 +13,8 @@ if typ.TYPE_CHECKING:
 
 import pytest
 
-from cmd_mox.ipc import _observability, wire
+from cmd_mox.ipc import Invocation, PassthroughResult, Response, _observability, wire
 from cmd_mox.ipc._server_core import TimeoutConfig
-from cmd_mox.ipc.models import Invocation, PassthroughResult, Response
 from cmd_mox.ipc.server import CallbackIPCServer
 
 pytestmark = [pytest.mark.requires_unix_sockets]

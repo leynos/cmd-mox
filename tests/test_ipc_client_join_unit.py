@@ -9,7 +9,7 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.ipc import _deadline, client
+from cmd_mox.ipc import client, deadline
 from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 from tests._ipc_client_fakes import (
     _SAFETY_TIMEOUT,
@@ -130,7 +130,7 @@ def test_join_wait_is_sliced_at_the_platform_join_limit(
     monkeypatch.setattr(
         client,
         "remaining_or_none",
-        functools.partial(_deadline.remaining_or_none, clock=clock),
+        functools.partial(deadline.remaining_or_none, clock=clock),
     )
     worker = _ControlledWorker(exits_on_cancel=True)
     _advance_clock_on_join(worker, clock, monkeypatch)
@@ -169,7 +169,7 @@ def test_join_stops_when_the_first_slice_outlives_the_deadline(
     monkeypatch.setattr(
         client,
         "remaining_or_none",
-        functools.partial(_deadline.remaining_or_none, clock=clock),
+        functools.partial(deadline.remaining_or_none, clock=clock),
     )
     monkeypatch.setattr(client, "IO_CANCEL_GRACE", 0.01)
     worker = _ControlledWorker(exits_on_cancel=True)
