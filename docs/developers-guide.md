@@ -779,9 +779,9 @@ should hold for every generated input.
 `InvocationMatcher` is a stateless selector: `matches()` is a pure predicate,
 and `find_match()` ranks only the `(original_index, recording)` candidates its
 caller supplies. `find_match(invocation, candidates)` returns the supplied
-original index of the best candidate, or `None` when no candidate is
-compatible. `ReplaySession.match()` owns consumption. Under its lock it filters
-out recorded indices already in `_consumed`, passes the remaining candidates in
+original index of the best candidate, or `None` when no candidate is compatible.
+`ReplaySession.match()` owns consumption. Under its lock it filters out
+recorded indices already in `_consumed`, passes the remaining candidates in
 fixture order, and marks the returned original index as consumed before
 building the response. The matcher therefore never reads or mutates consumption
 state, and the session keeps fixture-list indices for response lookup and
