@@ -194,7 +194,9 @@ def test_manager_constructs_the_controller_from_resolved_flags(
     assert stub.verify_on_exit is False, "verify_on_exit must stay disabled"
     assert stub.fail_fast is True, "fail_fast must be forwarded"
     environment = stub.environment
-    assert isinstance(environment, EnvironmentManager), "Assertion failed"
+    assert isinstance(environment, EnvironmentManager), (
+        "the manager must inject an EnvironmentManager"
+    )
     assert environment._prefix == f"cmdmox-gw-ctor-{os.getpid()}-", (
         "the manager must inject its worker-scoped environment"
     )
@@ -537,7 +539,9 @@ def test_param_dict_auto_lifecycle_controls_lifecycle(
     request = StubRequest(config=StubConfig(ini=False), param=param)
     manager = make_manager(request)
 
-    assert manager.auto_lifecycle is expect_automatic, "Assertion failed"
+    assert manager.auto_lifecycle is expect_automatic, (
+        "the fixture parameter must decide the automatic lifecycle"
+    )
     manager.enter()
     manager.exit(body_failed=False)
 
@@ -568,7 +572,9 @@ def test_bare_marker_inherits_the_ini_default(
 
     manager = make_manager(request)
 
-    assert manager.auto_lifecycle is expect_automatic, "Assertion failed"
+    assert manager.auto_lifecycle is expect_automatic, (
+        "a bare marker must inherit the ini default"
+    )
 
 
 @pytest.mark.requires_unix_sockets

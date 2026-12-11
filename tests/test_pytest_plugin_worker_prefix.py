@@ -179,7 +179,9 @@ def test_worker_prefix_generation(
     manager = make_manager(request)
 
     env = manager.mox.environment
-    assert isinstance(env, EnvironmentManager), "Assertion failed"
+    assert isinstance(env, EnvironmentManager), (
+        "the manager must expose an EnvironmentManager"
+    )
     expected = f"cmdmox-{case.expected_worker}-{os.getpid()}-"
     assert env._prefix == expected, f"expected {expected!r}, got {env._prefix!r}"
 

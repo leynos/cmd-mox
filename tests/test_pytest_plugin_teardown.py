@@ -297,4 +297,4 @@ def test_exit_cmd_mox_is_idempotent_after_teardown(
     manager.exit(body_failed=False)
 
     stub = typ.cast("StubMox", manager.mox)
-    assert len(stub.exit_calls) == 1, "Assertion failed"
+    assert len(stub.exit_calls) == 1, "cleanup must run exactly once"
