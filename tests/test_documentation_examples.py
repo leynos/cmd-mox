@@ -539,9 +539,10 @@ def test_mutmut_child_config_written_only_under_mutmut(
     monkeypatch.setenv("MUTANT_UNDER_TEST", "cmd_mox.environment.x_example__mutmut_1")
     _write_mutmut_child_config(tmp_path)
 
-    assert (tmp_path / "setup.cfg").read_text(encoding="utf-8") == (
-        f"[mutmut]\nsource_paths = {ROOT / 'cmd_mox'}\n"
-    ), "the child must name the mutated package's source path"
+    expected = f"[mutmut]\nsource_paths = {ROOT / 'cmd_mox'}\n".replace("%", "%%")
+    assert (tmp_path / "setup.cfg").read_text(encoding="utf-8") == expected, (
+        "the child must name the mutated package's source path"
+    )
 
 
 def test_mutmut_child_config_escapes_a_percent_in_the_source_path(
