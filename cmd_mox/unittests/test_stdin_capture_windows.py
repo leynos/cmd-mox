@@ -13,7 +13,10 @@ from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.unittests._stdin_capture_fakes import (
     _Clock,
     _DescriptorStream,
+    _finite_eof_reader,
     _join_workers,
+    _ReadPastEofError,
+    _stalled_eof_reader,
     _Stream,
     _system_with_completion_clock,
     _SystemDouble,
@@ -102,14 +105,20 @@ def test_windows_handle_reads_until_broken_pipe() -> None:
     chunks = iter([b"win", b"dows"])
     read_handles: list[object] = []
     read_sizes: list[int] = []
+    broken = False
 
     def read_file(handle: object, size: int) -> tuple[int, bytes]:
         """Return the next chunk, then raise a broken-pipe error at end of data."""
+        nonlocal broken
+        if broken:
+            msg = "read after EOF"
+            raise _ReadPastEofError(msg)
         read_handles.append(handle)
         read_sizes.append(size)
         try:
             return 0, next(chunks)
         except StopIteration:
+            broken = True
             raise _FakeWinError("closed", 109) from None
 
     harness = _Win32Harness(read_file)
@@ -136,8 +145,17 @@ def test_windows_handle_normalizes_newlines_across_chunk_boundaries() -> None:
     that platform. Splitting ``\\r\\n`` and a lone ``\\r`` across ``ReadFile``
     chunks must not leak a carriage return into the captured text.
     """
-    chunks = iter([b"first\r", b"\nsecond\rthird\r", b"\nfourth"])
-    harness = _Win32Harness(lambda _handle, _size: (0, next(chunks, b"")))
+    chunks = iter([b"first\r", b"\nsecond\rthird\r", b"\nfourth", b""])
+
+    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
+        """Return the next chunk, failing once the EOF chunk is consumed."""
+        try:
+            return 0, next(chunks)
+        except StopIteration:
+            msg = "read after EOF"
+            raise _ReadPastEofError(msg) from None
+
+    harness = _Win32Harness(read_file)
     system = _windows_system(harness)
 
     captured = capture.read_stdin(
@@ -200,14 +218,7 @@ def test_windows_handle_timeout_cancels_and_closes_one_handle(
     """
     release = threading.Event()
     started = threading.Event()
-
-    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
-        """Signal that the read started, then block until released."""
-        started.set()
-        release.wait(5.0)
-        return 0, b""
-
-    harness = _Win32Harness(read_file)
+    harness = _Win32Harness(_stalled_eof_reader(started, release))
     system = _windows_system(harness)
     monkeypatch.setattr(capture, "_CANCEL_GRACE", 0.01)
 
@@ -247,14 +258,7 @@ def test_windows_cancel_lets_the_worker_exit_within_the_grace(
     """
     started = threading.Event()
     release = threading.Event()
-
-    def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
-        """Signal that the read started, then block until released."""
-        started.set()
-        release.wait(5.0)
-        return 0, b""
-
-    harness = _Win32Harness(read_file)
+    harness = _Win32Harness(_stalled_eof_reader(started, release))
 
     def cancel(_handle: object) -> None:
         """Record the cancelled handle and release the blocked read."""
@@ -298,7 +302,7 @@ def test_windows_worker_rejects_late_completion(
     deadline must not be returned as if it had arrived in time.
     """
     clock = _Clock()
-    harness = _Win32Harness(lambda _handle, _size: (0, b""))
+    harness = _Win32Harness(_finite_eof_reader())
     base = _windows_system(harness)
     system = _system_with_completion_clock(clock, advance, windows=base.windows)
     worker_capture = capture._Capture(
@@ -321,7 +325,7 @@ def test_windows_worker_rejects_late_completion(
 
 def test_windows_handle_completes_without_cancellation() -> None:
     """A handle read that reaches EOF before the deadline is not cancelled."""
-    harness = _Win32Harness(lambda _handle, _size: (0, b""))
+    harness = _Win32Harness(_finite_eof_reader())
     system = _windows_system(harness)
 
     assert (
@@ -495,13 +499,20 @@ def test_windows_timeout_discards_partial_text(
             started.wait(5.0)
             return self._finished.wait(timeout)
 
+    eof = False
+
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Return one partial chunk, then block until released."""
+        nonlocal eof
+        if eof:
+            msg = "read after EOF"
+            raise _ReadPastEofError(msg)
         try:
             return 0, next(chunks)
         except StopIteration:
             started.set()
             release.wait(5.0)
+            eof = True
             return 0, b""
 
     harness = _Win32Harness(read_file)
