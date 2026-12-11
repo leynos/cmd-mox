@@ -1,4 +1,4 @@
-# IPC surface migration: cmd_mox.ipc in 0.4.0
+# IPC surface migration: cmd_mox.ipc
 
 <!-- The documentation style guide's migration skeleton repeats "Before" and
 "After" headings in every numbered task section, so MD024 is disabled here. -->
@@ -8,8 +8,10 @@
 
 Read this note when you import from `cmd_mox.ipc`, configure `RetryConfig`,
 construct `CallbackIPCServer` or `CallbackNamedPipeServer`, or use
-`cmd_mox.fs_retry` directly. Most test suites are unaffected: the supported
-record, replay, and controller API does not change.
+`cmd_mox.fs_retry` directly. It covers the IPC surface changes that follow
+0.3.0; the deprecated compatibility shims are removed in 0.4.0. Most test
+suites are unaffected: the supported record, replay, and controller API does
+not change.
 
 ## Impact at a glance
 
@@ -25,7 +27,7 @@ record, replay, and controller API does not change.
 | Review if enabled  | Frozen `RetryConfig`            | Stop mutating a configuration after construction; assignment now raises `FrozenInstanceError`.                                         |
 | Review if enabled  | `PipeReadResult`                | Rename any use to `_PipeReadResult`; the type was never exported and is now private.                                                   |
 
-_Table 1: Obligations when moving to the 0.4.0 IPC surface._
+_Table 1: Obligations when adopting the new IPC surface._
 
 ## 1. Import domain values from cmd_mox.ipc
 

@@ -441,8 +441,8 @@ These names were never part of the documented API, but were importable:
 - `SENSITIVE_ENV_KEY_TOKENS` moved from `cmd_mox.expectations` to
   `cmd_mox.domain`.
 - `cmd_mox.ipc.models` now re-exports the domain values from `cmd_mox.domain`;
-  imports through `cmd_mox.ipc` are unaffected. From 0.4.0, importing this
-  module warns; see the
+  imports through `cmd_mox.ipc` are unaffected. Importing the module now emits a
+  `DeprecationWarning`, and the module is removed in 0.4.0; see the
   [IPC surface migration note](ipc-surface-migration-note.md).
 - The internal `execute_handler()` no longer accepts an `overrides` argument;
   pass the values through `Invocation.env`.

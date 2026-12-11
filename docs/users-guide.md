@@ -1496,7 +1496,7 @@ slow client cannot earn a second budget for the reply. `accept_timeout` is the
 accept loop's polling interval; it never limits how long a client may take to
 connect, but on Unix it bounds how quickly an idle `stop()` is noticed. Leaving
 it `None` derives it from `timeout`. The
-[IPC surface migration note](ipc-surface-migration-note.md) covers the 0.4.0
+[IPC surface migration note](ipc-surface-migration-note.md) covers the recent
 changes to this layer.
 
 Both transports accept messages of up to 8 MiB and serve up to 64 clients at
