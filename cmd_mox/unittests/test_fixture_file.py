@@ -12,7 +12,7 @@ import pytest
 from hypothesis import given
 
 from cmd_mox.record.fixture import FixtureFile, FixtureMetadata, RecordedInvocation
-from cmd_mox.record.scrubber import ScrubbingRule
+from cmd_mox.record.scrubber import DEFAULT_APPLIED_TO, ScrubbingRule
 from cmd_mox.unittests._fixture_helpers import (
     fixture_with_rule,
     sample_fixture,
@@ -266,6 +266,43 @@ class TestFixtureFile:
         assert rebuilt.scrubbing_rules[0].replacement == "<GITHUB_TOKEN>"
         assert rebuilt.scrubbing_rules[0].applied_to == ["env", "stdout"]
         assert rebuilt.scrubbing_rules[0].description == "GitHub PAT"
+
+    def test_rule_with_applied_to_survives_save_and_load(self, tmp_path: Path) -> None:
+        """A non-empty rule list round-trips through the fixture file on disk."""
+        rule = ScrubbingRule(
+            pattern=r"token=\S+",
+            replacement="token=<REDACTED>",
+            applied_to=["args", "stdout"],
+            description="Command-line token",
+        )
+        fixture = FixtureFile(
+            version="1.0.0",
+            metadata=sample_metadata(),
+            recordings=[sample_invocation()],
+            scrubbing_rules=[rule],
+        )
+        path = tmp_path / "rule_fixture.json"
+
+        fixture.save(path)
+        loaded = FixtureFile.load(path)
+
+        assert loaded.scrubbing_rules == [rule]
+
+    def test_constructed_rule_uses_shared_default_applied_to(self) -> None:
+        """Every default rule copies the shared applied-to tuple."""
+        first = ScrubbingRule(pattern="first", replacement="1")
+        second = ScrubbingRule(pattern="second", replacement="2")
+
+        assert first.applied_to == list(DEFAULT_APPLIED_TO)
+        assert DEFAULT_APPLIED_TO == ("env", "stdout", "stderr")
+        first.applied_to.append("args")
+        assert second.applied_to == list(DEFAULT_APPLIED_TO)
+
+    def test_loaded_rule_preserves_the_default_applied_to_values(self) -> None:
+        """A serialized default applied-to list reloads with the same values."""
+        result = FixtureFile.from_dict(fixture_with_rule())
+
+        assert result.scrubbing_rules[0].applied_to == list(DEFAULT_APPLIED_TO)
 
 
 _MISSING = object()

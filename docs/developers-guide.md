@@ -209,6 +209,18 @@ responsibility; the `Scrubber` protocol documents that contract, including the
 ignored provisional sequence and the rule that a raising scrubber consumes no
 sequence number.
 
+The reported-rule path keeps the same lock order. `record()` releases `_lock`
+to call `scrub_with_rules()` or `scrub()`, then materializes the reported
+sequence and normalizes each rule to a plain `ScrubbingRule` copy while the
+lock is still free. Normalizing outside the lock means a rule iterator or a
+rule subclass hook may call back into the session, and neither can run under a
+lock it would need again; a failure stores neither the recording nor its rules.
+`record()` then re-acquires `_lock`, rechecks `_finalized`, merges the copied
+rules in first-seen order, appends the recording, and commits the rule list in
+one critical section. `finalize()` snapshots recordings and rules under `_lock`
+and copies only normalized rules, so no subclass code runs there. The
+`RuleReportingScrubber` protocol documents this contract.
+
 ## Diagnostic redaction
 
 `cmd_mox.domain` owns the diagnostic redaction vocabulary and the helpers that
