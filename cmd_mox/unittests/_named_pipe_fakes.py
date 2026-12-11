@@ -84,6 +84,26 @@ def resolve_scripted(item: Scripted) -> object:
     return item
 
 
+@dc.dataclass(slots=True, frozen=True)
+class IoCall:
+    """One recorded I/O lifecycle call, kept in a shared order trace.
+
+    Parameters
+    ----------
+    operation:
+        Name of the call, such as ``"cancel"``, ``"drain"``, ``"close"``,
+        ``"write"`` or ``"flush"``.
+    handle:
+        The handle the call was made on, when the call has one.
+    overlapped:
+        The overlapped structure the call identified, when it has one.
+    """
+
+    operation: str
+    handle: object | None = None
+    overlapped: object | None = None
+
+
 @dc.dataclass(slots=True)
 class ScriptedRead:
     """One scripted overlapped read outcome.
@@ -142,28 +162,52 @@ class FakeWin32File:
     FILE_FLAG_OVERLAPPED = 0x4000_0000
     OPEN_EXISTING = 3
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-arguments,too-many-positional-arguments] - each argument scripts a distinct fake behaviour
         self,
         create_file_result: Scripted = None,
         reads: list[ScriptedRead] | None = None,
         writes: list[ScriptedWrite] | None = None,
+        flush_errors: list[BaseException] | None = None,
+        trace: list[IoCall] | None = None,
     ) -> None:
-        """Script the handle result and the overlapped reads and writes."""
+        """Script the handle result and the overlapped reads and writes.
+
+        Parameters
+        ----------
+        create_file_result:
+            Result of the next ``CreateFile`` call.
+        reads:
+            Scripted overlapped read outcomes, consumed in order.
+        writes:
+            Scripted overlapped write outcomes, consumed in order.
+        flush_errors:
+            Errors raised by successive ``FlushFileBuffers`` calls.
+        trace:
+            Optional shared lifecycle trace. Supplying one lets a test compare
+            cancel, drain and close order across several fakes.
+        """
         self._create_file_result = create_file_result
         self._reads = list(reads or [])
         self._writes = list(writes or [])
+        self._flush_errors = list(flush_errors or [])
         self._current: ScriptedRead | None = None
         self._current_write: tuple[ScriptedWrite, int] | None = None
         self.closed: list[object] = []
         self.create_file_calls: list[tuple[object, ...]] = []
         self.cancelled: list[object] = []
+        self.cancel_calls: list[tuple[object, object]] = []
+        self.overlapped_results: list[tuple[object, object, bool]] = []
         self.writes: list[tuple[object, bytes]] = []
         self.overlapped_writes: list[tuple[object, bytes, object]] = []
+        self.flushes: list[object] = []
+        self.trace: list[IoCall] = trace if trace is not None else []
         self.read_calls = 0
+        self.read_operations: list[tuple[object, bytearray, object]] = []
 
     def CloseHandle(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record that *handle* was closed."""
         self.closed.append(handle)
+        self.trace.append(IoCall("close", handle))
 
     def CreateFile(self, *args: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record the call arguments and return the scripted handle result."""
@@ -181,6 +225,7 @@ class FakeWin32File:
             The immediate status and bytes accepted for an overlapped write,
             or ``None`` for the synchronous client-side write.
         """
+        self.trace.append(IoCall("write", handle, overlapped))
         if overlapped is None:
             self.writes.append((handle, payload))
             return None
@@ -192,7 +237,17 @@ class FakeWin32File:
         return script.status, len(payload)
 
     def FlushFileBuffers(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        """Accept the flush the transport issues after a write."""
+        """Record the flush and raise any scripted flush error.
+
+        Raises
+        ------
+        BaseException
+            The next scripted flush error, when the test supplied one.
+        """  # ruff: ignore[docstring-extraneous-exception] - the scripted error is raised verbatim and stays caller-visible
+        self.flushes.append(handle)
+        self.trace.append(IoCall("flush", handle))
+        if self._flush_errors:
+            raise self._flush_errors.pop(0)
 
     @staticmethod
     def AllocateReadBuffer(size: int) -> bytearray:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
@@ -223,6 +278,7 @@ class FakeWin32File:
             The scripted ``start_error``, when one was supplied.
         """  # ruff: ignore[docstring-extraneous-exception] - the scripted start_error is raised verbatim and stays caller-visible
         self.read_calls += 1
+        self.read_operations.append((handle, buffer, overlapped))
         if not self._reads:
             msg = "no scripted read remains"
             raise AssertionError(msg)
@@ -255,6 +311,8 @@ class FakeWin32File:
             If the scripted operation reports ``ERROR_MORE_DATA`` or another
             error.
         """
+        self.overlapped_results.append((handle, overlapped, wait))
+        self.trace.append(IoCall("drain", handle, overlapped))
         delivered = self._complete_write()
         if delivered is not None:
             return delivered
@@ -281,6 +339,8 @@ class FakeWin32File:
     def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record that pending I/O on *handle* was cancelled."""
         self.cancelled.append(handle)
+        self.cancel_calls.append((handle, overlapped))
+        self.trace.append(IoCall("cancel", handle, overlapped))
 
 
 class FakeWin32Pipe:
@@ -298,21 +358,37 @@ class FakeWin32Pipe:
         handles: list[Scripted] | None = None,
         connect_results: list[Scripted] | None = None,
         disconnect_error: BaseException | None = None,
+        trace: list[IoCall] | None = None,
     ) -> None:
         """Script pipe handles, connection results, and any disconnect error."""
         self._handles = list(handles or [])
         self._connect_results = list(connect_results or [])
         self._disconnect_error = disconnect_error
         self.create_calls: list[tuple[object, ...]] = []
+        self.create_specs: list[NamedPipeCreateSpec] = []
         self.connect_calls: list[object] = []
+        self.connect_overlapped: list[tuple[object, object]] = []
         self.disconnected: list[object] = []
+        self.trace: list[IoCall] = trace if trace is not None else []
 
     def CreateNamedPipe(self, *args: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record the creation arguments and return the next scripted handle."""
         self.create_calls.append(args)
+        self.create_specs.append(
+            NamedPipeCreateSpec(
+                name=typ.cast("str", args[0]),
+                open_mode=typ.cast("int", args[1]),
+                pipe_mode=typ.cast("int", args[2]),
+                max_instances=typ.cast("int", args[3]),
+                out_buffer_size=typ.cast("int", args[4]),
+                in_buffer_size=typ.cast("int", args[5]),
+                default_timeout=typ.cast("int", args[6]),
+                security_attributes=args[7],
+            )
+        )
         return resolve_scripted(self._handles.pop(0))
 
-    def ConnectNamedPipe(self, handle: object, _overlapped: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def ConnectNamedPipe(self, handle: object, overlapped: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record the connection attempt and report its scripted status.
 
         Returns
@@ -321,6 +397,7 @@ class FakeWin32Pipe:
             The scripted ``ConnectNamedPipe`` status, defaulting to success.
         """
         self.connect_calls.append(handle)
+        self.connect_overlapped.append((handle, overlapped))
         if self._connect_results:
             return resolve_scripted(self._connect_results.pop(0))
         return 0
@@ -328,6 +405,7 @@ class FakeWin32Pipe:
     def DisconnectNamedPipe(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record the disconnect and raise any scripted disconnect error."""
         self.disconnected.append(handle)
+        self.trace.append(IoCall("disconnect", handle))
         if self._disconnect_error is not None:
             raise self._disconnect_error
 
@@ -343,15 +421,16 @@ class FakeWin32Event:
         """Script the results returned by successive multi-object waits."""
         self._wait_results = list(wait_results or [])
         self.events: list[FakeEventHandle] = []
+        self.create_calls: list[tuple[object, bool, bool, object]] = []
         self.signalled: list[object] = []
         self.waits: list[tuple[tuple[object, ...], bool, int]] = []
 
     def CreateEvent(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         self,
-        _security: object,
-        _manual_reset: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
-        _initial_state: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
-        _name: object,
+        security: object,
+        manual_reset: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
+        initial_state: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
+        name: object,
     ) -> FakeEventHandle:
         """Create and record a fake event handle.
 
@@ -362,6 +441,7 @@ class FakeWin32Event:
         """
         handle = FakeEventHandle()
         self.events.append(handle)
+        self.create_calls.append((security, manual_reset, initial_state, name))
         return handle
 
     def SetEvent(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
@@ -413,10 +493,15 @@ class FakeNamedPipeBackend(NamedPipeBackend):
         pywintypes: FakePyWinTypes | None = None,
     ) -> None:
         """Wire the scriptable fakes into the named-pipe backend port."""
+        # One trace spans the file and pipe fakes so a test can assert the
+        # relative order of disconnect, cancel, drain, write, flush, and close.
+        self.trace: list[IoCall] = []
         self._file_fake = win32file or FakeWin32File()
         self.pipe = win32pipe or FakeWin32Pipe()
         self.event = win32event or FakeWin32Event()
         self._pywintypes_fake = pywintypes or FakePyWinTypes()
+        self._file_fake.trace = self.trace
+        self.pipe.trace = self.trace
         # FakeWinError may omit ``winerror`` to exercise the transport's
         # defensive branch, so it is deliberately wider than the port's error
         # type, which models pywin32's always-coded error.
@@ -767,6 +852,10 @@ def patch_win32_fixture(
         fake_backend.pipe = pipe_fake
         fake_backend.event = win32event or FakeWin32Event()
         fake_backend._pywintypes_fake = FakePyWinTypes()
+        # Keep the backend's lifecycle trace across the swap, so callers can
+        # assert order over operations recorded by either fake.
+        file_fake.trace = fake_backend.trace
+        pipe_fake.trace = fake_backend.trace
         return file_fake, pipe_fake
 
     return _patch

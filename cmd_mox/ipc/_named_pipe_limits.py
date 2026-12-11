@@ -97,7 +97,10 @@ class PipeReadCancelled(Exception):  # ruff: ignore[error-suffix-on-exception-na
 
 
 def join_threads_before(
-    threads: cabc.Iterable[threading.Thread], deadline: float
+    threads: cabc.Iterable[threading.Thread],
+    deadline: float,
+    *,
+    clock: cabc.Callable[[], float] | None = None,
 ) -> bool:
     """Join every thread in *threads*, stopping once *deadline* passes.
 
@@ -107,6 +110,10 @@ def join_threads_before(
         The worker threads to join, in the order they should be awaited.
     deadline:
         A :func:`time.monotonic` timestamp bounding the whole sweep.
+    clock:
+        Clock used to read the current time, defaulting to
+        :func:`time.monotonic`. Injecting the owning transport's clock keeps
+        the sweep deterministic in tests.
 
     Returns
     -------
@@ -114,7 +121,7 @@ def join_threads_before(
         Whether every thread's join was attempted before the deadline expired.
     """
     for thread in threads:
-        left = remaining_or_none(deadline)
+        left = remaining_or_none(deadline, clock=clock)
         if left is None:
             return False
         thread.join(left)

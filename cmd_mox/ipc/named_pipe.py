@@ -453,12 +453,12 @@ class _NamedPipeState:
 
     def join_clients(self, timeout: float) -> None:
         """Wait up to *timeout* seconds for tracked client threads to finish."""
-        deadline = time.monotonic() + timeout
+        deadline = self._clock() + timeout
         while True:
             threads = self._get_active_threads()
             if not threads:
                 return
-            if not join_threads_before(threads, deadline):
+            if not join_threads_before(threads, deadline, clock=self._clock):
                 return
 
     def _create_pipe_instance(self) -> object:
