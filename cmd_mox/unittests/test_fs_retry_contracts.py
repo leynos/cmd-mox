@@ -135,7 +135,7 @@ def test_retry_unlink_logs_each_failed_attempt(
 
     fs_retry.retry_unlink(
         target,
-        config=fs_retry.RetryConfig(max_attempts=3, retry_delay=0.5),
+        config=fs_retry.RemovalRetryPolicy(max_attempts=3, retry_delay=0.5),
         logger=harness.logger,
     )
 
@@ -164,7 +164,7 @@ def test_robust_rmtree_logs_retry_then_success(
 
     fs_retry.robust_rmtree(
         target,
-        config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5),
+        config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0.5),
         logger=harness.logger,
     )
 
@@ -203,7 +203,7 @@ def test_retry_unlink_uses_module_logger_by_default(
 
     with caplog.at_level(logging.DEBUG, logger=MODULE_LOGGER_NAME):
         fs_retry.retry_unlink(
-            target, config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0)
+            target, config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0)
         )
 
     assert _messages(caplog, MODULE_LOGGER_NAME) == [
@@ -270,7 +270,7 @@ def test_robust_rmtree_exhaustion_reports_fields_and_cause(
     with pytest.raises(fs_retry.RobustRmtreeError) as raised:
         fs_retry.robust_rmtree(
             target,
-            config=fs_retry.RetryConfig(max_attempts=3, retry_delay=0.5),
+            config=fs_retry.RemovalRetryPolicy(max_attempts=3, retry_delay=0.5),
             logger=harness.logger,
         )
 
@@ -318,7 +318,7 @@ def test_retry_unlink_factory_receives_the_final_failure(
     with pytest.raises(FileExistsError) as raised:
         fs_retry.retry_unlink(
             target,
-            config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0),
+            config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0),
             exc_factory=build_error,
         )
 
@@ -342,7 +342,7 @@ def test_robust_rmtree_treats_missing_child_as_success_when_root_remains(
 
     fs_retry.robust_rmtree(
         target,
-        config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5),
+        config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0.5),
         logger=harness.logger,
     )
 
@@ -384,7 +384,7 @@ def test_robust_rmtree_unlinks_link_whose_target_is_not_a_directory(
         pytest.skip(f"Symlinks unavailable: {exc}")
 
     fs_retry.robust_rmtree(
-        link, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+        link, config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0)
     )
 
     assert not os.path.lexists(link), "the unusable link entry should be removed"
@@ -397,7 +397,8 @@ def test_retry_unlink_treats_not_a_directory_path_as_absent(tmp_path: Path) -> N
     blocker.write_text("file", encoding="utf-8")
 
     fs_retry.retry_unlink(
-        blocker / "child", config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+        blocker / "child",
+        config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0),
     )
 
     assert blocker.read_text(encoding="utf-8") == "file", "the file must be untouched"
@@ -423,7 +424,7 @@ def test_retry_unlink_propagates_non_os_error_without_retry(
 
     with pytest.raises(RuntimeError) as raised:
         fs_retry.retry_unlink(
-            target, config=fs_retry.RetryConfig(max_attempts=3, retry_delay=0.5)
+            target, config=fs_retry.RemovalRetryPolicy(max_attempts=3, retry_delay=0.5)
         )
 
     assert raised.value is unexpected, "the original error should surface"
@@ -468,7 +469,7 @@ def test_robust_rmtree_repairs_permissions_on_every_retry(
 
     with pytest.raises(fs_retry.RobustRmtreeError):
         fs_retry.robust_rmtree(
-            target, config=fs_retry.RetryConfig(max_attempts=2, retry_delay=0.5)
+            target, config=fs_retry.RemovalRetryPolicy(max_attempts=2, retry_delay=0.5)
         )
 
     assert chmod_modes == [stat.S_IWRITE, stat.S_IWRITE], (
@@ -510,7 +511,7 @@ def test_windows_repair_sets_write_mode_and_removes_entry(
     monkeypatch.setattr(fs_retry.shutil, "rmtree", fake_rmtree)
 
     fs_retry.robust_rmtree(
-        target, config=fs_retry.RetryConfig(max_attempts=1, retry_delay=0)
+        target, config=fs_retry.RemovalRetryPolicy(max_attempts=1, retry_delay=0)
     )
 
     assert modes_at_removal == [stat.S_IWRITE], (
