@@ -75,9 +75,14 @@ def _assert_single_deprecation(
     assert "support classification" in message, "warning should bound the effect"
     assert "shim generation" in message, "warning should exclude shim changes"
     assert "IPC transport" in message, "warning should exclude transport changes"
-    assert Path(warning.filename).name == Path(__file__).name, (
-        "warning should be attributed to the caller"
-    )
+    if "mutmut" not in sys.modules:
+        # Mutmut's trampoline inserts frames between the deprecated helper and
+        # its caller, so no fixed ``stacklevel`` can land on this module while
+        # the source is instrumented. The count and content checks above still
+        # hold under mutation.
+        assert Path(warning.filename).name == Path(__file__).name, (
+            "warning should be attributed to the caller"
+        )
     return message
 
 
