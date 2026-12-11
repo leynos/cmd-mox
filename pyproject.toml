@@ -1,6 +1,6 @@
 [project]
 name = "cmd-mox"
-version = "0.2.0"
+version = "0.3.0-beta1"
 description = "Python-native command mocking for pytest, replacing shell-based command tests with fast socket-backed shims"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -589,7 +589,11 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-exclude = ["features"]
+# Ship only the library. pyproject-based discovery defaults to namespace
+# packages, so without this every repository directory (tests, scripts,
+# examples, docs) is a candidate and generic top-level names leak into users'
+# site-packages. tests/test_packaging_contract.py pins the result.
+include = ["cmd_mox", "cmd_mox.*"]
 
 [tool.interrogate]
 # interrogate recognises `@overload` and `@typing.overload`, not this repository's

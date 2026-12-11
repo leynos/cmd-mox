@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shlex
 import socket
 import sys
 import tempfile
@@ -12,6 +13,8 @@ import pytest
 
 import cmd_mox.environment
 from tests._mutmut_pytest_compat import _install_mutmut_pytest_item_compatibility
+
+_REPOSITORY_ROOT = Path(__file__).resolve().parent
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -234,6 +237,15 @@ def run_nested_pytester(
             return pytester.runpytest_inprocess(
                 *args,
                 *_pytest_isolation_args(pytester, ensure_pytester_ini()),
+                # Generated suites import the checkout's test helpers. The
+                # installed distribution ships only `cmd_mox`, and nested
+                # xdist workers start from a fresh sys.path, so name the
+                # checkout through pytest's own `pythonpath` option, which
+                # every process applies at start-up.
+                "-o",
+                # pytest splits this value with shlex, so quote the path to
+                # keep spaces and Windows backslashes intact.
+                f"pythonpath={shlex.quote(str(_REPOSITORY_ROOT))}",
                 str(generated_path.resolve(strict=True)),
                 plugins=plugins,
             )

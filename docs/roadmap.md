@@ -285,7 +285,7 @@ supports deterministic replay without external dependencies. See
   - Still open. `Scrubber` is a protocol, and `scrubber=None` applies no
     scrubbing, so arguments, stdin, stdout, stderr, and retained environment
     values are persisted unchanged until the default patterns ship. See
-    `docs/usage-guide.md`.
+    `docs/users-guide.md`.
 - [x] 12.3.2. Implement `ScrubbingRule` dataclass with pattern, replacement,
   target fields, and documentation description.
   - `cmd_mox/record/scrubber.py` defines `ScrubbingRule` and
@@ -687,7 +687,7 @@ integration and §Validation and adoption.
 - [ ] 15.5.3. Document the provisional APIs, troubleshooting, trust boundaries,
   validation ladder, and explicit unsupported topologies.
   - Requires 15.5.1 and 15.5.2.
-  - Success: the usage guide names the supported profile and API status; a
+  - Success: the user's guide names the supported profile and API status; a
     companion change extends agent-helper-scripts' local-validation guide
     without replacing its black-box tests or GitHub-runner certification.
 

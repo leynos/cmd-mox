@@ -123,8 +123,8 @@ version is rejected with `ValueError`, and a target that does not advance the
 major version is a registry misconfiguration. A future major 2 adds only the
 `1 -> 2` hop; the fixed `0 -> 1` target keeps a major 0 fixture crossing
 `0 -> 1 -> 2` automatically. See the
-[schema versioning guide](usage-guide.md#schema-versioning-and-migration) and
-the
+[schema versions section of the user's guide](users-guide.md#schema-versions)
+and the
 [detailed versioning design](python-native-command-mocking-design.md#911-versioning-and-forward-compatibility).
 
 ### Fixture schema validation helpers
@@ -288,7 +288,7 @@ through `.with_env()`: `CmdMox._prepare_passthrough()` snapshots them and
 `RecordingSession.record(explicit_keys=...)`. The
 [design document](python-native-command-mocking-design.md#933-environment-variable-subset-strategy)
 records the rationale, and the
-[usage guide](usage-guide.md#decide-what-a-recording-keeps) describes the
+[user's guide](users-guide.md#decide-what-a-recording-keeps) describes the
 user-visible rules.
 
 ## Argument matcher internals
@@ -339,9 +339,9 @@ reachable from user code and covered by tests, so it no longer carries a
 One runtime DSL keeps the concrete methods visible to type checkers, makes
 unknown attributes fail the way Python attributes normally fail, and stops
 slots from being quietly bypassed. The user-facing contract is in
-[Spies and passthrough mode](usage-guide.md#spies-and-passthrough-mode), and the
-[command double migration note](command-double-migration-note.md) covers
-upgrading existing tests.
+[Spies](users-guide.md#spies), and the
+[0.3.0 migration guide](v0-3-0-migration-guide.md#6-treat-commanddouble-as-a-plain-class)
+covers upgrading existing tests.
 
 ## Coverage ownership
 
@@ -638,6 +638,72 @@ Do not bypass `make lint` for normal validation. Running the target keeps the
 Ruff, PyPy Pylint, DF12 Pylint, snapshot-leak, Skylos, duplication and spelling
 gates ordered consistently with CI and preserves the shared `uv` cache
 configuration.
+
+## Documentation example gate
+
+`README.md`, `docs/users-guide.md`, and `docs/v0-3-0-migration-guide.md` are
+gated: every fenced block in them must sit directly below a marker comment that
+says how the suite treats it. The gate lives in
+`tests/helpers/documentation_examples.py`; its executed tests are in
+`tests/test_documentation_examples.py`, with property tests of the fence parser
+in `tests/test_documentation_examples_properties.py` and a behavioural scenario
+in `features/documentation.feature`. Design decision
+[8.10](python-native-command-mocking-design.md#810-design-decisions-for-api-documentation-completeness)
+records the rationale.
+
+| Marker                                | Fence                 | What the suite does                                                                                                                                                                                  |
+| ------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<!-- tested-example: NAME -->`       | `python`              | Runs it in a fresh interpreter. A module-level `test_*` function or `Test*` class runs under pytest; anything else runs as a script. It must contain an `assert` on something other than a constant. |
+| `<!-- conftest-example: NAME -->`     | `python`              | Writes it as the `conftest.py` for that document's pytest examples. A document without one inherits the README's; at most one per document.                                                          |
+| `<!-- fixture-example: NAME -->`      | `json`                | Loads it with `FixtureFile.from_dict()`.                                                                                                                                                             |
+| `<!-- shell-example: NAME -->`        | `shell`               | Publishes it without running it.                                                                                                                                                                     |
+| `<!-- illustrative-example: NAME -->` | any declared language | Publishes it without running it, but only when a bullet elsewhere in the document names it and gives a reason.                                                                                       |
+
+_Table 2: Documentation example markers._
+
+Rules contributors meet in practice:
+
+- `NAME` uses lowercase letters, digits, and hyphens, and must be unique across
+  all gated documents, including shell and illustrative fences.
+- Only blank lines may separate a marker from its fence. An unmarked fence, or
+  any fence inside a blockquote, fails the gate.
+- Tested examples run with closed standard input, a 120-second timeout, the
+  checkout first on `PYTHONPATH`, and no inherited `PYTEST_*`, `CMOX_*`, or
+  `CMD_MOX_*` variables. Resolve shimmed commands with `shutil.which` so the
+  example also holds on Windows.
+
+Check a documentation change with:
+
+```shell
+uv run --group dev pytest tests/test_documentation_examples.py tests/test_documentation_examples_properties.py tests/test_documentation_bdd.py
+```
+
+## Package contents
+
+The built distribution must install only the `cmd_mox` package. Design decision
+[8.14](python-native-command-mocking-design.md#814-design-decisions-for-distribution-contents)
+records the rationale. `pyproject.toml` sets
+`[tool.setuptools.packages.find] include = ["cmd_mox", "cmd_mox.*"]` because
+pyproject-based setuptools discovery defaults to namespace packages, so without
+an `include` every repository directory (`tests`, `scripts`, `examples`,
+`docs`) becomes a candidate. The 0.2.0 wheel shipped a top-level `tests`
+package for exactly this reason. `cmd_mox/unittests` is part of `cmd_mox`, and
+ships deliberately.
+
+`tests/test_packaging_contract.py` applies the configured discovery rules and
+fails if any package outside `cmd_mox` would be installed. Before a release,
+also inspect the built artefacts:
+
+```shell
+uv build --out-dir /tmp/cmd-mox-dist
+uvx check-wheel-contents /tmp/cmd-mox-dist/*.whl
+uvx twine check --strict /tmp/cmd-mox-dist/*
+```
+
+Because the installed distribution no longer exposes the repository's `tests`
+package, test code that runs pytest in a fresh process must put the checkout on
+the import path itself. The `run_nested_pytester` fixture in the root
+`conftest.py` passes `-o pythonpath=<checkout>` for this reason.
 
 ## Snapshot testing
 
@@ -2031,7 +2097,7 @@ are required by the commands that read them:
 | `missing-pypi`       | `--index`                                                                              | Prints distribution names still absent from the latest PyPI index.                                                   |
 | `verify`             | `--index`, `--bundles`, `--github-files`, `--output`, `--verified-subjects`            | Confirms matching PyPI and GitHub digests and verified provenance coverage.                                          |
 
-_Table 2: Inputs and results for the release asset commands._
+_Table 3: Inputs and results for the release asset commands._
 
 The release workflow invokes the adapter as
 `python3 -m scripts.release_assets_cli`. Before trusting a current or retained
@@ -2084,7 +2150,7 @@ values:
 | Workflow filename | `release.yml` |
 | Environment name  | `pypi`        |
 
-_Table 3: GitHub Trusted Publishing settings for the `cmd-mox` project._
+_Table 4: GitHub Trusted Publishing settings for the `cmd-mox` project._
 
 For a local release build, run `make build-release`. The target uses `uv build`
 to create the source distribution first and then build the wheel from it in

@@ -2310,25 +2310,50 @@ skipped on Windows where shell semantics and built-in commands differ.
 ### 8.10 Design Decisions for API Documentation Completeness
 
 CmdMox treats `cmd_mox.__all__` as the source of truth for the package's
-top-level public API. The usage guide therefore includes a dedicated "Public
+top-level public API. The user's guide therefore includes a dedicated "Public
 API reference" section that mirrors `__all__` so consumers can see what is
 supported without inspecting the source.
 
 To prevent documentation drift, the test suite enforces that every symbol
-listed in `cmd_mox.__all__` is present in the usage guide's API reference. This
-check is implemented twice:
+listed in `cmd_mox.__all__` is present in the user's guide's API reference.
+This check is implemented twice:
 
 - A unit test asserts coverage at the string level for fast feedback.
 - A `pytest-bdd` scenario verifies the same user-facing behaviour as an
   acceptance criterion ("the docs list every public symbol").
 
+The published examples are held to the same standard. `README.md`,
+`docs/users-guide.md`, and `docs/v0-3-0-migration-guide.md` mark every fenced
+block with an HTML comment declaring how it is checked, following the model
+used by the cuprum project:
+
+- `tested-example` fences are Python that the suite executes in a fresh
+  interpreter. A fence defining `test_*` functions runs under pytest with the
+  document's own `conftest-example` written as `conftest.py`, so the published
+  plugin set-up is exercised too; a `Test*` class counts as well, and anything
+  else runs as a script. Each must contain an `assert` on something other than
+  a constant, so passing proves an outcome rather than merely an absence of
+  exceptions.
+- `fixture-example` fences are JSON recording fixtures, loaded through
+  `FixtureFile.from_dict()` so the documented schema cannot drift.
+- `shell-example` fences (installation commands) are published but not run.
+- `illustrative-example` fences are excluded from execution only with a
+  bullet in the document that names them and states the reason.
+
+An unmarked fence, or any fence inside a blockquote, fails the suite, so a new
+example cannot escape testing unnoticed. Marker names are unique across all
+gated documents, including fences that are never run. The parser lives in
+`tests/helpers/documentation_examples.py`; the executing tests are in
+`tests/test_documentation_examples.py`, with a `pytest-bdd` scenario in
+`features/documentation.feature`.
+
 ### 8.11 Design Decisions for the `shellmock` Migration Guide
 
 The `shellmock` migration guide will be published as a standalone document at
 `docs/shellmock-migration-guide.md` to keep migration content focused without
-overloading the usage guide. The documentation index in `docs/contents.md` will
-link to this guide, and `docs/usage-guide.md` will include a short cross-link
-for discoverability.
+overloading the user's guide. The documentation index in `docs/contents.md`
+will link to this guide, and `docs/users-guide.md` will include a short
+cross-link for discoverability.
 
 The guide will include a concise feature mapping table (`shellmock` CLI flags
 to CmdMox fluent API calls), at least two end-to-end translated examples (a
@@ -2421,6 +2446,37 @@ Migration is mechanical:
 Classification is not a runtime capability guarantee. A host reported as
 supported may still lack a usable IPC transport, and the transport layer
 reports that failure directly.
+
+### 8.14 Design decisions for distribution contents
+
+The built distribution installs only the `cmd_mox` package and its subpackages.
+`[tool.setuptools.packages.find]` therefore sets
+`include = ["cmd_mox", "cmd_mox.*"]` rather than excluding unwanted directories.
+
+- **Why an include list.** pyproject-based setuptools discovery defaults to
+  `namespaces = true`, so every repository directory without a `.` in its name
+  is a package candidate, with or without an `__init__.py`. An exclude list
+  must name each one and silently admits any directory added later; the 0.2.0
+  wheel shipped a top-level `tests` package for exactly that reason, and the
+  0.3.0b1 candidate would also have shipped `scripts` and `examples`. Generic
+  top-level names such as these shadow other projects' modules in a user's
+  `site-packages`.
+- **What it excludes.** `tests`, `scripts`, `examples`, `docs`, `features`,
+  and every other top-level directory, including a sibling whose name merely
+  starts with `cmd_mox` (such as `cmd_mox_tools`), which a `cmd_mox*` pattern
+  would have admitted.
+- **Why `cmd_mox/unittests` stays.** The in-package unit tests are deliberately
+  shipped inside `cmd_mox` (see the mutation-testing and Skylos configuration in
+  `pyproject.toml`). They are namespaced, so they cannot shadow another
+  project's modules.
+- **Consequence for the test suite.** The editable install now exposes only
+  `cmd_mox`, so test code that runs pytest in a fresh process names the
+  checkout explicitly; `run_nested_pytester` passes `-o pythonpath=<checkout>`.
+- **Enforcement.** `tests/test_packaging_contract.py` applies the configured
+  discovery rules, including the namespace default, and fails if a package
+  outside `cmd_mox` would be installed. The developer's guide section "Package
+  contents" adds the pre-release artefact checks (`check-wheel-contents` and
+  `twine check --strict`).
 
 ## IX. Record Mode: Persisting Passthrough Recordings
 
@@ -3204,8 +3260,8 @@ spy = cmd_mox.spy("git").replay("fixtures/git_clone.json", strict=False)
 ```
 
 Until the concrete scrubber lands, supply any object that implements
-`scrub(recording) -> RecordedInvocation`; see the usage guide's
-[recording section](./usage-guide.md#automatic-recording-with-record).
+`scrub(recording) -> RecordedInvocation`; see the user's guide's
+[recording section](./users-guide.md#record-with-record).
 
 Recordings written through `.record()` carry the real command's wall-clock
 duration as an integer number of milliseconds. The passthrough coordinator

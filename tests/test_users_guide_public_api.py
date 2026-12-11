@@ -1,4 +1,4 @@
-"""Unit tests ensuring the usage guide documents the public API surface."""
+"""Unit tests ensuring the user's guide documents the public API surface."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import pytest
 import cmd_mox
 from tests.helpers.docs import extract_marked_block
 
-USAGE_GUIDE_PATH = Path(__file__).resolve().parents[1] / "docs" / "usage-guide.md"
 USERS_GUIDE_PATH = Path(__file__).resolve().parents[1] / "docs" / "users-guide.md"
 PLATFORM_DESIGN_LINK = (
     "python-native-command-mocking-design.md"
@@ -17,9 +16,9 @@ PLATFORM_DESIGN_LINK = (
 )
 
 
-def test_usage_guide_api_reference_lists_all_public_symbols() -> None:
-    """Every ``cmd_mox.__all__`` export should appear in the usage guide."""
-    text = USAGE_GUIDE_PATH.read_text(encoding="utf-8")
+def test_users_guide_api_reference_lists_all_public_symbols() -> None:
+    """Every ``cmd_mox.__all__`` export should appear in the user's guide."""
+    text = USERS_GUIDE_PATH.read_text(encoding="utf-8")
     api_reference = extract_marked_block(text, name="api-reference")
 
     missing = sorted(
@@ -28,24 +27,24 @@ def test_usage_guide_api_reference_lists_all_public_symbols() -> None:
     assert not missing, f"Missing API reference entries: {', '.join(missing)}"
 
 
-def test_usage_guide_does_not_reference_removed_platform_helper() -> None:
+def test_users_guide_does_not_reference_removed_platform_helper() -> None:
     """Avoid drift: the docs should not reference deprecated helper names."""
-    text = USAGE_GUIDE_PATH.read_text(encoding="utf-8")
+    text = USERS_GUIDE_PATH.read_text(encoding="utf-8")
     assert "is_supported_platform" not in text, "Assertion failed"
 
 
-def test_usage_guide_drops_the_windows_shim_override_claim() -> None:
+def test_users_guide_drops_the_windows_shim_override_claim() -> None:
     """The override never affected shim generation or IPC selection."""
-    text = USAGE_GUIDE_PATH.read_text(encoding="utf-8")
+    text = USERS_GUIDE_PATH.read_text(encoding="utf-8")
     assert "Windows-specific shims from a Linux runner" not in text, (
         "the guide must not claim the override selects Windows shims"
     )
     assert PLATFORM_DESIGN_LINK in text, "the guide should link to design 8.13"
 
 
-def test_usage_guide_marks_the_platform_inputs_deprecated() -> None:
+def test_users_guide_marks_the_platform_inputs_deprecated() -> None:
     """Both deprecated inputs are documented as classification-only."""
-    text = USAGE_GUIDE_PATH.read_text(encoding="utf-8")
+    text = USERS_GUIDE_PATH.read_text(encoding="utf-8")
     api_reference = extract_marked_block(text, name="api-reference")
     platform_section = api_reference.split("### Platform helpers", 1)[1]
 
@@ -68,12 +67,12 @@ def test_usage_guide_marks_the_platform_inputs_deprecated() -> None:
 
 
 def test_users_guide_documents_platform_support() -> None:
-    """The user guide introduces the platform contract and cross-links it."""
+    """The user's guide introduces the platform contract and cross-links it."""
     text = USERS_GUIDE_PATH.read_text(encoding="utf-8")
     expected_fragments = (
         "## Platform support",
         "deprecated",
-        "(usage-guide.md#platform-helpers)",
+        "(#platform-helpers)",
         PLATFORM_DESIGN_LINK,
     )
     missing = [fragment for fragment in expected_fragments if fragment not in text]

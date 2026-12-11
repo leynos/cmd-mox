@@ -399,7 +399,8 @@ observed failing before its fix.
   table above is kept as the plan's original design, not as a description of
   shipped behaviour. See
   [design 9.3.4](../python-native-command-mocking-design.md#934-fixture-validation-policy)
-  and the [fixture schema migration note](../fixture-schema-migration-note.md).
+  and the
+  [fixture schema migration note](../v0-3-0-migration-guide.md#16-check-fixture-versions-and-validation).
 
   Rationale: coercion is what turns `null` into `"None"`. Python `bool` is
   rejected for integer fields because it is an `int` subclass and JSON `true`
