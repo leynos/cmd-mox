@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections.abc as cabc
 import dataclasses
 import io
 import os
@@ -20,8 +21,6 @@ from cmd_mox._stdin_system import (
 from cmd_mox.unittests._shim_test_support import _BufferedInput
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from cmd_mox._stdin_system import _NativePoller, _Poller, _SelectCall
 
 
@@ -195,15 +194,19 @@ class _ErrorPoller:
 
 @dataclasses.dataclass(frozen=True, slots=True)
 class _ScriptedPoller:
-    """Poller double returning fixed readiness under a poll-count fuse.
+    """Poller double returning scripted readiness under a poll-count fuse.
 
-    A surviving mutant can bypass or reorder the readiness checks so the
-    reader waits again after making progress. Without a budget that loop runs
-    until the test harness timeout; raising from the budget turns the defect
-    into a fast, attributable failure at the strategy under test.
+    ``events`` is either a fixed readiness list or a callable that supplies
+    one, so a double for a real poller can delegate to it while sharing the
+    same budget. A surviving mutant can bypass or reorder the readiness checks
+    so the reader waits again after progress; without a budget that loop runs
+    until the harness timeout, while the budget turns it into a fast failure
+    at the strategy under test.
     """
 
-    events: list[tuple[int, int]] = dataclasses.field(default_factory=list)
+    events: list[tuple[int, int]] | cabc.Callable[[int], list[tuple[int, int]]] = (
+        dataclasses.field(default_factory=list)
+    )
     budget: int = 64
     timeouts: list[int] = dataclasses.field(default_factory=list)
 
@@ -224,7 +227,10 @@ class _ScriptedPoller:
         if len(self.timeouts) > self.budget:
             msg = f"polled {len(self.timeouts)} times without finishing"
             raise _PollBudgetExceededError(msg)
-        return list(self.events)
+        events = self.events
+        if isinstance(events, cabc.Callable):
+            return list(events(timeout))
+        return list(events)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -233,8 +239,12 @@ class _NeverReadyPoller:
 
     clock: _Clock
     advance: float
-    budget: int = 64
-    timeouts: list[int] = dataclasses.field(default_factory=list)
+    gate: _ScriptedPoller = dataclasses.field(default_factory=_ScriptedPoller)
+
+    @property
+    def timeouts(self) -> list[int]:
+        """The waits recorded by this poller's budget gate."""
+        return self.gate.timeouts
 
     def poll(self, timeout: int, /) -> list[tuple[int, int]]:
         """Charge *advance* seconds to the clock and report no events.
@@ -244,16 +254,13 @@ class _NeverReadyPoller:
         list[tuple[int, int]]
             Always empty, so the caller keeps waiting.
 
-        Raises
-        ------
-        _PollBudgetExceededError
-            When the caller waits past the budget instead of expiring.
+        Notes
+        -----
+        The budget gate raises ``_PollBudgetExceededError`` when the caller
+        waits past its budget instead of expiring.
         """
-        self.timeouts.append(timeout)
-        if len(self.timeouts) > self.budget:
-            msg = f"polled {len(self.timeouts)} times without expiring"
-            raise _PollBudgetExceededError(msg)
         self.clock.now += self.advance
+        self.gate.poll(timeout)
         return []
 
 
@@ -358,65 +365,14 @@ class _ClockAdvancingEvent:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _RecordingNativePoller:
+class _RecordingNativePoller(_ScriptedPoller):
     """Native ``select.poll`` double recording registration and probes."""
 
-    events: list[tuple[int, int]] = dataclasses.field(default_factory=list)
     registered: list[tuple[int, int]] = dataclasses.field(default_factory=list)
-    timeouts: list[int] = dataclasses.field(default_factory=list)
-    budget: int = 64
 
     def register(self, descriptor: int, mask: int) -> None:
         """Record the watched descriptor and its event mask."""
         self.registered.append((descriptor, mask))
-
-    def poll(self, timeout: int, /) -> list[tuple[int, int]]:
-        """Record the wait and return the scripted readiness events.
-
-        Returns
-        -------
-        list[tuple[int, int]]
-            The readiness events supplied when the poller was created.
-
-        Raises
-        ------
-        _PollBudgetExceededError
-            When a reader loops over the recorded readiness instead of
-            finishing, so the defect fails fast rather than spinning.
-        """
-        self.timeouts.append(timeout)
-        if len(self.timeouts) > self.budget:
-            msg = f"polled {len(self.timeouts)} times without finishing"
-            raise _PollBudgetExceededError(msg)
-        return list(self.events)
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class _BudgetedPoller:
-    """Poller wrapping another poller under a call budget."""
-
-    delegate: object
-    budget: int = 64
-    timeouts: list[int] = dataclasses.field(default_factory=list)
-
-    def poll(self, timeout: int, /) -> list[tuple[int, int]]:
-        """Delegate the wait, failing once the call budget is spent.
-
-        Returns
-        -------
-        list[tuple[int, int]]
-            The readiness events reported by the wrapped poller.
-
-        Raises
-        ------
-        _PollBudgetExceededError
-            When the reader polls past the budget without finishing.
-        """
-        self.timeouts.append(timeout)
-        if len(self.timeouts) > self.budget:
-            msg = f"polled {len(self.timeouts)} times without finishing"
-            raise _PollBudgetExceededError(msg)
-        return typ.cast("_Poller", self.delegate).poll(timeout)
 
 
 def _budgeted_poller_system(
@@ -446,7 +402,7 @@ def _budgeted_poller_system(
         delegate = SYSTEM_STDIN.create_poller(descriptor)
         if delegate is None:
             return None
-        return _BudgetedPoller(delegate, budget)
+        return _ScriptedPoller(events=delegate.poll, budget=budget)
 
     return _SystemDouble(
         windows=hosting,

@@ -33,6 +33,7 @@ from cmd_mox.unittests._stdin_capture_fakes import (
     _ScriptedChunks,
     _ScriptedPoller,
     _SystemDouble,
+    _WindowsSystemDouble,
 )
 
 if typ.TYPE_CHECKING:
@@ -366,4 +367,24 @@ def test_windows_handle_decode_is_independent_of_chunk_boundaries(
 
     assert result == _expected(text, translate_newlines=os.name == "nt"), (
         "chunk boundaries changed the decoded text"
+    )
+
+
+def test_regular_file_decode_translates_newlines_on_windows() -> None:
+    """Regular-file decoding follows the injected Windows newline rule."""
+    system = _SystemDouble(
+        windows=_WindowsSystemDouble(windows_flag=True),
+        read_override=_ScriptedChunks([b"first\r\nsecond\rthird", b""]),
+    )
+    worker_capture = capture._Capture(
+        _DescriptorStream(0),
+        1.0,
+        1.0,
+        _Clock(),
+        capture._Plan("regular", descriptor=0),
+        system,
+    )
+
+    assert capture._read_regular_file(worker_capture) == "first\nsecond\nthird", (
+        "regular-file decoding did not apply the Windows newline translation"
     )
