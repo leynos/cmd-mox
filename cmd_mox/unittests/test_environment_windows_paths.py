@@ -1,7 +1,7 @@
-"""Behavioural tests for the Windows-only environment path helpers.
+"""Unit tests for the Windows-only environment path helpers.
 
 The helpers can run on any host once the platform flag and the Win32
-short-path API are substituted, so these tests describe the buffer contract,
+short-path API are substituted, so these tests pin the buffer contract,
 the error policy, and the ``PATHEXT`` rules without a Windows runner.
 """
 

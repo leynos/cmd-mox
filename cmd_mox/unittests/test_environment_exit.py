@@ -11,7 +11,6 @@ from unittest import mock
 
 import pytest
 
-import cmd_mox.environment as envmod
 from cmd_mox import _path_utils as path_utils
 from cmd_mox.environment import CleanupError, EnvironmentManager
 
@@ -85,7 +84,6 @@ def test_exit_reports_restoration_then_removal_errors(
 ) -> None:
     """Both cleanup failures are reported in order with the first as cause."""
     original_env = os.environ.copy()
-    real_restore = envmod._restore_env
     expected_message = (
         "Cleanup failed: Environment restoration failed: restore failed; "
         "Directory cleanup failed: rmtree failed"
@@ -108,7 +106,10 @@ def test_exit_reports_restoration_then_removal_errors(
             with pytest.raises(RuntimeError) as excinfo, manager:
                 created = manager.shim_dir
         finally:
-            real_restore(original_env)
+            # Restore directly: the test must not rely on the production
+            # helper whose failure it is exercising.
+            os.environ.clear()
+            os.environ.update(original_env)
             if created is not None:
                 shutil.rmtree(created, ignore_errors=True)
 
