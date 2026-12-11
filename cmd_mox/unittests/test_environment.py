@@ -177,9 +177,12 @@ def test_export_ipc_environment_clears_missing_timeout(
 
 
 def test_export_ipc_environment_rejects_inactive_manager() -> None:
-    """Calling export_ipc_environment before entering raises."""
+    """Calling export_ipc_environment before entering raises the exact error."""
     mgr = EnvironmentManager()
-    with pytest.raises(RuntimeError, match="Cannot export IPC settings"):
+    with pytest.raises(
+        RuntimeError,
+        match=r"^Cannot export IPC settings before entering the environment$",
+    ):
         mgr.export_ipc_environment(timeout=1.0)
 
 
@@ -933,13 +936,16 @@ class _ManagerWithExtraAttribute(EnvironmentManager):
     extra_attr: str | None = None
 
 
-def test_validate_env_attr_formats_an_unknown_attribute() -> None:
+def test_validate_env_attr_formats_an_unknown_attribute(
+    tmp_path: Path,
+) -> None:
     """An unknown attribute gets a spaced label and a missing-value error."""
+    assert validate_env_attr(EnvironmentManager(), "mystery_attr") == (
+        "Replay mystery attr is missing"
+    )
+
     manager = _ManagerWithExtraAttribute()
-
-    assert validate_env_attr(manager, "extra_attr") == ("Replay extra attr is missing")
-
-    manager.extra_attr = "present"
+    manager.extra_attr = str(tmp_path / "absent" / "value")
     assert validate_env_attr(manager, "extra_attr") is None
 
 
