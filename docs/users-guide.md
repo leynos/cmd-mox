@@ -1085,6 +1085,10 @@ A plain scrubber that implements only `scrub()` keeps working and leaves
 scrubber is in use, or when the one in use applied no rules; it does not mean
 the recording failed.
 
+Rule fields are written to the fixture verbatim. Report generic patterns and
+never embed the literal secret a rule redacts, for example by escaping a token
+value into `pattern`; doing so would save the secret in the fixture.
+
 Strict replay (below) expects every saved `env_subset` pair to be present
 again, so keeping the subset small is also what lets a fixture recorded on one
 machine replay on another or in CI.

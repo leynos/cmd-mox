@@ -5,40 +5,21 @@ from __future__ import annotations
 import dataclasses as dc
 import threading
 import typing as typ
+from unittest import mock
 
 import pytest
 
-from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import FixtureFile, RecordedInvocation
 from cmd_mox.record.scrubber import RuleReportingScrubber, ScrubbingRule
 from cmd_mox.record.session import RecordingSession
+from cmd_mox.unittests.test_recording_session import (
+    _make_invocation,
+    _make_response,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
-
-
-def _make_invocation(
-    command: str = "git",
-    args: list[str] | None = None,
-    env: dict[str, str] | None = None,
-) -> Invocation:
-    """Build an ``Invocation`` defaulting to ``git status`` with a sample env."""
-    return Invocation(
-        command=command,
-        args=args or ["status"],
-        stdin="",
-        env=env or {"GIT_AUTHOR_NAME": "Tester", "PATH": "/usr/bin"},
-    )
-
-
-def _make_response(
-    stdout: str = "ok\n",
-    stderr: str = "",
-    exit_code: int = 0,
-) -> Response:
-    """Build a ``Response`` with the given output streams and exit code."""
-    return Response(stdout=stdout, stderr=stderr, exit_code=exit_code)
 
 
 class _ReportingScrubber:
@@ -282,10 +263,26 @@ class TestRecordingSessionRuleReporting:
         )
         holder["session"] = session
         session.start()
+        saved_rules: list[ScrubbingRule] = []
+        errors: list[Exception] = []
 
-        session.record(_make_invocation(), _make_response())
+        def _record_and_finalize() -> None:
+            """Record and finalize, capturing failures and saved rules."""
+            try:
+                session.record(_make_invocation(), _make_response())
+                saved_rules.extend(session.finalize().scrubbing_rules)
+            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+                errors.append(exc)
 
-        (saved,) = session.finalize().scrubbing_rules
+        thread = threading.Thread(target=_record_and_finalize, daemon=True)
+        thread.start()
+        thread.join(timeout=10)
+
+        assert not thread.is_alive(), (
+            "rule subclass hook deadlocked on the session lock"
+        )
+        assert errors == []
+        (saved,) = saved_rules
         assert type(saved) is ScrubbingRule
         assert saved == ScrubbingRule(pattern="secret", replacement="[redacted]")
 
@@ -332,3 +329,27 @@ class TestRecordingSessionRuleReporting:
                 return recording
 
         assert not isinstance(_PlainScrubber(), RuleReportingScrubber)
+
+    @pytest.mark.parametrize("mock_factory", [mock.Mock, mock.MagicMock])
+    def test_unspecced_mock_scrubbers_stay_on_the_plain_scrub_path(
+        self, tmp_path: Path, mock_factory: type[mock.Mock]
+    ) -> None:
+        """Auto-created mock attributes do not select the reporting path."""
+
+        def _redact(recording: RecordedInvocation) -> RecordedInvocation:
+            """Return a copy of the recording with stdout redacted."""
+            return dc.replace(recording, stdout="<redacted>")
+
+        scrubber = mock_factory()
+        scrubber.scrub.side_effect = _redact
+
+        path = tmp_path / "fixture.json"
+        session = RecordingSession(path, scrubber=scrubber)
+        session.start()
+        session.record(_make_invocation(), _make_response())
+
+        assert scrubber.scrub.call_count == 1
+        assert scrubber.scrub_with_rules.call_count == 0
+        fixture = session.finalize()
+        assert fixture.recordings[0].stdout == "<redacted>"
+        assert fixture.scrubbing_rules == []

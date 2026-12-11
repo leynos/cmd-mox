@@ -298,8 +298,8 @@ class TestFixtureFile:
         first.applied_to.append("args")
         assert second.applied_to == list(DEFAULT_APPLIED_TO)
 
-    def test_loaded_rule_uses_shared_default_applied_to(self) -> None:
-        """A loaded rule whose fixture omitted a custom list uses the default."""
+    def test_loaded_rule_preserves_the_default_applied_to_values(self) -> None:
+        """A serialized default applied-to list reloads with the same values."""
         result = FixtureFile.from_dict(fixture_with_rule())
 
         assert result.scrubbing_rules[0].applied_to == list(DEFAULT_APPLIED_TO)
