@@ -673,9 +673,10 @@ Rules contributors meet in practice:
   example also holds on Windows.
 
 Under mutation testing, the contracts that execute an example in a child
-interpreter (`test_published_example_behaves_as_documented` in
-`tests/test_documentation_examples.py` and the tested-example scenario in
-`tests/test_documentation_bdd.py`) skip while `MUTANT_UNDER_TEST` is set. The
+interpreter — `test_published_example_behaves_as_documented` and
+`test_a_failing_example_fails_the_gate` in
+`tests/test_documentation_examples.py`, plus the tested-example scenario in
+`tests/test_documentation_bdd.py` — skip while `MUTANT_UNDER_TEST` is set. The
 child imports `cmd_mox` through mutmut's trampolines, which read the project
 configuration from the child's working directory, and mutation attribution
 cannot see work done in a subprocess. The skip is scoped to those contracts so
