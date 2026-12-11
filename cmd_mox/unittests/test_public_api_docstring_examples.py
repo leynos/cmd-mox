@@ -7,11 +7,15 @@ same steps and checks the same outcome.
 
 from __future__ import annotations
 
+import doctest
 import shutil
 import subprocess
 
 import pytest
 
+import cmd_mox.controller
+import cmd_mox.expectations
+import cmd_mox.test_doubles
 from cmd_mox import CmdMox, Expectation, Invocation
 
 pytestmark = pytest.mark.requires_unix_sockets
@@ -20,7 +24,7 @@ pytestmark = pytest.mark.requires_unix_sockets
 def test_cmdmox_class_example_verifies_a_mocked_call() -> None:
     """The CmdMox example mocks git, replays, runs it, and verifies."""
     with CmdMox() as mox:
-        mox.mock("git").with_args("status").returns(stdout="clean\n")
+        _ = mox.mock("git").with_args("status").returns(stdout="clean\n")
         mox.replay()
         git = shutil.which("git")
         assert git is not None, "git did not resolve to the replay shim"
@@ -53,3 +57,15 @@ def test_expectation_class_example_matches_stdin() -> None:
     assert (
         Expectation("sort").with_stdin(lambda text: "apple" in text).matches(invocation)
     )
+
+
+def test_class_docstring_examples_execute_as_doctests() -> None:
+    """The public class examples run unchanged under doctest."""
+    modules = (cmd_mox.controller, cmd_mox.test_doubles, cmd_mox.expectations)
+    failures = {
+        module.__name__: doctest.testmod(
+            module, globs=dict(vars(module)), verbose=False
+        ).failed
+        for module in modules
+    }
+    assert not any(failures.values()), f"doctest failures: {failures}"

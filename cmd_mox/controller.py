@@ -64,7 +64,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
     >>> import shutil
     >>> import subprocess
     >>> with CmdMox() as mox:
-    ...     mox.mock("git").with_args("status").returns(stdout="clean\n")
+    ...     _ = mox.mock("git").with_args("status").returns(stdout="clean\n")
     ...     mox.replay()
     ...     result = subprocess.run(
     ...         [shutil.which("git"), "status"],
