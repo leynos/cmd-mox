@@ -11,7 +11,9 @@ import ctypes
 import os
 from pathlib import Path
 
+import hypothesis.strategies as st
 import pytest
+from hypothesis import HealthCheck, given, settings
 
 import cmd_mox.environment as envmod
 from cmd_mox import _path_utils as path_utils
@@ -96,6 +98,37 @@ def test_get_short_path_follows_repeated_growth(
     assert result == Path("C:\\SHORT~1"), "the short alias must be returned"
     assert api.failed_sizes == [260, 301, 401], (
         "every reported size must lead to a strictly larger buffer"
+    )
+
+
+@given(
+    required_sizes=st.lists(
+        st.integers(min_value=1, max_value=2000), min_size=1, max_size=8
+    )
+)
+@settings(
+    max_examples=50,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
+def test_get_short_path_converges_for_any_reported_size_sequence(
+    monkeypatch: pytest.MonkeyPatch, required_sizes: list[int]
+) -> None:
+    """Every sequence of short-buffer reports converges on the alias."""
+    api = install_windows_path_api(
+        monkeypatch, alias="C:\\SHORT~1", required_sizes=required_sizes
+    )
+
+    result = envmod._get_short_path(Path("C:\\short"))
+
+    assert result == Path("C:\\SHORT~1"), (
+        "any sequence of reported sizes must converge on the alias"
+    )
+    assert api.failed_sizes == sorted(set(api.failed_sizes)), (
+        "each retry must use a strictly larger buffer"
+    )
+    assert api.call_count <= len(required_sizes) + 1, (
+        "the double must need at most one call per report plus the success"
     )
 
 
