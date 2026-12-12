@@ -572,6 +572,9 @@ def test_worker_strategies_reject_late_completion(
     finally:
         if read_fd is not None:
             os.close(read_fd)
+        # A late worker is registered after abandonment; join it before the
+        # fuse check so its recorded failure is visible on this thread.
+        _join_workers(*capture.outstanding_workers())
 
     assert failures == [], "the reader asked for data after EOF"
 
