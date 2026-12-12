@@ -84,7 +84,7 @@ jobs:
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
         if: matrix.run-windows-smoke == false
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@a84a9e93fef3e4698bc736833c0900e52a9fc3a1
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
         with:
           version: "0.6.1"
 
@@ -105,18 +105,18 @@ jobs:
 
       - name: Install the YAML lint tools
         if: matrix.run-windows-smoke == false
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
       - name: Run lint gates
         if: matrix.run-windows-smoke == false
         run: make lint
 
       - name: Dead-code gate
         if: matrix.run-windows-smoke == false
-        uses: leynos/shared-actions/.github/actions/df12-skylos@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/df12-skylos@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
 
       - name: Duplication gate
         if: matrix.run-windows-smoke == false
-        uses: leynos/shared-actions/.github/actions/df12-duplication@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/df12-duplication@fe57299d77b1d02ebc0f7fff1bed76919c1b9a9f
 
       # Executes representative pytest-bdd scenarios before coverage, so a
       # plugin incompatibility that collection alone would not reveal is a
