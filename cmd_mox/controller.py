@@ -3,8 +3,9 @@
 ``CmdMox`` implements the record-replay-verify lifecycle. On exit,
 ``_should_auto_verify()`` decides whether verification applies, and the void
 ``_auto_verify(exc)`` runs it. When a body exception is already propagating,
-the verification failure is attached as a note and logged at ``WARNING`` by the
-``cmd_mox.controller`` logger; otherwise it is re-raised.
+the verification failure is attached as a note when the exception type accepts
+notes, and logged at ``WARNING`` by the ``cmd_mox.controller`` logger;
+otherwise it is re-raised.
 """
 
 from __future__ import annotations

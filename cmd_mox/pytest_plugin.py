@@ -47,7 +47,8 @@ _AUTO_LIFECYCLE_HINT: typ.Final[str] = (
 # retained so teardown can annotate it when verification is suppressed. It is
 # stored for every failed call because the fixture may be requested dynamically
 # with ``request.getfixturevalue("cmd_mox")``, which is absent from
-# ``item.fixturenames``; the manager consumes it only when the fixture entered.
+# ``item.fixturenames``. `_CmdMoxManager.exit()` reads and clears it before the
+# `_entered` check, so the unentered exit path consumes it too.
 STASH_CALL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
 STASH_CALL_EXCEPTION: pytest.StashKey[BaseException] = pytest.StashKey()
 
@@ -343,7 +344,8 @@ class _CmdMoxManager:
             Whether setup or the test body already reported a failure.
         body_exception : BaseException or None
             Exception thrown through the fixture or recorded for the call stage,
-            when available. Teardown annotates it if verification is suppressed.
+            when available. Teardown attempts to annotate it when verification
+            is suppressed; annotation is best-effort.
         """
         call_failed, call_exception = self._read_call_failure()
         self._consume_call_failure()
