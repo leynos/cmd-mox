@@ -9,6 +9,7 @@ paths, and the races between admission and shutdown.
 from __future__ import annotations
 
 import functools
+import logging
 import threading
 import typing as typ
 
@@ -116,9 +117,12 @@ def test_serve_forever_rejects_clients_beyond_the_limit(
 
 
 def test_admit_client_releases_the_permit_when_the_thread_cannot_start(
-    patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A thread that never starts must not strand its permit."""
+    caplog.set_level(logging.ERROR, logger="cmd_mox.ipc.named_pipe")
     file_fake, pipe_fake = patch_win32()
     state = build_state()
     state._client_slots = threading.BoundedSemaphore(1)
@@ -141,6 +145,125 @@ def test_admit_client_releases_the_permit_when_the_thread_cannot_start(
     assert state._client_slots.acquire(blocking=False), "permit was not released"
     assert pipe_fake.disconnected == [handle], "handle was not disconnected"
     assert closed_pipe_handles(file_fake) == [handle], "handle was not closed"
+    [record] = caplog.records
+    assert record.levelno == logging.ERROR, "the spawn failure level changed"
+    assert record.getMessage() == "Named pipe handler thread could not start", (
+        "the spawn failure diagnostic changed"
+    )
+    assert record.exc_info is not None, "the spawn failure lost its exception"
+
+
+def test_admit_client_recovers_when_the_real_thread_cannot_start(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The real spawner untracks and cleans up after a refused thread."""
+    caplog.set_level(logging.ERROR, logger="cmd_mox.ipc.named_pipe")
+    file_fake, pipe_fake = patch_win32()
+    state = build_state()
+    state._client_slots = threading.BoundedSemaphore(1)
+
+    def refuse_start(_self: threading.Thread) -> None:
+        """Simulate the interpreter refusing a new thread."""
+        msg = "can't start new thread"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(threading.Thread, "start", refuse_start)
+    handle = object()
+
+    with _observability.capture_events() as events:
+        state._admit_client(handle)
+
+    rejected = _worker_events(events, "rejected")
+    assert len(rejected) == 1, "the failed spawn was not reported"
+    assert rejected[0].error_category == "ThreadStartFailed", "wrong category"
+    assert not state._get_active_threads(), "the refused thread stayed tracked"
+    assert state._client_slots.acquire(blocking=False), "permit was not released"
+    assert pipe_fake.disconnected == [handle], "handle was not disconnected"
+    assert closed_pipe_handles(file_fake) == [handle], "handle was not closed"
+    [record] = caplog.records
+    assert record.getMessage() == "Named pipe handler thread could not start"
+
+
+def test_admit_client_passes_the_acquired_slot_to_the_spawner(
+    patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker receives the permit that admission acquired for it."""
+    patch_win32()
+    state = build_state()
+    state._client_slots = threading.BoundedSemaphore(1)
+    seen: list[tuple[object, object]] = []
+
+    def spawn(handle: object, slot: object = None) -> bool:
+        """Record the admitted handle and its permit."""
+        seen.append((handle, slot))
+        return True
+
+    monkeypatch.setattr(state, "_spawn_handler_thread", spawn)
+    handle = object()
+
+    state._admit_client(handle)
+
+    [(seen_handle, seen_slot)] = seen
+    assert seen_handle is handle, "the wrong handle was admitted"
+    assert seen_slot is not None, "the permit was not handed to the worker"
+    assert state._client_slots.acquire(blocking=False) is False, (
+        "the worker did not own the permit"
+    )
+
+
+def test_spawn_handler_thread_starts_a_tracked_daemon(
+    patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A handler thread is tracked while running and marked as a daemon."""
+    patch_win32()
+    state = build_state()
+    started = threading.Event()
+    release = threading.Event()
+
+    def handler(_handle: object, _slot: object = None) -> None:
+        """Block until released, then deregister like the real worker."""
+        started.set()
+        try:
+            assert release.wait(5.0), "the handler was never released"
+        finally:
+            with state._client_lock:
+                state._client_threads.discard(threading.current_thread())
+
+    monkeypatch.setattr(state, "_handle_client", handler)
+    handle = object()
+
+    try:
+        assert state._spawn_handler_thread(handle) is True, "the thread was refused"
+        assert started.wait(5.0), "the handler thread never ran"
+        [thread] = state._get_active_threads()
+        assert thread.daemon is True, "the handler thread is not a daemon"
+    finally:
+        release.set()
+        state.join_clients(5.0)
+
+    assert not state._get_active_threads(), "the handler thread was not untracked"
+
+
+def test_spawn_handler_thread_untracks_when_the_thread_cannot_start(
+    patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused thread is removed from the tracked set before the error."""
+    patch_win32()
+    state = build_state()
+
+    def refuse_start(_self: threading.Thread) -> None:
+        """Simulate the interpreter refusing a new thread."""
+        msg = "can't start new thread"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(threading.Thread, "start", refuse_start)
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        state._spawn_handler_thread(object())
+
+    assert not state._get_active_threads(), "the refused thread stayed tracked"
 
 
 def test_admit_client_refuses_a_client_arriving_after_stop(

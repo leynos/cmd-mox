@@ -1237,24 +1237,30 @@ write, and read, so the three cannot each renew the full budget.
 `_connect_pipe_with_retries` and `_wait_for_pipe_availability` re-read the
 remainder before every attempt and before the fallback sleep.
 
-Every deadline contract lives in `cmd_mox/ipc/deadline.py`: `compute_deadline`,
-`remaining`, `remaining_or_none`, `remaining_ms`, `timeout_ms` and
-`wait_with_budget`. `remaining` raises once the budget is spent, a remainder of
-exactly `0.0` counts as expired, and callers that treat an absent deadline as
-unbounded test `is None` rather than truthiness. `remaining_ms` rounds a
-positive remainder up to whole milliseconds and yields `0` only once it is
-spent: truncating would let a 1.5 ms remainder wait 1 ms and report expiry with
-time left, and a Win32 wait of `0` would check once instead of waiting.
-`remaining_ms` and `timeout_ms` cap their result at the largest finite Win32
-wait (`0xFFFF_FFFE`; `0xFFFF_FFFF` is `INFINITE`), because the validators only
-require a timeout to be finite: a value such as `1e308` would otherwise
-multiply to infinity and raise `OverflowError` out of the wait instead of
-bounding it. A wait that reports `WAIT_TIMEOUT` has not necessarily spent the
-deadline, so `wait_with_budget` re-checks the absolute deadline after every
-timeout and re-waits on the same pending operation while budget remains. It
-also accepts a completion only while budget remains, so an operation that
+The shared deadline arithmetic lives in `cmd_mox/ipc/deadline.py`:
+`compute_deadline`, `remaining`, `remaining_or_none`, `remaining_ms`,
+`timeout_ms` and `wait_with_budget`. `remaining` raises once the budget is
+spent, a remainder of exactly `0.0` counts as expired, and callers that treat
+an absent deadline as unbounded test `is None` rather than truthiness.
+`remaining_ms` rounds a positive remainder up to whole milliseconds and yields
+`0` only once it is spent: truncating would let a 1.5 ms remainder wait 1 ms
+and report expiry with time left, and a Win32 wait of `0` would check once
+instead of waiting. `remaining_ms` and `timeout_ms` cap their result at the
+largest finite Win32 wait (`0xFFFF_FFFE`; `0xFFFF_FFFF` is `INFINITE`), because
+the validators only require a timeout to be finite: a value such as `1e308`
+would otherwise multiply to infinity and raise `OverflowError` out of the wait
+instead of bounding it. A wait that reports `WAIT_TIMEOUT` has not necessarily
+spent the deadline, so `wait_with_budget` re-checks the absolute deadline after
+every timeout and re-waits on the same pending operation while budget remains.
+It also accepts a completion only while budget remains, so an operation that
 finishes just past the deadline is reported as expired and cancelled rather
-than handed on. The named-pipe read and reply waits both go through it.
+than handed on. The named-pipe read and reply waits both go through it. The
+named-pipe client-join budget is a separate contract in
+`cmd_mox/ipc/_named_pipe_limits.py`: `join_threads_before` joins the given
+threads until a deadline and takes a keyword-only `clock`, which it forwards to
+`remaining_or_none`. `_NamedPipeState.join_clients` in
+`cmd_mox/ipc/named_pipe.py` reads the state's injected clock (`self._clock`) to
+compute the deadline and passes the same clock to `join_threads_before`.
 
 Connection retries live in `cmd_mox/ipc/_retry.py`, not in either transport.
 `RetryConfig` is frozen and carries `attempts` (total attempts, default 3),
@@ -1566,15 +1572,27 @@ because they are `None` off Windows, where the module must still import.
 The import guard lives once for the package, in `cmd_mox/ipc/windows.py`. The
 adapter does not add a second one; it imports what that guard already produced.
 
-Tests inject `FakeNamedPipeBackend` from
-`cmd_mox/unittests/_named_pipe_fakes.py`, which lets the transport run on any
-platform without replacing `pywin32` module globals. The `fake_backend` fixture
-creates one and publishes it for `build_state`; `patch_win32` mutates that
-instance and still returns its `(file_fake, pipe_fake)` pair; and
+Tests inject `FakeNamedPipeBackend`, defined in
+`cmd_mox/unittests/_named_pipe_backend_fakes.py`, which lets the transport run
+on any platform without replacing `pywin32` module globals. That module also
+owns `build_state`, `closed_pipe_handles`, and the `fake_backend`,
+`patch_win32`, and `windows_platform` fixtures. The scriptable `pywin32`
+doubles live in `cmd_mox/unittests/_win32_fakes.py`: `FakeWin32File`,
+`FakeWin32Pipe`, `FakeWin32Event`, `FakeWinError`, the scripted read and write
+support (`ScriptedRead`, `ScriptedWrite`, and `resolve_scripted`), `IoCall`,
+and the shared trace. `cmd_mox/unittests/_named_pipe_fakes.py` is now a small
+re-export facade that keeps existing imports working. The `fake_backend`
+fixture creates one and publishes it for `build_state`; `patch_win32` mutates
+that instance and still returns its `(file_fake, pipe_fake)` pair; and
 `windows_platform` redirects the construction site to the fake so
-platform-gated code can run off Windows. Add a new Win32 operation to the port,
-both adapters, and the fake together — a transport call that bypasses the
-backend reintroduces the module-global dependency the seam exists to remove.
+platform-gated code can run off Windows. Add a new Win32 operation as a port
+method in `cmd_mox/ipc/windows.py`, then implement it in both adapters:
+`Win32NamedPipeBackend` in `cmd_mox/ipc/_win32_named_pipe_backend.py` and
+`FakeNamedPipeBackend` in `cmd_mox/unittests/_named_pipe_backend_fakes.py`.
+Extend the relevant fake in `cmd_mox/unittests/_win32_fakes.py`, or the backend
+in `_named_pipe_backend_fakes.py` when the operation belongs to the backend
+port itself. A transport call that bypasses the backend reintroduces the
+module-global dependency the seam exists to remove.
 
 The real adapter is tested too. `Win32NamedPipeBackend` would otherwise be
 uncovered on POSIX, because every transport test injects the fake, and an
@@ -2055,7 +2073,15 @@ The sandbox is a copy, not a checkout. Mutmut copies `source_paths`,
 suite there through `uv run`. A repository file a test reads must therefore be
 listed in `also_copy`; the committed spelling policy (`typos.local.toml`) is
 copied for that reason. `tests/test_mutation_sandbox_contract.py` pins that
-property.
+property. `README.md` is listed in `[tool.mutmut].also_copy` for the same
+reason: `tests/test_documentation_examples.py` reads it during mutmut baseline
+collection.
+
+The committed test selection (`["tests/", "cmd_mox/unittests/"]`) cannot
+collect the documentation examples in the mutmut sandbox: each executed example
+runs in a child process started from a temporary working directory, where the
+mutmut trampoline cannot find `pyproject.toml`. The named-pipe mutation audit
+therefore uses the in-process named-pipe suites locally.
 
 The gated documents are also read at collection time: `DOCUMENTS` in
 `tests/helpers/documentation_examples.py` names `README.md`,

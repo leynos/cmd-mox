@@ -25,8 +25,10 @@ from cmd_mox.ipc.windows import (
     Win32FileProtocol,
     _read_pipe_chunk,
     read_pipe_message,
+    write_pipe_payload,
 )
 from cmd_mox.unittests._named_pipe_fakes import (
+    UNEXPECTED_WINERROR,
     FakeNamedPipeBackend,
     FakeWin32File,
     FakeWinError,
@@ -72,6 +74,34 @@ class _FakeWin32File(Win32FileProtocol):
         """Record the handle of each close."""
         self.closes.append(handle)
 
+    def AllocateReadBuffer(self, size: int) -> bytearray:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+        """Allocate a zeroed buffer of *size* bytes.
+
+        Returns
+        -------
+        bytearray
+            A zeroed buffer standing in for a pywin32 read buffer.
+        """
+        return bytearray(size)
+
+    def GetOverlappedResult(  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+        self,
+        handle: object,
+        overlapped: object,
+        wait: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional wait flag
+    ) -> int:
+        """Fail because these tests drive only synchronous reads."""
+        msg = (
+            "overlapped completion is not scripted for "
+            f"{handle!r} {overlapped!r} {wait}"
+        )
+        raise AssertionError(msg)
+
+    def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+        """Fail because these tests drive only synchronous reads."""
+        msg = f"overlapped cancellation is not scripted for {handle!r} {overlapped!r}"
+        raise AssertionError(msg)
+
 
 def test_read_pipe_message_logs_unexpected_status(
     caplog: pytest.LogCaptureFixture,
@@ -88,6 +118,21 @@ def test_read_pipe_message_logs_unexpected_status(
 
     assert payload == b"partial"
     assert any("Unexpected ReadFile status" in rec.message for rec in caplog.records)
+
+
+def test_write_pipe_payload_propagates_flush_errors() -> None:
+    """A flush failure is recorded and reaches the caller unchanged."""
+    exc = FakeWinError(UNEXPECTED_WINERROR)
+    file_fake = FakeWin32File(flush_errors=[exc])
+    win32file = FakeNamedPipeBackend(win32file=file_fake).win32file
+    handle = object()
+
+    with pytest.raises(FakeWinError) as excinfo:
+        write_pipe_payload(handle, b"payload", win32file=win32file)
+
+    assert excinfo.value is exc, "the flush error was replaced"
+    assert file_fake.writes == [(handle, b"payload")], "the payload was not written"
+    assert file_fake.flushes == [handle], "the flush attempt was not recorded"
 
 
 def test_send_pipe_request_uses_shared_helpers(
