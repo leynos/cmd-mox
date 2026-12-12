@@ -102,7 +102,9 @@ class FakeNamedPipeBackend(NamedPipeBackend):
         The fakes model the whole overlapped-I/O surface, while the helper
         protocol declares only the synchronous subset those helpers call.
         Returning the concrete fake as that narrower view keeps the port
-        honest without splitting the fake into two objects.
+        honest without splitting the fake into two objects. The fake serves
+        both read forms: ``ReadFile(handle, chunk_size)`` for this synchronous
+        view and ``ReadFile(handle, buffer, overlapped)`` for the backend.
         """
         return typ.cast("Win32FileProtocol", self._file_fake)
 

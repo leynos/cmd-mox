@@ -69,8 +69,8 @@ def test_try_connect_pipe_maps_errors(
     handle = object()
 
     assert build_state()._try_connect_pipe(handle) == expected, "bad decision"
-    closed = closed_pipe_handles(file_fake)
-    assert (closed == [handle]) is expect_closed, "handle disposal mismatch"
+    expected_closed = [handle] if expect_closed else []
+    assert closed_pipe_handles(file_fake) == expected_closed, "handle disposal mismatch"
 
 
 @dc.dataclass(slots=True, frozen=True)
@@ -148,7 +148,8 @@ def test_handle_connection_error_reports_the_exact_failure(
     assert state._handle_connection_error(exc, handle) == case.expected, "bad decision"
 
     closed = closed_pipe_handles(file_fake)
-    assert (closed == [handle]) is case.expect_closed, "handle disposal mismatch"
+    expected_closed = [handle] if case.expect_closed else []
+    assert closed == expected_closed, "handle disposal mismatch"
     if case.expect_logged:
         [record] = caplog.records
         assert record.levelno == logging.ERROR, "the failure was not logged as an error"

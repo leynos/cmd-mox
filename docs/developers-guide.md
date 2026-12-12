@@ -1990,6 +1990,22 @@ runs in a child process started from a temporary working directory, where the
 mutmut trampoline cannot find `pyproject.toml`. The named-pipe mutation audit
 therefore uses the in-process named-pipe suites locally.
 
+To run that audit, temporarily set `pytest_add_cli_args_test_selection` under
+`[tool.mutmut]` to the in-process suites, then run the pinned mutmut command:
+
+```bash
+uv run --python 3.13 --with mutmut==3.6.0 \
+  mutmut run "cmd_mox.ipc.named_pipe.*"
+```
+
+The selection is `cmd_mox/unittests/test_named_pipe_server_lifecycle.py`,
+`test_named_pipe_connection.py`, `test_named_pipe_state_helpers.py`,
+`test_named_pipe_accept_loop.py`, `test_named_pipe_worker.py`,
+`test_named_pipe_message_bounds.py`, `test_named_pipe_read_chunk.py`,
+`test_named_pipe_read_wait.py`, `test_named_pipe_dispatch.py`,
+`test_named_pipe_admission.py`, and `test_named_pipe_join_properties.py`.
+Restore the committed selection after the audit.
+
 The gated documents are also read at collection time: `DOCUMENTS` in
 `tests/helpers/documentation_examples.py` names `README.md`,
 `docs/users-guide.md`, and `docs/v0-3-0-migration-guide.md`, and the example

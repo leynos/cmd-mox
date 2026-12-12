@@ -74,7 +74,8 @@ class _FakeWin32File(Win32FileProtocol):
         """Record the handle of each close."""
         self.closes.append(handle)
 
-    def AllocateReadBuffer(self, size: int) -> bytearray:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+    @typ.override
+    def AllocateReadBuffer(self, size: int) -> bytearray:
         """Allocate a zeroed buffer of *size* bytes.
 
         Returns
@@ -84,11 +85,12 @@ class _FakeWin32File(Win32FileProtocol):
         """
         return bytearray(size)
 
-    def GetOverlappedResult(  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+    @typ.override
+    def GetOverlappedResult(
         self,
         handle: object,
         overlapped: object,
-        wait: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional wait flag
+        wait: bool,
     ) -> int:
         """Fail because these tests drive only synchronous reads."""
         msg = (
@@ -97,7 +99,8 @@ class _FakeWin32File(Win32FileProtocol):
         )
         raise AssertionError(msg)
 
-    def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+    @typ.override
+    def CancelIoEx(self, handle: object, overlapped: object) -> None:
         """Fail because these tests drive only synchronous reads."""
         msg = f"overlapped cancellation is not scripted for {handle!r} {overlapped!r}"
         raise AssertionError(msg)

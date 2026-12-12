@@ -174,8 +174,12 @@ class FakeWin32File:
         self._reads = list(reads or [])
         self._writes = list(writes or [])
         self._flush_errors = list(flush_errors or [])
-        self._current: ScriptedRead | None = None
-        self._current_write: tuple[ScriptedWrite, int] | None = None
+        # Each overlapped operation is keyed by its handle and overlapped
+        # object, so completing one cannot consume or alter another.
+        self._pending_reads: dict[tuple[object, object], tuple[ScriptedRead, int]] = {}
+        self._pending_writes: dict[
+            tuple[object, object], tuple[ScriptedWrite, int]
+        ] = {}
         self.closed: list[object] = []
         self.create_file_calls: list[tuple[object, ...]] = []
         self.cancelled: list[object] = []
@@ -215,7 +219,7 @@ class FakeWin32File:
             return None
         script = self._writes.pop(0) if self._writes else ScriptedWrite()
         self.overlapped_writes.append((handle, payload, overlapped))
-        self._current_write = (script, len(payload))
+        self._pending_writes[handle, overlapped] = (script, len(payload))
         if script.start_error is not None:
             raise script.start_error
         return script.status, len(payload)
@@ -245,14 +249,56 @@ class FakeWin32File:
         return bytearray(size)
 
     def ReadFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, handle: object, buffer: bytearray, overlapped: object
-    ) -> tuple[int, bytearray]:
-        """Start the next scripted overlapped read.
+        self,
+        handle: object,
+        buffer_or_size: bytearray | int,
+        overlapped: object | None = None,
+    ) -> tuple[int, bytearray] | tuple[int, bytes]:
+        """Start a scripted read, synchronously or as an overlapped operation.
+
+        Two call forms mirror the protocols the fakes serve: the backend passes
+        a writable buffer and an overlapped structure, while the synchronous
+        ``Win32FileProtocol`` view passes a chunk size.
 
         Returns
         -------
-        tuple[int, bytearray]
-            The immediate status and the buffer the data was copied into.
+        tuple[int, bytearray] | tuple[int, bytes]
+            The immediate status and the buffer or bytes read.
+
+        Raises
+        ------
+        AssertionError
+            If the test scripted no further reads.
+        BaseException
+            The scripted ``start_error``, when one was supplied.
+        """  # ruff: ignore[docstring-extraneous-exception] - the scripted start_error is raised verbatim and stays caller-visible
+        if overlapped is None:
+            return self._read_synchronously(handle, typ.cast("int", buffer_or_size))
+        buffer = typ.cast("bytearray", buffer_or_size)
+        self.read_calls += 1
+        self.read_operations.append((handle, buffer, overlapped))
+        if not self._reads:
+            msg = "no scripted read remains"
+            raise AssertionError(msg)
+        script = self._reads.pop(0)
+        copied = min(len(script.data), len(buffer))
+        buffer[:copied] = script.data[:copied]
+        self._pending_reads[handle, overlapped] = (script, copied)
+        if script.start_error is not None:
+            # The kernel fills the buffer asynchronously, so a pending read
+            # still delivers its data even though ``ReadFile`` raised.
+            raise script.start_error
+        return script.status, buffer
+
+    def _read_synchronously(
+        self, _handle: object, chunk_size: int
+    ) -> tuple[int, bytes]:
+        """Read one scripted chunk for the synchronous protocol view.
+
+        Returns
+        -------
+        tuple[int, bytes]
+            The immediate status and the bytes read.
 
         Raises
         ------
@@ -262,18 +308,13 @@ class FakeWin32File:
             The scripted ``start_error``, when one was supplied.
         """  # ruff: ignore[docstring-extraneous-exception] - the scripted start_error is raised verbatim and stays caller-visible
         self.read_calls += 1
-        self.read_operations.append((handle, buffer, overlapped))
         if not self._reads:
             msg = "no scripted read remains"
             raise AssertionError(msg)
-        self._current = self._reads.pop(0)
-        size = min(len(self._current.data), len(buffer))
-        buffer[:size] = self._current.data[:size]
-        if self._current.start_error is not None:
-            # The kernel fills the buffer asynchronously, so a pending read
-            # still delivers its data even though ``ReadFile`` raised.
-            raise self._current.start_error
-        return self._current.status, buffer
+        script = self._reads.pop(0)
+        if script.start_error is not None:
+            raise script.start_error
+        return script.status, script.data[:chunk_size]
 
     def GetOverlappedResult(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         self,
@@ -281,7 +322,7 @@ class FakeWin32File:
         overlapped: object,
         wait: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional wait flag
     ) -> int:
-        """Complete the scripted overlapped read or write.
+        """Complete the scripted operation named by *handle* and *overlapped*.
 
         Returns
         -------
@@ -297,28 +338,23 @@ class FakeWin32File:
         """
         self.overlapped_results.append((handle, overlapped, wait))
         self.trace.append(IoCall("drain", handle, overlapped))
-        delivered = self._complete_write()
-        if delivered is not None:
-            return delivered
-        current = self._current
-        if current is None:
-            # An overlapped ConnectNamedPipe transfers no bytes.
-            return 0
-        if current.error is not None:
-            raise current.error
-        if current.more:
-            raise FakeWinError(named_pipe.ERROR_MORE_DATA)
-        return len(current.data)
-
-    def _complete_write(self) -> int | None:
-        """Return the pending write's byte count, or ``None`` when none is queued."""
-        if self._current_write is None:
-            return None
-        script, written = self._current_write
-        self._current_write = None
-        if script.error is not None:
-            raise script.error
-        return written
+        key = (handle, overlapped)
+        pending_write = self._pending_writes.pop(key, None)
+        if pending_write is not None:
+            script, written = pending_write
+            if script.error is not None:
+                raise script.error
+            return written
+        pending_read = self._pending_reads.pop(key, None)
+        if pending_read is not None:
+            script, copied = pending_read
+            if script.error is not None:
+                raise script.error
+            if script.more:
+                raise FakeWinError(named_pipe.ERROR_MORE_DATA)
+            return copied
+        # An overlapped ConnectNamedPipe transfers no bytes.
+        return 0
 
     def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record that pending I/O on *handle* was cancelled."""
@@ -344,7 +380,23 @@ class FakeWin32Pipe:
         disconnect_error: BaseException | None = None,
         trace: list[IoCall] | None = None,
     ) -> None:
-        """Script pipe handles, connection results, and any disconnect error."""
+        """Script pipe handles, connection results, and any disconnect error.
+
+        Parameters
+        ----------
+        handles:
+            One result per ``CreateNamedPipe`` attempt, consumed in order. A
+            result may be a handle, an exception, or a callable.
+        connect_results:
+            Scripted ``ConnectNamedPipe`` results. Once the script is
+            exhausted, a connection attempt reports success.
+        disconnect_error:
+            Optional error raised by every ``DisconnectNamedPipe`` call.
+        trace:
+            Optional shared lifecycle trace. Passing the file fake's trace
+            records disconnect order alongside cancel, drain, write, flush,
+            and close.
+        """
         self._handles = list(handles or [])
         self._connect_results = list(connect_results or [])
         self._disconnect_error = disconnect_error
