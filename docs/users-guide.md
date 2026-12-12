@@ -169,9 +169,28 @@ def test_three_doubles(cmd_mox):
     notify.assert_called_with("Tagged on 2026-11-18")
 ```
 
-Each factory returns a `CommandDouble`. `StubCommand`, `MockCommand`, and
-`SpyCommand` are aliases of that class, kept for type annotations that read
-well.
+Each factory returns a `CommandDouble`, whose `kind` attribute records whether
+it is a stub, mock, or spy; the `mox.stubs`, `mox.mocks`, and `mox.spies`
+mappings group the registered doubles the same way. Compare `kind` with
+`DoubleKind` from `cmd_mox.test_doubles`:
+
+<!-- tested-example: guide-double-kind -->
+
+```python
+from cmd_mox.test_doubles import DoubleKind
+
+
+def test_double_kind(cmd_mox):
+    double = cmd_mox.stub("date")
+    assert double.kind is DoubleKind.STUB
+```
+
+`StubCommand`, `MockCommand`, and `SpyCommand` were removed in 0.3.0-beta2. Use
+`CommandDouble` for the type and compare `double.kind` with `DoubleKind`, or
+read the `mox.stubs`, `mox.mocks`, and `mox.spies` mappings. The
+[changelog](../CHANGELOG.md#unreleased) records the removal, and the
+[0.3.0 migration guide](v0-3-0-migration-guide.md) maps the old imports to the
+new ones.
 
 ## Describe the calls you expect
 
@@ -1604,8 +1623,6 @@ These symbols are exported from the `cmd_mox` package itself, mirroring
 
 - `CmdMox` – controller implementing record → replay → verify.
 - `CommandDouble` – the fluent test double returned by the factory methods.
-- `StubCommand`, `MockCommand`, `SpyCommand` – aliases of `CommandDouble` for
-  annotations.
 - `Expectation` – the argument, stdin, and environment expectation behind a
   double.
 - `Invocation` – a captured call: command, args, stdin, env, and results.
@@ -1676,3 +1693,8 @@ for the rationale and migration path.
 The record-and-replay API lives in `cmd_mox.record` (`RecordingSession`,
 `ReplaySession`, `FixtureFile`, `RecordedInvocation`, `Scrubber`, and
 `filter_env_subset`), and the IPC layer in `cmd_mox.ipc` and `cmd_mox.ipc.wire`.
+
+Response-strategy policy names (`ResponseStrategy`, `apply_expectation_env`, and
+`select_response_strategy`) live in `cmd_mox.response_policy`;
+`cmd_mox.response_strategy` executes their outcome and no longer re-exports
+them.

@@ -1,5 +1,17 @@
 # Changelog
 
+## [Unreleased]
+
+### Removed
+
+- **Breaking:** remove `StubCommand`, `MockCommand`, and `SpyCommand` from both
+  `cmd_mox` and `cmd_mox.test_doubles`, with no aliases or warning shims. A
+  double is always a `CommandDouble`; compare `double.kind` with `DoubleKind`,
+  or read the `mox.stubs`, `mox.mocks`, and `mox.spies` mappings ([#404]).
+- Remove the unused `ResponseStrategy`, `apply_expectation_env`, and
+  `select_response_strategy` re-exports from `cmd_mox.response_strategy`;
+  import them from `cmd_mox.response_policy` ([#404]).
+
 ## [0.3.0-beta1] - 2026-12-11
 
 _If you are upgrading: please see the
@@ -88,6 +100,7 @@ _If you are upgrading: please see the
   identifiers ([#229])
 - Add a 0.3.0 migration guide and this changelog ([#392])
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Removed
 
 - **Breaking:** remove the `to_dict()` and `from_payload()` methods from
@@ -135,6 +148,7 @@ _If you are upgrading: please see the
 
 _Initial release._
 
+[Unreleased]: https://github.com/leynos/cmd-mox/compare/v0.3.0-beta1...HEAD
 [0.3.0-beta1]: https://github.com/leynos/cmd-mox/compare/v0.2.0...v0.3.0-beta1
 [0.2.0]: https://github.com/leynos/cmd-mox/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/leynos/cmd-mox/releases/tag/v0.1.0
@@ -167,6 +181,7 @@ _Initial release._
 [#349]: https://github.com/leynos/cmd-mox/pull/349
 [#361]: https://github.com/leynos/cmd-mox/pull/361
 [#392]: https://github.com/leynos/cmd-mox/pull/392
+[#404]: https://github.com/leynos/cmd-mox/issues/404
 [#444]: https://github.com/leynos/cmd-mox/pull/444
 [#445]: https://github.com/leynos/cmd-mox/pull/445
 [#452]: https://github.com/leynos/cmd-mox/pull/452

@@ -772,9 +772,3 @@ class CommandDouble:
         )
 
     __str__ = __repr__
-
-
-# Backwards compatibility aliases
-StubCommand = CommandDouble
-MockCommand = CommandDouble
-SpyCommand = CommandDouble

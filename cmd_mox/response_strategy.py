@@ -1,7 +1,7 @@
 """Execute chosen response strategies and build domain responses.
 
-The strategy selection and environment validation policy lives in
-:mod:`cmd_mox.response_policy`; its former imports remain available here.
+Strategy selection and expectation-environment policy live in
+:mod:`cmd_mox.response_policy`; this module executes their outcome.
 """
 
 from __future__ import annotations
@@ -10,11 +10,6 @@ import dataclasses as dc
 import typing as typ
 
 from .domain import Response
-from .response_policy import (
-    ResponseStrategy,
-    apply_expectation_env,
-    select_response_strategy,
-)
 
 if typ.TYPE_CHECKING:
     from .domain import Invocation
@@ -72,10 +67,7 @@ def finalize_response_env(resp: Response, overrides: dict[str, str]) -> None:
 
 
 __all__ = [
-    "ResponseStrategy",
-    "apply_expectation_env",
     "default_response",
     "execute_handler",
     "finalize_response_env",
-    "select_response_strategy",
 ]

@@ -110,7 +110,7 @@ def check_spy(mox: CmdMox, cmd: str, count: int) -> None:
 
 @then(parsers.cfparse('the spy "{cmd}" call count should be {count:d}'))
 def check_spy_call_count(mox: CmdMox, cmd: str, count: int) -> None:
-    """Assert ``SpyCommand.call_count`` equals *count*."""
+    """Assert the spy's ``call_count`` equals *count*."""
     spy = _require_spy(mox, cmd)
     assert spy.call_count == count, "Assertion failed"
 

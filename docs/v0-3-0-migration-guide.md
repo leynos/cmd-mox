@@ -10,7 +10,9 @@ Read this guide when moving a test suite from CmdMox 0.2.0 to 0.3.0. Most
 suites need only a few of the tasks below: the impact table says which apply to
 whom. Sections 1 to 15 affect suites upgrading from the 0.2.0 release. Record
 and replay are new in 0.3.0, so sections 16 to 20 matter only to users of
-pre-release record-mode builds from `main`.
+pre-release record-mode builds from `main`. Sections 21 and 22 affect suites
+that adopted the beta1 `StubCommand`, `MockCommand`, or `SpyCommand` aliases or
+imported response-policy names through `cmd_mox.response_strategy`.
 
 CmdMox 0.3.0 also adds features that need no migration: record and replay
 fixtures, fail-fast mode for mismatched mock calls, verification that survives
@@ -36,6 +38,9 @@ show code or behaviour that 0.3.0 no longer supports:
 - `migration-wire-before`: calls conversion methods that 0.3.0 removed.
 - `migration-passthrough-error-before` and `migration-passthrough-error-after`:
   need a running IPC server whose passthrough handler raises.
+- `migration-double-aliases-before`: imports a name that 0.3.0-beta2 removed.
+- `migration-policy-import-before`: imports names that 0.3.0-beta2 removed from
+  `cmd_mox.response_strategy`.
 
 ## Impact at a glance
 
@@ -61,6 +66,8 @@ show code or behaviour that 0.3.0 no longer supports:
 | Review if enabled  | [Recorded environment](#18-re-record-fixtures-that-captured-host-data)                        | Users of pre-release record-mode fixtures                              | Pre-release record mode: re-record fixtures that captured host data.                            |
 | Review if enabled  | [Recording durations](#19-stop-expecting-zero-durations)                                      | Tests that assert on recorded durations                                | Pre-release record mode: stop expecting `duration_ms == 0`.                                     |
 | Review if enabled  | [Recording sessions](#20-start-sessions-before-finalizing-them)                               | Code that drives `RecordingSession` directly                           | Pre-release record mode: start sessions before finalizing them.                                 |
+| Required if called | [Removed double aliases](#21-replace-the-removed-double-aliases)                              | Code importing `StubCommand`, `MockCommand`, or `SpyCommand`           | Import `CommandDouble` and compare `double.kind` with `DoubleKind`.                             |
+| Required if called | [Response-policy imports](#22-import-policy-names-from-cmd_moxresponse_policy)                | Code importing policy names from `cmd_mox.response_strategy`           | Import them from `cmd_mox.response_policy`.                                                     |
 
 _Table 1: Obligations when moving from v0.2.0 to v0.3.0._
 
@@ -637,6 +644,75 @@ avoid comparing whole fixture files byte for byte.
 - `RecordingSession.record()` accepts `explicit_keys=` for variables requested
   for that call, as `.with_env()` does.
 
+## 21. Replace the removed double aliases
+
+CmdMox 0.3.0-beta2 removes `StubCommand`, `MockCommand`, and `SpyCommand` from
+both `cmd_mox` and `cmd_mox.test_doubles`. There is no direct replacement name
+and no deprecation period: every factory returns a `CommandDouble`, and
+`double.kind` reports whether it is a stub, mock, or spy. Import `DoubleKind`
+from `cmd_mox.test_doubles` to compare kinds, or use the `mox.stubs`,
+`mox.mocks`, and `mox.spies` mappings.
+
+### Before
+
+<!-- illustrative-example: migration-double-aliases-before -->
+
+```python
+from cmd_mox import StubCommand
+
+double: StubCommand = cmd_mox.stub("date")
+```
+
+### After
+
+<!-- tested-example: migration-double-kind -->
+
+```python
+from cmd_mox.test_doubles import DoubleKind
+
+
+def test_date_is_a_stub(cmd_mox):
+    double = cmd_mox.stub("date")
+    assert double.kind is DoubleKind.STUB
+```
+
+## 22. Import policy names from `cmd_mox.response_policy`
+
+`cmd_mox.response_strategy` no longer re-exports `ResponseStrategy`,
+`apply_expectation_env`, or `select_response_strategy`. Import all three from
+`cmd_mox.response_policy`, which defines them and is the only supported import
+location.
+
+### Before
+
+<!-- illustrative-example: migration-policy-import-before -->
+
+```python
+from cmd_mox.response_strategy import (
+    ResponseStrategy,
+    apply_expectation_env,
+    select_response_strategy,
+)
+```
+
+### After
+
+<!-- tested-example: migration-policy-import -->
+
+```python
+from cmd_mox.response_policy import (
+    ResponseStrategy,
+    apply_expectation_env,
+    select_response_strategy,
+)
+
+
+def test_policy_names_are_imported_from_the_policy_module():
+    assert ResponseStrategy.REGULAR.name == "REGULAR"
+    assert callable(apply_expectation_env)
+    assert callable(select_response_strategy)
+```
+
 ## What does not need to change
 
 These stay exactly as they were in 0.2:
@@ -649,7 +725,8 @@ These stay exactly as they were in 0.2:
   observers.
 - The IPC payload format on the wire, and the `CMOX_IPC_SOCKET` and
   `CMOX_IPC_TIMEOUT` variables with their five-second default.
-- The public names exported from `cmd_mox`, apart from the deprecated
+- The public names exported from `cmd_mox`, apart from the removed
+  `StubCommand`, `MockCommand`, and `SpyCommand` aliases and the deprecated
   `create_shim_symlinks` alias.
 
 ## Migration checklist
@@ -676,6 +753,10 @@ These stay exactly as they were in 0.2:
 - [ ] 15. Stop using the platform override.
 - [ ] 16 to 20. If pre-release record-mode fixtures are in use, check versions,
   bytes, recorded environment, durations, and session lifecycle.
+- [ ] 21. Replace removed `StubCommand`, `MockCommand`, and `SpyCommand`
+  imports with `CommandDouble` and `DoubleKind` or `.kind`.
+- [ ] 22. Import `ResponseStrategy`, `apply_expectation_env`, and
+  `select_response_strategy` from `cmd_mox.response_policy`.
 - [ ] Run the suite again; it should pass without CmdMox warnings.
 
 ## Common errors and fixes
@@ -715,6 +796,13 @@ These stay exactly as they were in 0.2:
   `DeprecationWarning: create_shim_symlinks is deprecated; use create_shims instead`
   - **Fix:** rename the call
     ([section 14](#14-replace-create_shim_symlinks-with-create_shims)).
+- **Error:** `ImportError: cannot import name 'MockCommand' from 'cmd_mox'`
+  - **Fix:** import `CommandDouble` and compare `double.kind` with `DoubleKind`
+    ([section 21](#21-replace-the-removed-double-aliases)).
+- **Error:**
+  `ImportError: cannot import name 'ResponseStrategy' from 'cmd_mox.response_strategy'`
+  - **Fix:** import the policy names from `cmd_mox.response_policy`
+    ([section 22](#22-import-policy-names-from-cmd_moxresponse_policy)).
 - **Error:**
   `ValueError: Invalid fixture schema: recordings[0].stdout: expected str, got NoneType`
   - **Fix:** add the missing field or fix its type

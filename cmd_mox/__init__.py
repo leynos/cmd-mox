@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import typing as typ
 
+from ._lazy_exports import load_cmd_mox_fixture
 from .comparators import Any, Contains, IsA, Predicate, Regex, StartsWith
 from .controller import CmdMox
 from .environment import EnvironmentManager, temporary_env
@@ -30,7 +31,7 @@ from .platform import (
     unsupported_reason,
 )
 from .shimgen import SHIM_PATH, create_shim_symlinks, create_shims
-from .test_doubles import CommandDouble, MockCommand, SpyCommand, StubCommand
+from .test_doubles import CommandDouble
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -67,29 +68,21 @@ def __getattr__(name: str) -> _ModuleType | cabc.Callable[..., object]:
     ------
     AttributeError
         If ``name`` does not identify a submodule in :mod:`cmd_mox`.
-    RuntimeError
-        If resolving ``"cmd_mox_fixture"`` fails because an optional
-        dependency of the pytest plugin is unavailable.
     ModuleNotFoundError
         If importing a requested submodule fails because a dependency other
         than the requested module is unavailable.
     """
     if name == "cmd_mox_fixture":
-        try:
-            from .pytest_plugin import cmd_mox as _cmd_mox_fixture
-        except ModuleNotFoundError as exc:  # pytest optional at runtime
-            msg = (
-                "cmd_mox_fixture requires pytest; install 'pytest' to use the fixture."
-            )
-            raise RuntimeError(msg) from exc
-        globals()[name] = _cmd_mox_fixture
-        return _cmd_mox_fixture
+        fixture = load_cmd_mox_fixture()
+        globals()[name] = fixture
+        return fixture
 
     try:
         module = importlib.import_module(f"{__name__}.{name}")
     except ModuleNotFoundError as exc:
         if exc.name in {f"{__name__}.{name}", name}:
-            raise AttributeError(name) from exc
+            msg = f"module {__name__!r} has no attribute {name!r}"
+            raise AttributeError(msg) from exc
         raise
 
     globals()[name] = module
@@ -112,14 +105,11 @@ __all__ = [
     "IsA",
     "LifecycleError",
     "MissingEnvironmentError",
-    "MockCommand",
     "NamedPipeServer",
     "Predicate",
     "Regex",
     "Response",
-    "SpyCommand",
     "StartsWith",
-    "StubCommand",
     "UnexpectedCommandError",
     "UnfulfilledExpectationError",
     "VerificationError",
