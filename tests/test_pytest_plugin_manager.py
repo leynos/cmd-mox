@@ -13,7 +13,10 @@ import pytest
 from cmd_mox import pytest_plugin
 from cmd_mox.controller import Phase
 from cmd_mox.environment import EnvironmentManager
-from cmd_mox.pytest_plugin import STASH_CALL_FAILED, _CmdMoxManager
+from cmd_mox.pytest_plugin import (
+    STASH_CALL_FAILED,
+    _CmdMoxManager,
+)
 from tests.helpers.pytest_plugin_stubs import (
     ExitSpyCmdMoxManager,
     FixtureWithWrapped,
@@ -120,7 +123,11 @@ def test_cmd_mox_fixture_marks_injected_keyboardinterrupt_as_body_failure(
     manager = ExitSpyCmdMoxManager.last_instance
     assert manager is not None, "Assertion failed"
     assert manager.body_failed_values == [True], "Assertion failed"
+    assert manager.body_exceptions == [interruption], "Assertion failed"
     assert raised.value is interruption, "Assertion failed"
+    assert interruption.__notes__ == [
+        "cmd-mox verification also failed: verify boom"
+    ], "Assertion failed"
     assert_teardown_sections(
         node,
         ("teardown", "cmd_mox verification", "RuntimeError: verify boom"),

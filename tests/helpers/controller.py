@@ -1,4 +1,10 @@
-"""Shared helpers for controller tests."""
+"""Shared helpers for controller tests.
+
+``enter_replay_and_raise()`` enters a controller, starts replay, and raises a
+given exception from the with-block body. It is used by
+``cmd_mox/unittests/test_controller_lifecycle.py`` and
+``tests/steps/controller_setup.py``.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +23,21 @@ RUN_TIMEOUT_SECONDS = 30
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     from cmd_mox.controller import CmdMox
     from cmd_mox.ipc import Invocation
+
+
+def enter_replay_and_raise(mox: CmdMox, error: BaseException) -> None:
+    """Enter *mox*, start replay, then raise *error* from the with-block body.
+
+    Parameters
+    ----------
+    mox : CmdMox
+        Controller to enter.
+    error : BaseException
+        Exception to raise inside the replay block.
+    """
+    with mox:
+        mox.replay()
+        raise error
 
 
 @dc.dataclass(slots=True, frozen=True)

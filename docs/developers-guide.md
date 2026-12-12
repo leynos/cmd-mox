@@ -38,13 +38,58 @@ generator normally while propagating those interruptions from the test body.
 The `cmd_mox` fixture also marks `body_failed` when a `BaseException` escapes
 `manager.enter()` or is thrown back through the fixture's `yield`, then
 immediately re-raises the same exception. This records setup and fixture
-failures without consuming interrupts or worker exits.
+failures without consuming interrupts or worker exits. The fixture retains that
+exception and passes it to `_CmdMoxManager.exit()` as `body_exception`.
 
-During teardown, `_CmdMoxManager.exit()` combines `body_failed` with the
-call-stage state recorded by the hook. It suppresses a verification error only
-when a body or call-stage failure already exists and controller cleanup
-succeeds, preserving the original failure. Cleanup errors remain visible as
-teardown failures.
+`pytest_runtest_makereport` stores a failed call-stage exception in
+`STASH_CALL_EXCEPTION`, next to the `STASH_CALL_FAILED` boolean. It records
+every failed call because `request.getfixturevalue("cmd_mox")` can request the
+fixture dynamically without adding it to `item.fixturenames`.
+`_CmdMoxManager.exit()` reads and clears the entry at its start, before the
+`_entered` check, so the unentered exit path consumes it too.
+`pytest_runtest_call` stores the same exception for call-stage
+`KeyboardInterrupt` and `SystemExit`, which pytest can propagate before the
+reporting hook runs. `pytest_runtest_teardown` deletes any remaining
+call-failure entries after fixture teardown, so a failing test that never uses
+the fixture does not retain its traceback for the rest of the session.
+
+During teardown, `_CmdMoxManager.exit()` consumes both stash entries and
+combines them with `body_failed`. The exception thrown through the fixture wins
+over the stashed one because it is the object that will propagate. The manager
+suppresses a verification error only when a body or call-stage failure already
+exists and controller cleanup succeeds, preserving the original failure. In
+that branch it attempts to attach the shared
+`cmd_mox.errors.add_verification_failure_note()` note,
+`cmd-mox verification also failed: ...`, to the retained exception. Attachment
+is best-effort: an exception whose type blocks `__notes__` assignment, such as
+a frozen dataclass exception, keeps propagating without the note, with the
+attachment failure recorded at debug level. Cleanup errors remain visible as
+teardown failures and leave the exception unannotated.
+
+The note text, and the controller's `WARNING` log for the same condition,
+include the verification error's message. That message can echo command
+arguments, so the disclosure caveat in
+[`python-native-command-mocking-design.md`](python-native-command-mocking-design.md)
+applies.
+
+### Teardown error formatting
+
+`cmd_mox/_pytest_teardown_errors.py` owns the teardown-error aggregation and
+message formatting used by the plugin. `_aggregate_teardown_errors()` labels
+verification and cleanup failures, and `_format_teardown_failure()` renders the
+single or combined diagnostic that `_CmdMoxManager._handle_teardown_errors()`
+passes to `pytest.fail()`. The module is internal and has no public API;
+`tests/test_pytest_plugin_formatting.py` tests the helpers directly.
+
+### Controller auto-verification
+
+`CmdMox.__exit__` asks the query `_should_auto_verify()` whether
+`verify_on_exit` is enabled and the controller is in `Phase.REPLAY`, then calls
+the void command `_auto_verify(exc)`. The command re-raises the verification
+failure when no body exception is propagating. When `exc` is set, it instead
+attempts the verification-failure note and emits the `WARNING` log; the note
+and log therefore appear only on the propagating-exception branch. The query is
+phase-only because the decision does not depend on the exception type.
 
 ## Lazy package exports
 
@@ -944,6 +989,20 @@ code. It has no `test_` prefix, so pytest does not collect it, and it exports:
 Its consumers are `cmd_mox/unittests/test_fixture_file.py` and
 `cmd_mox/unittests/test_fixture_versioning.py`. The latter is the dedicated
 home for schema version parsing and migration tests.
+
+The pytest-plugin lifecycle tests share their own helpers outside
+`_fixture_helpers.py`:
+
+- `tests/helpers/pytest_plugin.py` provides the note-probe conftest and module
+  generators (`note_probe_conftest()`, `note_probe_module()`, and
+  `dynamic_note_probe_module()`) plus `read_note_probe()` for the captured
+  exception type, notes, and teardown sections.
+- `tests/helpers/controller.py` exports `enter_replay_and_raise()` for the
+  controller note tests.
+- The root `conftest.py` defines the `make_manager()` fixture, which builds a
+  plugin manager backed by a stub `CmdMox`;
+  `tests/helpers/pytest_plugin_stubs.py` holds the stubs and
+  `ExitSpyCmdMoxManager`.
 
 ## Atomic file persistence
 

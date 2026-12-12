@@ -22,7 +22,15 @@ from cmd_mox.controller import Phase
 from cmd_mox.unittests import pytest_plugin_module_utils as plugin_utils
 from cmd_mox.unittests.pytest_plugin_module_utils import LifecyclePhase
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
-from tests.helpers.pytest_plugin import load_parallel_suite, read_parallel_records
+from tests.helpers.pytest_plugin import (
+    NOTE_TEARDOWN_SECTION,
+    dynamic_note_probe_module,
+    load_parallel_suite,
+    note_probe_conftest,
+    note_probe_module,
+    read_note_probe,
+    read_parallel_records,
+)
 
 # pylint: disable-next=reexport-by-assignment  # pytest marker hook
 pytestmark = pytest.mark.requires_unix_sockets
@@ -235,6 +243,46 @@ def test_verification_outcomes(
     )
     result.assert_outcomes(**test_case.expected_outcomes)
     result.stdout.fnmatch_lines([test_case.expected_output])
+
+
+def _assert_note_probe(teardown_artifact: Path, result: RunResult) -> None:
+    """Assert the captured body exception carries the verification note."""
+    result.assert_outcomes(failed=1)
+    record = read_note_probe(teardown_artifact)
+    assert record.type == "AssertionError"
+    assert NOTE_TEARDOWN_SECTION in record.sections
+    section_content = record.sections[NOTE_TEARDOWN_SECTION]
+    verification_message = section_content.removeprefix("UnfulfilledExpectationError: ")
+    assert record.notes == [f"cmd-mox verification also failed: {verification_message}"]
+    output = result.stdout.str()
+    assert "UnfulfilledExpectationError" in output
+    assert NOTE_TEARDOWN_SECTION in output
+
+
+@pytest.mark.parametrize(
+    "module_factory",
+    [
+        pytest.param(note_probe_module, id="static-fixture"),
+        pytest.param(dynamic_note_probe_module, id="dynamic-fixture"),
+    ],
+)
+def test_verification_failure_note_is_attached(
+    pytester: pytest.Pytester,
+    tmp_path: Path,
+    run_nested_pytester: cabc.Callable[..., RunResult],
+    module_factory: cabc.Callable[[], str],
+) -> None:
+    """A failing body keeps its exception and carries the verification note."""
+    teardown_artifact = tmp_path / "teardown.json"
+    pytester.makeconftest(note_probe_conftest(teardown_artifact))
+    test_file = pytester.makepyfile(module_factory())
+
+    result = run_nested_pytester(
+        *_DISABLE_CI_PLUGINS,
+        test_path=test_file,
+    )
+
+    _assert_note_probe(teardown_artifact, result)
 
 
 def test_subprocess_runner_preserves_custom_pytester_ini(

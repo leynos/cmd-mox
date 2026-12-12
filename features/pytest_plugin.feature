@@ -23,3 +23,8 @@ Feature: Pytest plugin
     Given a temporary test file using default mock handling
     When I run pytest on the file
     Then the deferred run should answer the call and fail verification
+
+  Scenario: verification failure is noted on a failing test body
+    Given a temporary test file with a failing body and an unfulfilled mock
+    When I run pytest on the file
+    Then the failure output should note the suppressed verification failure

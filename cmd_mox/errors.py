@@ -1,6 +1,18 @@
-"""Custom exceptions for CmdMox."""
+"""Custom exceptions for CmdMox.
+
+The module defines the ``CmdMoxError`` hierarchy used for lifecycle and
+verification failures, the stdin timeout error raised by the shim, and the
+module ``logger``. ``add_verification_failure_note()`` attaches a suppressed
+verification failure to the exception that is already propagating; attachment
+is best-effort, and a failure to attach is logged at debug level without
+replacing the primary exception.
+"""
 
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class CmdMoxError(Exception):
@@ -76,3 +88,37 @@ class StdinTimeoutError(TimeoutError):
         # and free of internal reader state; ``worker_alive`` remains available
         # to telemetry and to the script entry point.
         super().__init__(f"stdin read timed out after {timeout:g} seconds")
+
+
+def add_verification_failure_note(
+    exc: BaseException, verify_error: BaseException
+) -> None:
+    """Attach a suppressed verification failure to the propagating exception.
+
+    Parameters
+    ----------
+    exc:
+        Exception that the caller is already propagating. Its primary message
+        and traceback remain authoritative.
+    verify_error:
+        Verification failure that was suppressed in favour of *exc*.
+
+    Notes
+    -----
+    The note appears in tracebacks formatted after it is attached (Python 3.11+
+    note rendering). The text includes the verification error's message, which
+    may echo command arguments, so the usual diagnostic disclosure caveats
+    apply.
+
+    Attachment is best-effort: an exception whose type blocks ``__notes__``
+    assignment, such as a frozen dataclass exception, keeps propagating without
+    the note rather than being replaced by the annotation failure.
+    """
+    try:
+        exc.add_note(f"cmd-mox verification also failed: {verify_error}")
+    except Exception:  # best-effort; the primary exception must propagate
+        logger.debug(
+            "Could not attach a verification-failure note to %s",
+            type(exc).__name__,
+            exc_info=True,
+        )

@@ -1,4 +1,11 @@
-"""Pytest plugin providing the ``cmd_mox`` fixture."""
+"""Pytest plugin providing the ``cmd_mox`` fixture.
+
+The module defines the ``cmd_mox`` fixture, the ``_CmdMoxManager`` lifecycle
+adapter, and the call-stage stash hooks that retain a failing exception for
+teardown. Teardown-error aggregation and formatting come from
+``cmd_mox._pytest_teardown_errors``; the verification note comes from
+``cmd_mox.errors``.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +18,13 @@ import typing as typ
 import pytest
 
 from ._pytest_flags import resolve_flags
+from ._pytest_teardown_errors import (
+    _aggregate_teardown_errors,
+    _format_teardown_failure,
+)
 from .controller import CmdMox, Phase
 from .environment import EnvironmentManager
+from .errors import add_verification_failure_note
 from .platform import skip_if_unsupported
 
 if typ.TYPE_CHECKING:
@@ -31,8 +43,23 @@ _AUTO_LIFECYCLE_HINT: typ.Final[str] = (
     "overrides the ini option."
 )
 
-# Stash key to record per-item call-stage failure state.
+# Stash keys to record per-item call-stage failure state. The exception is
+# retained so teardown can annotate it when verification is suppressed. It is
+# stored for every failed call because the fixture may be requested dynamically
+# with ``request.getfixturevalue("cmd_mox")``, which is absent from
+# ``item.fixturenames``. `_CmdMoxManager.exit()` reads and clears it before the
+# `_entered` check, so the unentered exit path consumes it too.
 STASH_CALL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
+STASH_CALL_EXCEPTION: pytest.StashKey[BaseException] = pytest.StashKey()
+
+
+def _release_call_failure_stash(item: pytest.Item) -> None:
+    """Remove call-stage failure state once the item's teardown ends."""
+    stash = item.stash
+    if STASH_CALL_FAILED in stash:
+        del stash[STASH_CALL_FAILED]
+    if STASH_CALL_EXCEPTION in stash:
+        del stash[STASH_CALL_EXCEPTION]
 
 
 def _build_worker_prefix(config: pytest.Config) -> str:
@@ -77,107 +104,11 @@ def _sanitize_worker_id(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", value)
 
 
-def _aggregate_teardown_errors(
-    verify_error: Exception | None, exit_error: Exception | None
-) -> list[tuple[str, Exception]]:
-    """Collect teardown errors for aggregation and reporting.
-
-    Parameters
-    ----------
-    verify_error, exit_error : Exception or None
-        Errors captured during verification and controller cleanup.
-
-    Returns
-    -------
-    list[tuple[str, Exception]]
-        Non-``None`` errors labelled by teardown stage.
-    """
-    errors: list[tuple[str, Exception]] = []
-    if verify_error is not None:
-        errors.append(("verification", verify_error))
-    if exit_error is not None:
-        errors.append(("cleanup", exit_error))
-    return errors
-
-
-def _format_teardown_failure(
-    errors: list[tuple[str, Exception]], *, nodeid: str | None = None
-) -> str:
-    """Format an aggregated error message for pytest failures.
-
-    Parameters
-    ----------
-    errors : list[tuple[str, Exception]]
-        Stage-labelled teardown errors.
-    nodeid : str, optional
-        Pytest node identifier to include in the message.
-
-    Returns
-    -------
-    str
-        Human-readable failure message.
-    """
-    if not errors:
-        return "cmd_mox teardown failure"
-    if len(errors) == 1:
-        return _format_single_error(errors[0], nodeid=nodeid)
-    return _format_multiple_errors(errors, nodeid=nodeid)
-
-
-def _format_single_error(error: tuple[str, Exception], *, nodeid: str | None) -> str:
-    """Render a message when exactly one teardown stage failed.
-
-    Parameters
-    ----------
-    error : tuple[str, Exception]
-        Stage label and captured exception.
-    nodeid : str or None
-        Pytest node identifier to include when available.
-
-    Returns
-    -------
-    str
-        Formatted single-error message.
-    """
-    stage, err = error
-    if stage == "cleanup":
-        base = "cmd_mox fixture cleanup failed"
-        if nodeid:
-            base += f" for {nodeid}"
-        return f"{base}: {type(err).__name__}: {err}"
-    base = f"cmd_mox {stage}"
-    if nodeid:
-        base += f" for {nodeid}"
-    return f"{base} {type(err).__name__}: {err}"
-
-
-def _format_multiple_errors(
-    errors: list[tuple[str, Exception]], *, nodeid: str | None
-) -> str:
-    """Render a combined error message for multiple teardown failures.
-
-    Parameters
-    ----------
-    errors : list[tuple[str, Exception]]
-        Stage-labelled teardown errors.
-    nodeid : str or None
-        Pytest node identifier to include when available.
-
-    Returns
-    -------
-    str
-        Formatted aggregate message.
-    """
-    parts: list[str] = []
-    for stage, err in errors:
-        if stage == "cleanup" and nodeid:
-            parts.append(f"{stage} for {nodeid} {type(err).__name__}: {err}")
-        else:
-            parts.append(f"{stage} {type(err).__name__}: {err}")
-    joined = "; ".join(parts)
-    if nodeid:
-        return f"cmd_mox teardown failure for {nodeid}: {joined}"
-    return f"cmd_mox teardown failure: {joined}"
+def _add_bool_ini(
+    parser: pytest.Parser, name: str, help_text: str, *, default: bool
+) -> None:
+    """Register one boolean ini option with its default."""
+    parser.addini(name, help_text, type="bool", default=default)
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -209,13 +140,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "Overrides the pytest.ini setting."
         ),
     )
-    parser.addini(
+    _add_bool_ini(
+        parser,
         "cmd_mox_auto_lifecycle",
         (
             "Automatically call replay() before yielding the cmd_mox fixture "
             "and verify() during teardown."
         ),
-        type="bool",
         default=True,
     )
     group.addoption(
@@ -238,13 +169,13 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "the failure to verify(). Overrides the pytest.ini setting."
         ),
     )
-    parser.addini(
+    _add_bool_ini(
+        parser,
         "cmd_mox_fail_fast",
         (
             "Answer a mock call that cannot match its expectation with a "
             "failure response instead of deferring the failure to verify()."
         ),
-        type="bool",
         default=False,
     )
 
@@ -280,18 +211,19 @@ def pytest_runtest_makereport(
         Test item whose call-stage status is being recorded.
     call : pytest.CallInfo
         Call information supplied by pytest; the wrapper obtains the final
-        report from the yielded outcome.
+        report from the yielded outcome and reads any call-stage exception.
 
     Yields
     ------
     None
         Control while pytest executes the wrapped reporting hook.
     """
-    del call
     outcome = yield
     rep = typ.cast("typ.Any", outcome).get_result()
     if rep.when == "call":
         item.stash[STASH_CALL_FAILED] = rep.failed
+        if rep.failed and call.excinfo is not None:
+            item.stash[STASH_CALL_EXCEPTION] = call.excinfo.value
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -311,10 +243,37 @@ def pytest_runtest_call(item: pytest.Item) -> cabc.Generator[None, None, None]:
     outcome = yield
     excinfo = typ.cast("typ.Any", outcome).excinfo
     if excinfo is not None:
-        match excinfo[1]:
+        err = excinfo[1]
+        match err:
             case KeyboardInterrupt() | SystemExit():
                 # Ordinary call failures stay under Pluggy's control.
                 item.stash[STASH_CALL_FAILED] = True
+                item.stash[STASH_CALL_EXCEPTION] = err
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_teardown(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> cabc.Generator[None, None, None]:
+    """Release call-stage failure state after fixture teardown.
+
+    Parameters
+    ----------
+    item : pytest.Item
+        Test item whose teardown is completing.
+    nextitem : pytest.Item or None
+        Next item pytest will run, supplied by the hook signature.
+
+    Yields
+    ------
+    None
+        Control while pytest finalizes the item's fixtures.
+    """
+    del nextitem
+    try:
+        yield
+    finally:
+        _release_call_failure_stash(item)
 
 
 class _CmdMoxManager:
@@ -371,19 +330,35 @@ class _CmdMoxManager:
         if self._auto_lifecycle:
             self.mox.replay()
 
-    def exit(self, *, body_failed: bool) -> None:
+    def exit(
+        self,
+        *,
+        body_failed: bool,
+        body_exception: BaseException | None = None,
+    ) -> None:
         """Verify (when appropriate) and tear down the controller.
 
         Parameters
         ----------
         body_failed : bool
             Whether setup or the test body already reported a failure.
+        body_exception : BaseException or None
+            Exception thrown through the fixture or recorded for the call stage,
+            when available. Teardown attempts to annotate it when verification
+            is suppressed; annotation is best-effort.
         """
+        call_failed, call_exception = self._read_call_failure()
+        self._consume_call_failure()
         if not self._entered:
             return
 
-        effective_body_failed = self._determine_effective_failure(
-            body_failed=body_failed
+        effective_body_failed, effective_body_exception = (
+            self._determine_effective_failure(
+                body_failed=body_failed,
+                body_exception=body_exception,
+                call_failed=call_failed,
+                call_exception=call_exception,
+            )
         )
 
         verify_error, exit_error = self._run_teardown_operations()
@@ -395,30 +370,66 @@ class _CmdMoxManager:
         if self._should_suppress_errors(
             verify_error, exit_error, effective_body_failed=effective_body_failed
         ):
+            if verify_error is not None and effective_body_exception is not None:
+                add_verification_failure_note(effective_body_exception, verify_error)
             return
 
         self._handle_teardown_errors(verify_error, exit_error)
 
-    def _determine_effective_failure(self, *, body_failed: bool) -> bool:
-        """Return whether the body or call stage reported a failure.
+    @staticmethod
+    def _determine_effective_failure(
+        *,
+        body_failed: bool,
+        body_exception: BaseException | None,
+        call_failed: bool,
+        call_exception: BaseException | None,
+    ) -> tuple[bool, BaseException | None]:
+        """Return whether a failure preceded teardown and its exception.
 
         Parameters
         ----------
         body_failed : bool
             Whether fixture setup or test execution raised an exception.
+        body_exception : BaseException or None
+            Exception thrown through the fixture, when one was captured.
+        call_failed : bool
+            Whether the pytest call stage reported a failure.
+        call_exception : BaseException or None
+            Exception recorded for the call stage, when pytest captured one.
 
         Returns
         -------
-        bool
-            ``True`` when either the body or pytest call phase failed.
+        tuple[bool, BaseException or None]
+            Whether the body or call stage failed, and the exception to
+            annotate. The fixture exception takes precedence because it is the
+            object that will propagate.
         """
-        try:
-            call_failed = bool(self.request.node.stash[STASH_CALL_FAILED])
-        except KeyError:
-            call_failed = False
-        else:
-            del self.request.node.stash[STASH_CALL_FAILED]
-        return body_failed or call_failed
+        effective_exception = (
+            body_exception if body_exception is not None else call_exception
+        )
+        return body_failed or call_failed, effective_exception
+
+    def _read_call_failure(self) -> tuple[bool, BaseException | None]:
+        """Read the call-stage failure stash entries without clearing them.
+
+        Returns
+        -------
+        tuple[bool, BaseException or None]
+            Whether the call stage failed and the associated exception, when
+            pytest recorded one.
+        """
+        stash = self.request.node.stash
+        call_failed = bool(stash.get(STASH_CALL_FAILED, False))
+        call_exception = stash.get(STASH_CALL_EXCEPTION, None)
+        return call_failed, call_exception
+
+    def _consume_call_failure(self) -> None:
+        """Clear both call-stage failure stash entries."""
+        stash = self.request.node.stash
+        if STASH_CALL_FAILED in stash:
+            del stash[STASH_CALL_FAILED]
+        if STASH_CALL_EXCEPTION in stash:
+            del stash[STASH_CALL_EXCEPTION]
 
     def _run_teardown_operations(self) -> tuple[Exception | None, Exception | None]:
         """Execute verification and cleanup, returning captured errors.
@@ -546,26 +557,29 @@ def cmd_mox(request: pytest.FixtureRequest) -> cabc.Generator[CmdMox, None, None
 
     manager = _CmdMoxManager(request)
     body_failed = False
+    body_exception: BaseException | None = None
     try:
         try:
             manager.enter()
-        except BaseException:
+        except BaseException as err:
             # KeyboardInterrupt and xdist worker SystemExit must set body_failed
             # before they propagate; this observer immediately re-raises.
             body_failed = True
+            body_exception = err
             logger.exception("Error during cmd_mox fixture setup or test execution")
             raise
 
         try:
             yield manager.mox
-        except BaseException:
+        except BaseException as err:
             # KeyboardInterrupt and xdist worker SystemExit must set body_failed
             # before they propagate; this observer immediately re-raises.
             body_failed = True
+            body_exception = err
             logger.debug(
                 "Error during cmd_mox fixture setup or test execution",
                 exc_info=True,
             )
             raise
     finally:
-        manager.exit(body_failed=body_failed)
+        manager.exit(body_failed=body_failed, body_exception=body_exception)

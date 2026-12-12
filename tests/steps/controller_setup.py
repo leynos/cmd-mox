@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import given, parsers, then, when
 
-from cmd_mox.controller import CmdMox
+from cmd_mox.controller import CmdMox, Phase
 from cmd_mox.environment import EnvironmentManager
 from cmd_mox.errors import (
     MissingEnvironmentError,
@@ -19,6 +19,7 @@ from cmd_mox.errors import (
     VerificationError,
 )
 from cmd_mox.ipc import CallbackNamedPipeServer
+from tests.helpers.controller import enter_replay_and_raise
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -250,6 +251,46 @@ def verify_controller_expect_error(
     finally:
         mox_stack.close()
     return excinfo.value
+
+
+@when("the replay body raises an error", target_fixture="body_failure_state")
+def replay_body_raises(mox: CmdMox) -> dict[str, object]:
+    """Enter replay, raise a body error, and capture the propagating exception.
+
+    Returns
+    -------
+    dict[str, object]
+        The propagating exception and the controller state after teardown.
+    """
+    body_error = RuntimeError("body boom")
+    with pytest.raises(RuntimeError, match="body boom") as excinfo:
+        enter_replay_and_raise(mox, body_error)
+    return {
+        "error": excinfo.value,
+        "phase": mox.phase,
+        "entered": mox._entered,
+        "active_manager": EnvironmentManager.get_active_manager(),
+    }
+
+
+@then("the body error should note the verification failure")
+def assert_body_error_note(body_failure_state: dict[str, object]) -> None:
+    """Assert the body error carries the suppressed verification failure."""
+    error = typ.cast("BaseException", body_failure_state["error"])
+    notes = getattr(error, "__notes__", [])
+    assert len(notes) == 1, notes
+    assert notes[0].startswith("cmd-mox verification also failed: "), notes
+    assert "Not all fixture recordings were consumed during replay" in notes[0], notes
+
+
+@then("the controller should be verified and cleaned up")
+def assert_controller_verified_and_cleaned(
+    body_failure_state: dict[str, object],
+) -> None:
+    """Assert verification completed and the environment was restored."""
+    assert body_failure_state["phase"] is Phase.VERIFY, "phase must be VERIFY"
+    assert body_failure_state["entered"] is False, "controller must be exited"
+    assert body_failure_state["active_manager"] is None, "environment must be restored"
 
 
 @then("the controller should use the Windows named pipe server")

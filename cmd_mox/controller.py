@@ -1,4 +1,12 @@
-"""CmdMox controller and related helpers."""
+"""CmdMox controller and related helpers.
+
+``CmdMox`` implements the record-replay-verify lifecycle. On exit,
+``_should_auto_verify()`` decides whether verification applies, and the void
+``_auto_verify(exc)`` runs it. When a body exception is already propagating,
+the verification failure is attached as a note when the exception type accepts
+notes, and logged at ``WARNING`` by the ``cmd_mox.controller`` logger;
+otherwise it is re-raised.
+"""
 
 from __future__ import annotations
 
@@ -14,7 +22,11 @@ from ._controller_verification import _VerificationRuntime
 from ._mock_rejection import RejectionLedger
 from .command_runner import CommandRunner
 from .environment import EnvironmentManager
-from .errors import ExpectationConfigurationError, MissingEnvironmentError
+from .errors import (
+    ExpectationConfigurationError,
+    MissingEnvironmentError,
+    add_verification_failure_note,
+)
 from .ipc import CallbackIPCServer, CallbackNamedPipeServer
 from .passthrough import PassthroughCoordinator
 from .shimgen import create_shims, ensure_shim, validate_command_uniqueness
@@ -240,7 +252,10 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         tb: types.TracebackType | None,
     ) -> None:
         """Exit context, optionally verifying and cleaning up."""
-        if self._handle_auto_verify(exc_type):
+        if self._should_auto_verify():
+            # Early return is safe: verify() handles server shutdown and
+            # environment cleanup.
+            self._auto_verify(exc)
             return
         if self._server is not None:
             try:
@@ -251,32 +266,27 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             self.environment.__exit__(exc_type, exc, tb)
             self._entered = False
 
-    def _handle_auto_verify(self, exc_type: type[BaseException] | None) -> bool:
-        """Invoke :meth:`verify` when exiting a replay block.
+    def _should_auto_verify(self) -> bool:
+        """Return whether exiting the context should run verification."""
+        return self._verify_on_exit and self._phase is Phase.REPLAY
 
-        Returns
-        -------
-        bool
-            ``True`` when verification ran and already performed teardown, so
-            the caller should skip its own cleanup.
-
-        Raises
-        ------
-        Exception
-            The verification failure, when no exception is already propagating.
-        """  # ruff: ignore[docstring-extraneous-exception] - the captured verification failure is re-raised, so it stays caller-visible
-        if not self._verify_on_exit or self._phase is not Phase.REPLAY:
-            return False
+    def _auto_verify(self, exc: BaseException | None) -> None:
+        """Run verification, re-raising unless *exc* is already propagating."""
         verify_error: Exception | None = None
         try:
             self.verify()
         except Exception as err:  # ruff: ignore[blind-except] - user verifiers may raise anything; defer it so teardown still completes
-            # pragma: no cover - verification failed
             verify_error = err
-        if exc_type is None and verify_error is not None:
+        if verify_error is None:
+            return
+        if exc is None:
             raise verify_error
-        # Early return is safe: verify() handles server shutdown and environment cleanup
-        return True
+        add_verification_failure_note(exc, verify_error)
+        logger.warning(
+            "cmd-mox verification also failed: %s",
+            verify_error,
+            exc_info=verify_error,
+        )
 
     # ------------------------------------------------------------------
     # Public API

@@ -11,7 +11,14 @@ import pytest
 from pytest_bdd import given, scenario, then, when
 
 import cmd_mox as cmd_mox_package
-from tests.helpers.pytest_plugin import load_parallel_suite, read_parallel_records
+from tests.helpers.pytest_plugin import (
+    NOTE_TEARDOWN_SECTION,
+    load_parallel_suite,
+    note_probe_conftest,
+    note_probe_module,
+    read_note_probe,
+    read_parallel_records,
+)
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used for type checking only
     import collections.abc as cabc
@@ -63,6 +70,15 @@ def test_cmd_mox_fail_fast_rejection() -> None:
 )
 def test_cmd_mox_deferred_mismatch() -> None:
     """Bind scenario steps for the default deferred mismatch scenario."""
+    pass
+
+
+@scenario(
+    str(FEATURES_DIR / "pytest_plugin.feature"),
+    "verification failure is noted on a failing test body",
+)
+def test_cmd_mox_verification_note() -> None:
+    """Bind scenario steps for the suppressed verification note."""
     pass
 
 
@@ -223,6 +239,22 @@ def create_default_mock_test_file(pytester: Pytester) -> Path:
     return pytester.makepyfile(_mismatch_test_module(fail_fast=False))
 
 
+@given(
+    "a temporary test file with a failing body and an unfulfilled mock",
+    target_fixture="test_file",
+)
+def create_failing_body_test_file(pytester: Pytester) -> Path:
+    """Write a failing test and a conftest that captures the call note.
+
+    Returns
+    -------
+    Path
+        The generated pytest module.
+    """
+    pytester.makeconftest(note_probe_conftest(pytester.path / "note.json"))
+    return pytester.makepyfile(note_probe_module())
+
+
 @when("I run pytest on the file", target_fixture="result")
 def run_pytest(
     test_file: Path,
@@ -261,6 +293,22 @@ def assert_deferred_mismatch(result: RunResult) -> None:
     output = result.stdout.str()
     assert "UnexpectedCommandError" in output, "Assertion failed"
     assert "git('push')" in output, "Assertion failed"
+
+
+@then("the failure output should note the suppressed verification failure")
+def assert_verification_failure_note(result: RunResult, test_file: Path) -> None:
+    """Assert the body failure carries the note and reports verification."""
+    result.assert_outcomes(failed=1)
+    record = read_note_probe(test_file.with_name("note.json"))
+    assert record.type == "AssertionError", record.type
+    assert record.notes, record.notes
+    assert record.notes[0].startswith("cmd-mox verification also failed:"), record.notes
+    assert NOTE_TEARDOWN_SECTION in record.sections, record.sections
+    output = result.stdout.str()
+    assert "AssertionError: body boom" in output, "Assertion failed"
+    assert "UnfulfilledExpectationError" in output, "Assertion failed"
+    assert NOTE_TEARDOWN_SECTION in output, "Assertion failed"
+    assert "cmd_mox teardown failure" not in output, "Assertion failed"
 
 
 @then("the failure should explain how to disable auto lifecycle")

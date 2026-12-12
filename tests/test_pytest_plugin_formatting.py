@@ -13,7 +13,8 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.pytest_plugin import (
+from cmd_mox._pytest_teardown_errors import (
+    _aggregate_teardown_errors,
     _format_multiple_errors,
     _format_single_error,
     _format_teardown_failure,
@@ -22,6 +23,21 @@ from cmd_mox.pytest_plugin import (
 
 class _BoomError(Exception):
     """Marker exception for formatting expectations."""
+
+
+def test_aggregate_teardown_errors_labels_present_stages() -> None:
+    """Only captured errors join the aggregate, labelled by stage."""
+    verify_error = _BoomError("verify")
+    exit_error = _BoomError("cleanup")
+
+    assert not _aggregate_teardown_errors(None, None), "Assertion failed"
+    assert _aggregate_teardown_errors(verify_error, None) == [
+        ("verification", verify_error)
+    ], "Assertion failed"
+    assert _aggregate_teardown_errors(verify_error, exit_error) == [
+        ("verification", verify_error),
+        ("cleanup", exit_error),
+    ], "Assertion failed"
 
 
 _VERIFY: typ.Final[tuple[str, Exception]] = ("verification", _BoomError("boom"))
@@ -135,3 +151,39 @@ def test_format_teardown_failure_delegates_multiple_errors() -> None:
         "verification _BoomError: boom; "
         "cleanup for suite::test OSError: exit boom"
     ), "combined delegation must preserve the message"
+
+
+@pytest.mark.parametrize(
+    ("errors", "nodeid", "expected"),
+    [
+        pytest.param([], None, "cmd_mox teardown failure", id="no-errors"),
+        pytest.param(
+            [("cleanup", _BoomError("cleanup"))],
+            None,
+            "cmd_mox fixture cleanup failed: _BoomError: cleanup",
+            id="single-cleanup",
+        ),
+        pytest.param(
+            [
+                ("verification", _BoomError("verify")),
+                ("cleanup", _BoomError("cleanup")),
+            ],
+            "suite::test",
+            (
+                "cmd_mox teardown failure for suite::test: "
+                "verification _BoomError: verify; "
+                "cleanup for suite::test _BoomError: cleanup"
+            ),
+            id="multiple-with-nodeid",
+        ),
+    ],
+)
+def test_format_teardown_failure_renders_each_shape(
+    errors: list[tuple[str, Exception]],
+    nodeid: str | None,
+    expected: str,
+) -> None:
+    """Each teardown shape renders the expected diagnostic."""
+    message = _format_teardown_failure(errors, nodeid=nodeid)
+
+    assert message == expected, "Assertion failed"

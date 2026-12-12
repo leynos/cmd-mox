@@ -146,6 +146,14 @@ def test_replay_backed_spy_fails_verification_with_unused_fixture() -> None:
 
 @scenario(
     str(FEATURES_DIR / "controller.feature"),
+    "body exception carries the suppressed verification failure",
+)
+def test_body_exception_carries_verification_failure() -> None:
+    """A with-block error carries the suppressed verification failure note."""
+
+
+@scenario(
+    str(FEATURES_DIR / "controller.feature"),
     "strict replay mismatch fails during invocation handling",
 )
 def test_strict_replay_mismatch_fails_during_invocation_handling() -> None:
