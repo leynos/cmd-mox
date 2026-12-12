@@ -329,32 +329,38 @@ class FakeWin32File:
         int
             The number of bytes the scripted operation transferred, or zero
             when completing an overlapped connect rather than a read or write.
-
-        Raises
-        ------
-        FakeWinError
-            If the scripted operation reports ``ERROR_MORE_DATA`` or another
-            error.
+            A scripted error, including ``ERROR_MORE_DATA``, is raised from the
+            completion helper instead.
         """
         self.overlapped_results.append((handle, overlapped, wait))
         self.trace.append(IoCall("drain", handle, overlapped))
         key = (handle, overlapped)
         pending_write = self._pending_writes.pop(key, None)
         if pending_write is not None:
-            script, written = pending_write
-            if script.error is not None:
-                raise script.error
-            return written
+            return self._complete_write(pending_write)
         pending_read = self._pending_reads.pop(key, None)
         if pending_read is not None:
-            script, copied = pending_read
-            if script.error is not None:
-                raise script.error
-            if script.more:
-                raise FakeWinError(named_pipe.ERROR_MORE_DATA)
-            return copied
+            return self._complete_read(pending_read)
         # An overlapped ConnectNamedPipe transfers no bytes.
         return 0
+
+    @staticmethod
+    def _complete_write(pending: tuple[ScriptedWrite, int]) -> int:
+        """Return the bytes a completed write transferred, or raise its error."""
+        script, written = pending
+        if script.error is not None:
+            raise script.error
+        return written
+
+    @staticmethod
+    def _complete_read(pending: tuple[ScriptedRead, int]) -> int:
+        """Return the bytes a completed read transferred, or raise its error."""
+        script, copied = pending
+        if script.error is not None:
+            raise script.error
+        if script.more:
+            raise FakeWinError(named_pipe.ERROR_MORE_DATA)
+        return copied
 
     def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
         """Record that pending I/O on *handle* was cancelled."""
