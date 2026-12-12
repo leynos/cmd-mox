@@ -635,6 +635,7 @@ def test_windows_cancel_grace_uses_the_capture_clock(
 class _UncodedWinError(_FakeWinError):
     """``pywintypes.error`` stand-in without a ``winerror`` attribute."""
 
+    @typ.override
     def __init__(self, message: str) -> None:
         """Store only the message, so the error code is absent."""
         Exception.__init__(self, message)

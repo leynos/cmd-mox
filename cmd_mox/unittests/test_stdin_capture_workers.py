@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import typing as typ
 
 import pytest
 
@@ -169,6 +170,7 @@ class _WorkerInterruptError(BaseException):
 class _InterruptingStream(_Stream):
     """Stream whose read raises a non-``Exception`` failure."""
 
+    @typ.override
     def read(self) -> str:
         """Raise the interrupt from the worker.
 
@@ -195,6 +197,7 @@ def test_fallback_timeout_wins_over_a_late_worker_error() -> None:
     class _LateFailureStream(_Stream):
         """Stream whose read fails only after the deadline has expired."""
 
+        @typ.override
         def read(self) -> str:
             """Block until released, then report a stream failure.
 
