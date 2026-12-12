@@ -1,4 +1,11 @@
-"""Pytest plugin providing the ``cmd_mox`` fixture."""
+"""Pytest plugin providing the ``cmd_mox`` fixture.
+
+The module defines the ``cmd_mox`` fixture, the ``_CmdMoxManager`` lifecycle
+adapter, and the call-stage stash hooks that retain a failing exception for
+teardown. Teardown-error aggregation and formatting come from
+``cmd_mox._pytest_teardown_errors``; the verification note comes from
+``cmd_mox.errors``.
+"""
 
 from __future__ import annotations
 

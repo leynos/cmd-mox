@@ -1,4 +1,10 @@
-"""Shared helpers for controller tests."""
+"""Shared helpers for controller tests.
+
+``enter_replay_and_raise()`` enters a controller, starts replay, and raises a
+given exception from the with-block body. It is used by
+``cmd_mox/unittests/test_controller_lifecycle.py`` and
+``tests/steps/controller_setup.py``.
+"""
 
 from __future__ import annotations
 

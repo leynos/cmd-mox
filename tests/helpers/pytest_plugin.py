@@ -1,4 +1,13 @@
-"""Helpers for pytest plugin tests."""
+"""Helpers for pytest plugin tests.
+
+The module builds the nested pytester probes used by
+``cmd_mox/unittests/test_pytest_plugin.py`` and
+``tests/test_pytest_plugin_bdd.py``. ``note_probe_conftest()``,
+``note_probe_module()``, and ``dynamic_note_probe_module()`` generate the probe
+project; ``NoteProbeRecord`` and ``read_note_probe()`` read the captured
+exception type, notes, and teardown sections; ``NOTE_TEARDOWN_SECTION`` names
+the report section those consumers assert.
+"""
 
 from __future__ import annotations
 

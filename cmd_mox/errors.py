@@ -1,4 +1,12 @@
-"""Custom exceptions for CmdMox."""
+"""Custom exceptions for CmdMox.
+
+The module defines the ``CmdMoxError`` hierarchy used for lifecycle and
+verification failures, the stdin timeout error raised by the shim, and the
+module ``logger``. ``add_verification_failure_note()`` attaches a suppressed
+verification failure to the exception that is already propagating; attachment
+is best-effort, and a failure to attach is logged at debug level without
+replacing the primary exception.
+"""
 
 from __future__ import annotations
 
