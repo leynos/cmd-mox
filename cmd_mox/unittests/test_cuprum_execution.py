@@ -14,14 +14,19 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from pathlib import Path
 
 import pytest
 
-from cmd_mox._cuprum_execution import CommandOutcome, LaunchRequest, run_command
-
+# Skip before importing the module under test: the module imports Cuprum
+# lazily today, but the guard should not depend on that staying true.
 pytest.importorskip("cuprum")
+
+from cmd_mox._cuprum_execution import (
+    CommandOutcome,
+    LaunchRequest,
+    run_command,
+)
 
 pytestmark = [pytest.mark.requires_unix_sockets]
 
@@ -141,31 +146,19 @@ def test_run_command_rejects_undecodable_output(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.skipif(os.name == "nt", reason="POSIX process-group ownership")
-def test_run_command_reaps_descendants_on_timeout(tmp_path: Path) -> None:
-    """A timed-out command's descendants are reaped under group ownership."""
-    marker = tmp_path / "grandchild-survived"
-    script = tmp_path / "spawner.py"
-    script.write_text(
-        "import subprocess, sys, time\n"
-        "subprocess.Popen([sys.executable, '-c', "
-        "'import time, pathlib, sys; time.sleep(2); "
-        'pathlib.Path(sys.argv[1]).write_text("x")\', sys.argv[1]])\n'
-        "time.sleep(10)\n"
-    )
+@pytest.mark.skipif(os.name == "nt", reason="POSIX session inheritance")
+def test_run_command_inherits_the_callers_session() -> None:
+    """The child stays in the caller's session, keeping the terminal reachable.
 
-    with pytest.raises(TimeoutError):
-        run_command(
-            LaunchRequest(
-                executable=Path(sys.executable),
-                arguments=[str(script), str(marker)],
-                stdin="",
-                env=_PATH,
-                timeout=0.5,
-            )
-        )
-    time.sleep(2.5)
-    assert not marker.exists(), "a descendant outlived the timeout"
+    ``ProcessGroupPolicy.OWN_GROUP`` would reap a timed-out command's
+    descendants, but it also detaches the child from the controlling terminal.
+    The launch this replaces inherited the session, so the adapter keeps
+    ``INHERIT``; this test pins that choice against a future change.
+    """
+    code = "import os; print(int(os.getsid(0) == os.getpid()))"
+    outcome = _run(code)
+
+    assert outcome.stdout.strip() == "0", "the child formed its own session"
 
 
 def test_import_is_deferred(tmp_path: Path) -> None:

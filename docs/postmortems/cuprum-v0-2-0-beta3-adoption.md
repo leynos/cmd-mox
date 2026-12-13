@@ -114,6 +114,8 @@ same child.
 | Cuprum launch, `INHERIT`   | 312.7 ms | 232.7 ms |
 | Cuprum launch, `OWN_GROUP` | 307.9 ms | 263.2 ms |
 
+_Table 1: Cold-start cost of one trivial child launch in a fresh interpreter._
+
 The import alone accounts for essentially the whole difference: the launch adds
 nothing measurable over the import. `OWN_GROUP` is not measurably slower than
 `INHERIT` (the difference is inside the noise).
@@ -126,6 +128,9 @@ time in a fresh process:
 | CPython 3.12                 | 180–350 ms |
 | CPython 3.13                 | 165–325 ms |
 | CPython 3.15 (free-threaded) | 270–395 ms |
+
+_Table 2: `import cuprum` wall time by interpreter, across repeated fresh
+processes._
 
 The spread is host contention. The import graph in `-X importtime` is dominated
 by `cuprum.concurrent`, `cuprum.sh`, the byte-stream settlement modules and the
@@ -142,6 +147,8 @@ report the result), on the same host:
 | ---------------------------------- | ---------- | ------ |
 | Mocked call (never imports Cuprum) | 152 ms     | 121 ms |
 | Passthrough call (imports Cuprum)  | 528–551 ms | 394 ms |
+
+_Table 3: Full CmdMox shim round trip, mocked versus passthrough._
 
 The mock-versus-passthrough gap is ~250–280 ms of import, paid once per
 passthrough invocation because the shim is a one-shot process. The full
@@ -161,11 +168,17 @@ themselves noisy on this host).
   branch, so a test that only uses doubles never imports Cuprum. The
   mocked-call timing (121–152 ms) is the pre-existing shim cost and is
   unchanged by this work.
-- **Demonstrated improvement: descendant reclamation.** A child that spawns a
-  grandchild and is then timed out leaks the grandchild under `subprocess.run`
-  and under Cuprum's `INHERIT`, but not under `OWN_GROUP`. The adapter selects
-  `OWN_GROUP` on POSIX, so passthrough now reaps descendants. This is a
-  behavioural gain, not a performance one.
+- **Descendant reclamation was available but not adopted.** A child that spawns
+  a grandchild and is then timed out leaks the grandchild under
+  `subprocess.run` and under Cuprum's `INHERIT`, but not under `OWN_GROUP`. The
+  first version of the adapter selected `OWN_GROUP` to gain that. Review caught
+  the cost: `OWN_GROUP` also runs the child as a session leader, detaching it
+  from the caller's controlling terminal, so a passthrough command that opens
+  `/dev/tty` or prompts would fail and a terminal `SIGINT` or `SIGHUP` would
+  stop reaching it. That is a behaviour change from the `subprocess.run` launch
+  it replaces, so the adapter keeps `INHERIT` and the reclamation is left to a
+  future, explicit decision. The capability exists; adopting it needs a way to
+  preserve the terminal, which Cuprum beta3 does not offer for an owned group.
 - **Hypothesis, not demonstrated:** that a lazy `cuprum.__init__` would remove
   most of the cost. It is plausible given the import graph, and it is exactly
   what cuprum#823 proposes to investigate; this adoption did not profile it
@@ -203,9 +216,10 @@ with three configuration choices and no capability gaps:
 - **Exact text contract:** `ExecutionContext(encoding=..., errors="strict")`.
   The fields are documented; only their defaults differ from `subprocess.run`,
   which is a configuration choice, not a missing capability.
-- **Containment:** `ProcessGroupPolicy.OWN_GROUP` on POSIX, `INHERIT` on
-  Windows where `OWN_GROUP` raises `ValueError`. The platform split is
-  documented and the fallback is the documented behaviour.
+- **Session and terminal:** `ProcessGroupPolicy.INHERIT`, which keeps the
+  child in the caller's session and terminal. `OWN_GROUP` is documented and
+  gives descendant reclamation, but at the cost of terminal detachment, which
+  CmdMox cannot accept without changing observable passthrough behaviour.
 - **Result and failure:** `CapturedResult.ok`, `exit_code`, `stdout`,
   `stderr`; `FileNotFoundError`, `PermissionError` and `TimeoutExpired`.
   Everything the shim's `Response` needs is on the result or raised by the
@@ -311,9 +325,9 @@ Retained technical debt and limitations:
   plain setting is issue #419's scope; this adoption did not force it.
 - The import-cost regression is real and unresolved. It is disclosed, tracked
   upstream, and confined to the passthrough path.
-- Windows passthrough was reasoned about (the `INHERIT` fallback, the absence
-  of `OWN_GROUP`) and exercised by the existing Windows smoke target in CI, but
-  not measured for latency on this Linux host.
+- Windows passthrough uses `INHERIT` unchanged and is exercised by the existing
+  Windows smoke target in CI, but was not measured for latency on this Linux
+  host.
 
 ## Reproducing the measurements
 

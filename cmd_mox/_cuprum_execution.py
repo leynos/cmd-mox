@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import dataclasses as dc
 import locale
-import os
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -27,10 +26,6 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cuprum.sh import ExecutionContext, SafeCmd
-
-# POSIX group ownership reaps descendants a timed-out command spawns; Windows
-# raises ValueError for it, so the inherited group is the only option there.
-_IS_WINDOWS = os.name == "nt"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -86,6 +81,15 @@ def _execution_context(env: dict[str, str]) -> ExecutionContext:
     ``OVERLAY`` would reintroduce them. The encoding and error handler match
     ``subprocess.run(text=True)`` so the text contract is unchanged.
 
+    ``ProcessGroupPolicy.INHERIT`` is the default and is kept here. ``OWN_GROUP``
+    would reap a timed-out command's descendants, but it also starts the child
+    in a new session, which detaches it from the caller's controlling terminal:
+    a passthrough command that opens ``/dev/tty`` or prompts would fail, and a
+    terminal ``SIGINT`` or ``SIGHUP`` would no longer reach it. The launch this
+    replaces (``subprocess.run``) inherited the session, so ``INHERIT`` preserves
+    the observable behaviour. The trade-off is documented in
+    ``docs/developers-guide.md``.
+
     Returns
     -------
     cuprum.sh.ExecutionContext
@@ -95,15 +99,12 @@ def _execution_context(env: dict[str, str]) -> ExecutionContext:
     from cuprum import ProcessGroupPolicy
     from cuprum.context import EnvMode
 
-    process_group = (
-        ProcessGroupPolicy.INHERIT if _IS_WINDOWS else ProcessGroupPolicy.OWN_GROUP
-    )
     return _ExecutionContext(
         env=dict(env),
         env_mode=EnvMode.REPLACE,
         encoding=locale.getpreferredencoding(do_setlocale=False),
         errors="strict",
-        process_group=process_group,
+        process_group=ProcessGroupPolicy.INHERIT,
     )
 
 

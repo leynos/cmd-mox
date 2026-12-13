@@ -88,16 +88,18 @@ variables. The pinned Cuprum release injects `LC_CTYPE` under `REPLACE` when
 the platform provides a coercible locale; this is CPython's own start-up
 behaviour and not a Cuprum defect, and it is harmless for CmdMox's contract.
 
-The adapter also selects `ProcessGroupPolicy.OWN_GROUP` on POSIX. That is a
-deliberate behaviour improvement, not a workaround: measurement showed that a
-child which spawns a grandchild and then exits leaks the grandchild under both
-`subprocess.run` and Cuprum's default `INHERIT`, while `OWN_GROUP` reaps the
-descendants on timeout. The passthrough path therefore gains the containment
-described in
-[Reclaim a descendant with process-group ownership](cuprum-users-guide.md).
-`OWN_GROUP` is unavailable on Windows, where Cuprum raises `ValueError`; the
-adapter falls back to `INHERIT` there, so Windows passthrough behaviour is
-unchanged.
+The adapter keeps Cuprum's default `ProcessGroupPolicy.INHERIT` on every
+platform. `OWN_GROUP` was measured to reap a timed-out command's descendants,
+which the old `subprocess.run` launch did not, and it was tried first. It was
+rejected because it also starts the child in a **new session**, which detaches
+it from the caller's controlling terminal: a passthrough command that opens
+`/dev/tty` or prompts would fail, and a terminal `SIGINT` or `SIGHUP` would no
+longer reach the child. The launch this adoption replaces inherited the
+session, so `OWN_GROUP` would have changed observable behaviour for
+terminal-aware passthrough commands — a regression, not an improvement.
+`INHERIT` preserves the old behaviour exactly. The trade-off, and the option to
+opt in, are documented in
+[the developers' guide](developers-guide.md#real-command-execution-through-cuprum).
 
 **Why not Cuprum in the shim process?** The one-shot import cost above would
 add hundreds of milliseconds to every mocked invocation, for a child launch
@@ -136,13 +138,18 @@ shadowing is tracked by
 
 `CommandRunner` is retained as the owner of the 30-second passthrough timeout
 that the controller passes into each `PassthroughRequest`. It never launches
-anything; the launch happens in the shim. Its `.run()` method has no production
-caller, which is the subject of
-[issue #419](https://github.com/leynos/cmd-mox/issues/419); this adoption does
-not delete that method, because doing so is that issue's scope, but it is
-recorded here so the retained mechanism is not mistaken for the execution path.
+anything; the launch happens in the shim.
 
-Classification: **Retained**. It is bookkeeping, not process creation.
+This adoption deleted the class's dead `run`, `_prepare_environment` and
+`_execute_command` methods. Once `execute_command` stopped calling
+`_execute_command`, nothing in production reached `run`, and the Skylos tier
+reported all three as dead code. Removing them is the same cleanup
+[issue #419](https://github.com/leynos/cmd-mox/issues/419) proposes; the rest
+of that issue — moving passthrough execution and deleting the runner entirely —
+is still open and out of scope here.
+
+Classification: **Retained** as a timeout holder and environment reference. It
+is bookkeeping, not process creation.
 
 ### `PassthroughCoordinator`
 
