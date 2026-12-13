@@ -1,0 +1,365 @@
+# Cuprum v0.2.0-beta3 adoption postmortem
+
+This records what adopting Cuprum `0.2.0b3` (tag `v0.2.0-beta3`, commit
+`2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`) cost CmdMox, what it bought, and
+what a future adopter should know. It is the evidence-led companion to the
+[adoption assessment](../cuprum-adoption-assessment.md), which classifies each
+execution site.
+
+The short version: the integration is correct and the passthrough path is
+smaller and better-contained than before, but importing Cuprum on the
+passthrough path costs roughly **250–340 ms per real-command call** on this
+host. That is a genuine regression against the previous `subprocess.run`
+launch, it is the dominant cost of the change, and it is unchanged from an
+upstream limitation already tracked as
+[cuprum#823](https://github.com/leynos/cuprum/issues/823).
+
+## Environment and method
+
+- Host: 6-core Linux, 64 GB RAM, Rocky 10, shared with other agents.
+- Interpreters exercised: CPython 3.12.13, 3.13.13, 3.14.7, 3.15.2 (the
+  project virtual environment runs the free-threaded 3.15 build).
+- Cuprum installed from the published wheel set; the `py3-none-any` wheel and
+  the `manylinux_2_28_x86_64` wheel measured the same import cost, so native
+  acceleration does not change the figure.
+- Every timing is wall time from `time.perf_counter()`. The host is busy, so
+  medians and minima are reported together; a single minimum on a quiet moment
+  is the fairest lower bound and the medians carry the contention.
+- Raw figures are reproduced with the harness described under
+  [Reproducing the measurements](#reproducing-the-measurements).
+
+## Prerequisites verified
+
+Before any code changed:
+
+- `cuprum==0.2.0b3` resolves from PyPI; the release was published
+  2026-12-13, the day this work started.
+- The upstream `v0.2.0-beta3` tag resolves to
+  `2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`, matching the issue's stated SHA.
+- The published distribution corresponds to the tagged source: every
+  `cuprum/**` file in the sdist is byte-identical to the tag checkout, and the
+  `py3-none-any` wheel's 270 production files are byte-identical to it. The
+  Rust sources are identical too; the sdist omits only two dotfiles
+  (`.config/nextest.toml`, `.rustfmt.toml`) that do not affect the Python
+  package.
+- Repository revision at the start: `20bd30f`.
+
+## Documentation findings
+
+The two upstream guides, vendored at the tag as
+[cuprum-users-guide.md](../cuprum-users-guide.md) and
+[cuprum-v0-2-0-migration-guide.md](../cuprum-v0-2-0-migration-guide.md), were
+the reference for the whole migration.
+
+**Were they sufficient?** Yes for this adoption. Every API the integration
+needed — `Program`, `ProgramCatalogue`, `sh.make`, `run_sync`, `StdinInput`,
+`ExecutionContext`, `EnvMode`, `ProcessGroupPolicy`, `TimeoutExpired` — is
+documented with an executed example. The "Migrate a caller" section and its
+Table 4 (mapping each `subprocess` argument to its Cuprum home) were the most
+useful single page; the integration followed that table row by row.
+
+**Discoverable capabilities.** The task index at the top of the users' guide
+and the "Choose a path" table made the right section findable without reading
+the whole 5 000-line document. The environment section was the one place the
+guide had to be read closely, because `EnvMode.REPLACE` versus `OVERLAY` is the
+difference between the child seeing the shim's merged environment and the shim
+seeing its own.
+
+**Ambiguous or incomplete contracts.** Two were resolved only by measurement,
+not by the prose:
+
+1. **Encoding and error handler defaults.** The guide says capture returns
+   decoded text but does not state, in the capture section, that the default is
+   UTF-8 with `errors="replace"`, which differs from
+   `subprocess.run(text=True)` (locale encoding, strict). The default surfaced
+   only when a child wrote an invalid byte: Cuprum replaced it where the
+   previous contract raised. The migration guide lists the encoding fields but
+   not this behavioural difference from the standard library. The integration
+   sets the encoding and handler explicitly to preserve the old contract; the
+   friction is recorded here.
+2. **`LC_CTYPE` under `REPLACE`.** An
+   `ExecutionContext(env=..., env_mode=REPLACE)` child still sees
+   `LC_CTYPE=C.UTF-8` on this platform, even when the mapping sets `LC_CTYPE` to
+   `UNSET`. The guide says `REPLACE` "starts from an empty environment"; the
+   observed behaviour is an empty environment plus the C-locale coercion
+   CPython performs at start-up. This is CPython's own behaviour, not a Cuprum
+   defect, but the guide's wording does not mention it and it cost time to
+   attribute.
+
+**Where upstream source or tests were needed.** Only once: confirming which
+exception `run_sync` raises for a missing executable (`FileNotFoundError`) and
+a non-executable file (`PermissionError`) required reading
+`cuprum/_subprocess_*`; the troubleshooting table names the symptoms but not
+the exact builtin types the caller can catch. The integration depends on those
+types, so they are worth stating in the guide.
+
+**Documentation changes that would help the next adopter.** State the default
+encoding/error handler beside the capture section and contrast it with
+`subprocess.run(text=True)`; state that `REPLACE` still admits the
+interpreter's locale coercion; name the exact exception types a failed launch
+raises.
+
+## Performance findings
+
+### The regression is the import, not the launch
+
+A fresh interpreter doing one trivial child launch was measured four ways. The
+"import" row pays Cuprum's import and launches nothing; the others launch the
+same child.
+
+| Mode                       | median   | min      |
+| -------------------------- | -------- | -------- |
+| `subprocess.run`           | 27.7 ms  | 22.7 ms  |
+| `import cuprum` only       | 337.5 ms | 284.8 ms |
+| Cuprum launch, `INHERIT`   | 312.7 ms | 232.7 ms |
+| Cuprum launch, `OWN_GROUP` | 307.9 ms | 263.2 ms |
+
+The import alone accounts for essentially the whole difference: the launch adds
+nothing measurable over the import. `OWN_GROUP` is not measurably slower than
+`INHERIT` (the difference is inside the noise).
+
+`import cuprum` measured independently across interpreters, first-call wall
+time in a fresh process:
+
+| Interpreter                  | median-ish |
+| ---------------------------- | ---------- |
+| CPython 3.12                 | 180–350 ms |
+| CPython 3.13                 | 165–325 ms |
+| CPython 3.15 (free-threaded) | 270–395 ms |
+
+The spread is host contention. The import graph in `-X importtime` is dominated
+by `cuprum.concurrent`, `cuprum.sh`, the byte-stream settlement modules and the
+owned-process-handle tree — the same families
+[cuprum#823](https://github.com/leynos/cuprum/issues/823) attributes the
+beta2→beta3 growth to.
+
+### What that means through the real shim
+
+Through the full CmdMox shim (start the shim, IPC round trip, run the child,
+report the result), on the same host:
+
+| Call                               | median     | min    |
+| ---------------------------------- | ---------- | ------ |
+| Mocked call (never imports Cuprum) | 152 ms     | 121 ms |
+| Passthrough call (imports Cuprum)  | 528–551 ms | 394 ms |
+
+The mock-versus-passthrough gap is ~250–280 ms of import, paid once per
+passthrough invocation because the shim is a one-shot process. The full
+passthrough round trip is roughly **3×** the mocked round trip and roughly
+**3–4×** its own pre-adoption cost (60–212 ms in the baseline runs, which were
+themselves noisy on this host).
+
+### Improvements, regressions, and what is demonstrated versus hypothesized
+
+- **Demonstrated regression.** Every passthrough call now pays Cuprum's import
+  cost. This is measured, consistent across interpreters, and dominated by the
+  import, not by the launch.
+- **No measurable launch regression.** Once Cuprum is imported, the launch is as
+  fast as `subprocess.run` (the import-only row and the launch rows are the
+  same within noise).
+- **No regression for mocked calls.** The import is deferred to the passthrough
+  branch, so a test that only uses doubles never imports Cuprum. The
+  mocked-call timing (121–152 ms) is the pre-existing shim cost and is
+  unchanged by this work.
+- **Demonstrated improvement: descendant reclamation.** A child that spawns a
+  grandchild and is then timed out leaks the grandchild under `subprocess.run`
+  and under Cuprum's `INHERIT`, but not under `OWN_GROUP`. The adapter selects
+  `OWN_GROUP` on POSIX, so passthrough now reaps descendants. This is a
+  behavioural gain, not a performance one.
+- **Hypothesis, not demonstrated:** that a lazy `cuprum.__init__` would remove
+  most of the cost. It is plausible given the import graph, and it is exactly
+  what cuprum#823 proposes to investigate; this adoption did not profile it
+  further.
+- **Unmeasured:** whole-suite runtime under a quiet host (the suite runs
+  58–234 s here depending on contention, and the change adds no per-mock cost);
+  Windows passthrough timing; peak RSS of the shim with Cuprum imported.
+
+### Recommendations for upstream
+
+The regression is entirely an import-cost problem, and it is the subject of an
+existing open issue. The concrete recommendation is:
+
+- **Make `cuprum.__init__` re-export lazily.** A `run_sync` of one command
+  should not import the concurrent-execution, byte-stream and
+  process-handle-ownership families. A module `__getattr__` over the families a
+  basic run does not touch would cut the fixed cost for one-shot callers, of
+  which a command shim is the extreme case.
+- **If lazy re-export is rejected, document the expected import cost** so a
+  downstream author deciding whether to put Cuprum in a short-lived process can
+  budget for it. cuprum#823 already frames this alternative.
+
+Both are tracked at [cuprum#823](https://github.com/leynos/cuprum/issues/823);
+this postmortem adds CmdMox's measured numbers as downstream evidence rather
+than opening a duplicate. No new upstream issue was required.
+
+## API flexibility
+
+The repository's passthrough requirements are expressible without workarounds,
+with three configuration choices and no capability gaps:
+
+- **Exact child environment:** `EnvMode.REPLACE` with the merged mapping. This
+  is the documented way to discard the parent environment, and it composes with
+  the shim's existing merge order.
+- **Exact text contract:** `ExecutionContext(encoding=..., errors="strict")`.
+  The fields are documented; only their defaults differ from `subprocess.run`,
+  which is a configuration choice, not a missing capability.
+- **Containment:** `ProcessGroupPolicy.OWN_GROUP` on POSIX, `INHERIT` on
+  Windows where `OWN_GROUP` raises `ValueError`. The platform split is
+  documented and the fallback is the documented behaviour.
+- **Result and failure:** `CapturedResult.ok`, `exit_code`, `stdout`,
+  `stderr`; `FileNotFoundError`, `PermissionError` and `TimeoutExpired`.
+  Everything the shim's `Response` needs is on the result or raised by the
+  launch.
+
+The abstractions compose naturally with CmdMox: the catalogue is built per
+launch from the absolute path the shim already resolved, the execution context
+carries the environment the shim already merged, and the result maps one-to-one
+onto `Response`. No private Cuprum API is used; the adapter imports only names
+documented in the users' guide.
+
+**Sites that could not migrate** are listed in the assessment and are retained
+for reasons of independence, reader-facing clarity, or scope (the examples, the
+real-process tests, `scripts/uv_gate.py`, the transport and generation
+modules). None of them is blocked by a missing Cuprum capability; they are kept
+on the standard library on purpose.
+
+**Would proposed extensions overfit?** The only extension worth proposing is
+the lazy re-export, and it benefits every one-shot caller, not just CmdMox. A
+CmdMox-specific request — say, a mode that skips the catalogue — would overfit,
+and the adapter did not need one.
+
+## API ergonomics
+
+- **Constructing a command** is clear once the four steps (program, catalogue,
+  builder, run) click; the `sh.make(Program(...), catalogue=...)` constructor
+  is slightly heavy for an application that has already decided what to run,
+  but the allowlist is the point and the cost is three short lines.
+- **Handling results** is pleasant: `result.ok`, `.stdout`, `.stderr`,
+  `.exit_code` are exactly the four facts a launcher needs, and a non-zero exit
+  is a result rather than an exception.
+- **Surprising behaviour** is confined to the two defaults above (encoding, and
+  the `LC_CTYPE` coercion). Both were found by testing, not by reading, which
+  is the ergonomic finding worth passing upstream.
+- **Testability and CmdMox compatibility** are good. Cuprum commands and
+  pipelines resolve CmdMox shims placed first on `PATH` without help, so
+  `tests/test_cuprum_passthrough.py` can drive the shim from Cuprum's own API.
+  That direction is the cleanest evidence that the two libraries compose: it
+  does not assume they share an internal launch path.
+
+### Representative before and after
+
+Before, the launch was one `subprocess.run` with a `try` around it:
+
+```python
+result = subprocess.run(
+    [str(resolved_path), *invocation.args],
+    input=invocation.stdin,
+    capture_output=True,
+    text=True,
+    env=env,
+    timeout=timeout,
+    check=False,
+)
+```
+
+After, the launch is a Cuprum command with an execution context:
+
+```python
+request = LaunchRequest(
+    executable=resolved_path,
+    arguments=invocation.args,
+    stdin=invocation.stdin,
+    env=env,
+    timeout=timeout,
+)
+outcome = run_command(request)  # imports Cuprum here, not at module load
+```
+
+and the exception translation stays in `execute_command`, unchanged in
+structure, so the shim's exit-code contract is visibly in one place.
+
+## Engineering outcomes
+
+Counting production Python only, excluding the vendored guides, the lockfile
+and tests:
+
+- **Added:** `cmd_mox/_cuprum_execution.py`, 155 lines.
+- **Removed:** 91 lines from `cmd_mox/command_runner.py`. The three dead
+  `CommandRunner` methods (`run`, `_prepare_environment`, `_execute_command`)
+  were deleted; the Skylos tier flagged them once `execute_command` stopped
+  calling `_execute_command`, and issue #419 proposes the same removal
+  independently.
+- **Net production delta:** roughly +64 lines, most of it the documented
+  adapter and its type-checking imports.
+
+Dependencies and mechanisms:
+
+- **Introduced:** one runtime dependency, `cuprum>=0.2.0b3,<0.3`.
+- **Eliminated:** the direct `subprocess` import in `command_runner.py`, and the
+  three uncalled `CommandRunner` methods.
+- **Duplicated mechanisms:** none. The adapter is the only Cuprum launch, and
+  `execute_command` is the only translation.
+
+Migration effort and difficulties: the integration itself was quick; the time
+went into (a) establishing the import-cost facts, (b) the two encoding/locale
+defaults, and (c) the Skylos dead-code finding that the change exposed. The
+last is a genuine cleanup the adoption made visible, not a cost of Cuprum.
+
+Retained technical debt and limitations:
+
+- The `CommandRunner` still exists to hold the timeout. Collapsing it into a
+  plain setting is issue #419's scope; this adoption did not force it.
+- The import-cost regression is real and unresolved. It is disclosed, tracked
+  upstream, and confined to the passthrough path.
+- Windows passthrough was reasoned about (the `INHERIT` fallback, the absence
+  of `OWN_GROUP`) and exercised by the existing Windows smoke target in CI, but
+  not measured for latency on this Linux host.
+
+## Reproducing the measurements
+
+The import-only and launch comparisons come from a small script that runs one
+mode per fresh interpreter:
+
+```python
+# oneshot.py MODE, where MODE is subprocess | import | inherit | own_group
+import sys, time
+start = time.perf_counter()
+if sys.argv[1] == "subprocess":
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.stdout.write('ok')"],
+                         input="", capture_output=True, text=True,
+                         env={"PATH": "/usr/bin"}, check=False).stdout
+elif sys.argv[1] == "import":
+    import cuprum
+    out = "ok"
+else:
+    from cuprum import ExecutionContext, Program, ProgramCatalogue, StdinInput, sh
+    from cuprum.sh import ProcessGroupPolicy
+    policy = ProcessGroupPolicy.INHERIT if sys.argv[1] == "inherit" else ProcessGroupPolicy.OWN_GROUP
+    build = sh.make(Program(sys.executable),
+                    catalogue=ProgramCatalogue.from_programs(sys.executable, name="bench"))
+    out = build("-c", "import sys; sys.stdout.write('ok')").run_sync(
+        stdin=StdinInput(text=""),
+        context=ExecutionContext(env={"PATH": "/usr/bin"}, process_group=policy)).stdout
+assert out == "ok"
+print((time.perf_counter() - start) * 1000)
+```
+
+Run each mode ten times and take the median and the minimum. The shim-level
+comparison starts a `CmdMox` with one stub and one passthrough spy, then times
+`subprocess.run` of each shim path; the difference between the two medians is
+the import cost. Both harnesses use the current interpreter so `cmd_mox`
+imports resolve, and `TMPDIR` is a short path outside `/tmp` so the shim's Unix
+socket fits `sun_path`.
+
+## Go-forward
+
+- The adoption is complete for the passthrough path and correct against the
+  documented contract.
+- The import-cost regression is the one unresolved issue. It is recorded here,
+  summarized in the adoption assessment, and tracked at cuprum#823; if a future
+  Cuprum release makes the import lazy, CmdMox's passthrough latency should be
+  re-measured and this postmortem updated.
+- Nothing in this work is contingent on private Cuprum API, so a patch release
+  that keeps the public names can be adopted by bumping the pin and re-running
+  the Cuprum pass-through tests.

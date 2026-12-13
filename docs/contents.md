@@ -23,6 +23,9 @@
 - [Cuprum Adoption Assessment](./cuprum-adoption-assessment.md): How CmdMox
   classifies each command-execution site against Cuprum, and why some are
   deliberately retained.
+- [Cuprum Adoption Postmortem](./postmortems/cuprum-v0-2-0-beta3-adoption.md):
+  Documentation, performance, API and engineering findings from adopting Cuprum
+  v0.2.0-beta3.
 - [Fake Capabilities Design](./cmd-mox-fake-capabilities-design.md):
   Durable fixture writes and reusable helpers for stateful command fakes.
 - [RFC 001](./rfcs/rfc-0001-act-execution-environment.md): Proposed container

@@ -146,7 +146,7 @@ Classification: **Retained**. It is bookkeeping, not process creation.
 
 ### `PassthroughCoordinator`
 
-Bookkeeping only: it records pending requests, times them, and finalises
+Bookkeeping only: it records pending requests, times them, and finalizes
 results. It launches nothing. Classification: **Retained**, and out of scope by
 the same test as `CommandRunner`.
 
@@ -191,7 +191,7 @@ Around thirty launch sites across the two test trees fall into three groups:
   assumptions. Classification: **Retained**.
 - **Test support** that runs a prepared command path (`tests/helpers/`, the BDD
   steps, the parallel suite). These are CmdMox's own harness, and the helper in
-  `tests/steps/command_execution.py` already centralises the launcher.
+  `tests/steps/command_execution.py` already centralizes the launcher.
   Migrating it is the subject of
   [issue #440](https://github.com/leynos/cmd-mox/issues/440), which this
   adoption coordinates with but does not subsume. Classification: **Retained**,
@@ -269,4 +269,7 @@ for the postmortem's upstream recommendations; none blocks the migrated path.
 The upstream findings gathered while reaching this decision, including the
 process-group evidence and the import-cost measurement, are carried into
 [the postmortem](postmortems/cuprum-v0-2-0-beta3-adoption.md), which also links
-the upstream issues raised or searched.
+the upstream issues raised or searched. The import cost is an open upstream
+limitation tracked at
+[cuprum#823](https://github.com/leynos/cuprum/issues/823); this adoption's
+measured numbers are recorded there as downstream evidence.
