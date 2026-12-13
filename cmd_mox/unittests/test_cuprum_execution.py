@@ -13,6 +13,7 @@ measured against the library rather than against a mock of it.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,8 +28,6 @@ from cmd_mox._cuprum_execution import (
     LaunchRequest,
     run_command,
 )
-
-pytestmark = [pytest.mark.requires_unix_sockets]
 
 _PATH = {"PATH": os.environ.get("PATH", "")}
 
@@ -168,8 +167,6 @@ def test_import_is_deferred(tmp_path: Path) -> None:
     top-level Cuprum import would tax the fast path. This test pins the
     deferral the module docstring explains.
     """
-    import subprocess
-
     code = (
         "import sys\n"
         "import cmd_mox._cuprum_execution\n"

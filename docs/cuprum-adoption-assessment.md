@@ -29,7 +29,7 @@ Two measured facts decide where a Cuprum dependency can live.
 
 1. **The shim is a short-lived, one-shot launcher.** Each mocked command
    invocation starts a fresh interpreter that performs one launch and exits.
-   The paste-through path is reached through that shim, not through the pytest
+   The passthrough path is reached through that shim, not through the pytest
    controller.
 2. **Importing Cuprum costs far more than the launch it would perform.** In a
    fresh interpreter on this host, a one-shot `subprocess.run` of a trivial
@@ -72,13 +72,13 @@ exact:
 Cuprum's own outcomes map onto these as follows, verified against the probe
 harness described in the postmortem:
 
-| CmdMox outcome  | Cuprum behaviour                      | Adapter action                  |
-| --------------- | ------------------------------------- | ------------------------------- |
-| Non-zero exit   | a `CapturedResult` with `ok == False` | return the captured result      |
-| Program missing | raises `FileNotFoundError` at launch  | map to `127`                    |
-| Not executable  | raises `PermissionError` at launch    | map to `126`                    |
-| Timeout         | raises `cuprum.sh.TimeoutExpired`     | map to `124`, formatted message |
-| Any other error | raises                                | map to `126`                    |
+| CmdMox outcome  | Cuprum behaviour                                 | Adapter action                  |
+| --------------- | ------------------------------------------------ | ------------------------------- |
+| Non-zero exit   | a `CommandResult` with `ok == False`             | return a `CommandOutcome`       |
+| Program missing | raises `FileNotFoundError` at launch             | map to `127`                    |
+| Not executable  | raises `PermissionError` at launch               | map to `126`                    |
+| Timeout         | raises `cuprum.TimeoutExpired`, a `TimeoutError` | map to `124`, formatted message |
+| Any other error | raises                                           | map to `126`                    |
 
 The adapter supplies CmdMox's environment precedence by passing the fully
 merged mapping through `ExecutionContext(env=..., env_mode=EnvMode.REPLACE)`.
@@ -253,20 +253,22 @@ for the postmortem's upstream recommendations; none blocks the migrated path.
 - **Encoding contract.** Cuprum defaults to UTF-8 with `errors="replace"`.
   CmdMox's current `subprocess.run(text=True)` uses the locale encoding with
   `errors="strict"`. The adapter passes
-  `encoding=locale.getpreferredencoding(False)` and `errors="strict"`
-  explicitly, so a byte sequence the current contract rejects still raises
-  rather than being silently replaced. This is a configuration difference, not
-  a missing capability, but it is worth recording because the defaults are not
-  interchangeable.
-- **`OWN_GROUP` containment under abrupt parent death.** Cuprum documents the
-  bound: a descendant that calls `setsid()` leaves the group, and an abrupt
-  parent death can leave the group running. CmdMox does not claim stronger
-  containment than Cuprum offers.
+  `encoding=locale.getpreferredencoding(do_setlocale=False)` and
+  `errors="strict"` explicitly, so a byte sequence the current contract rejects
+  still raises rather than being silently replaced. This is a configuration
+  difference, not a missing capability, but it is worth recording because the
+  defaults are not interchangeable.
+- **Descendant reclamation with session retention.** Cuprum's `OWN_GROUP`
+  reaps a timed-out command's descendants, but it also runs the child as a
+  session leader and so detaches it from the terminal. CmdMox keeps `INHERIT`
+  to preserve the terminal; a caller that needs both is blocked until Cuprum
+  separates the two.
 
 ## Decision summary
 
 - Real-command passthrough: **Adapted** onto Cuprum, lazily, with an exact
-  translation layer and `OWN_GROUP` containment on POSIX.
+  translation layer, keeping `ProcessGroupPolicy.INHERIT` on every platform so
+  the child retains the caller's session and terminal.
 - Everything that is bookkeeping, transport, generation, a reader-facing
   example, or an independent operating-system test: **Retained**, each with the
   reason above.

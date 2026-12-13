@@ -1302,6 +1302,12 @@ Implementation constraints for anyone editing this path:
   subclasses `TimeoutError`; the fallback raises `subprocess.TimeoutExpired`,
   which is not a `TimeoutError`. `execute_command` catches both timeout types
   and maps to `127`, `126` and `124`.
+- **A timeout discards partial output.** The old `subprocess.run` path
+  threw away `exc.output` when the deadline expired, and the new path
+  does the same: a `124` response carries only the timeout message.
+  Cuprum keeps the partial output on `TimeoutExpired.output` and
+  `.stderr`; forwarding it would be an enhancement, not a restoration,
+  so it is left out to keep the observable contract unchanged.
 - **Session and terminal.** The adapter keeps `ProcessGroupPolicy.INHERIT` on
   every platform, so the child keeps the caller's session and controlling
   terminal. `OWN_GROUP` reaps descendants but detaches the terminal; do not

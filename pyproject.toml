@@ -7,12 +7,14 @@ requires-python = ">=3.12"
 license = { text = "ISC" }
 authors = [{ name = "Payton McIntosh", email = "pmcintosh@df12.net" }]
 dependencies = [
-    # Cuprum runs the real command on the passthrough path. It is pinned to the
-    # published beta: installers skip prereleases unless asked, and 0.1.0 lacks
-    # the execution API this repository uses. The import is deferred to the
-    # passthrough branch (see cmd_mox/_cuprum_execution.py), so mocked
-    # interactions never pay its cost. See docs/cuprum-adoption-assessment.md.
-    "cuprum>=0.2.0b3,<0.3",
+    # Cuprum runs the real command on the passthrough path. Pin the exact
+    # published beta: installers skip prereleases unless asked, 0.1.0 lacks the
+    # execution API this repository uses, and a range would silently adopt a
+    # later release the adoption evidence does not cover. The import is
+    # deferred to the passthrough branch (see cmd_mox/_cuprum_execution.py), so
+    # mocked interactions never pay its cost. See
+    # docs/cuprum-adoption-assessment.md.
+    "cuprum==0.2.0b3",
     "pywin32>=306; platform_system == 'Windows'",
 ]
 

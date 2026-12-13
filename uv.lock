@@ -25,7 +25,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "cuprum", specifier = ">=0.2.0b3,<0.3" },
+    { name = "cuprum", specifier = "==0.2.0b3" },
     { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
 ]
 

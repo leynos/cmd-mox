@@ -183,7 +183,8 @@ Real commands run through the pinned Cuprum release. The one launch lives in
 
 - **Import Cuprum lazily.** Cuprum's import costs several hundred milliseconds
   in a fresh interpreter and the shim is a one-shot process, so a module-level
-  import would tax every mocked interaction. The deferral is pinned by a test.
+  import would tax every mocked interaction. `test_import_is_deferred` pins the
+  deferral.
 - **Keep the exception translation in `execute_command`.** Cuprum raises
   builtin `FileNotFoundError` and `PermissionError`, and its `TimeoutExpired`
   subclasses `TimeoutError`; the shim's `127`/`126`/`124` contract is applied

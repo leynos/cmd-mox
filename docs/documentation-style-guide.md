@@ -227,6 +227,18 @@ name, for example `docs/rstest-bdd-v0-5-0-migration-guide.md`.
 - Hold the guide's examples to the same tested-correctness rule the user's
   guide follows, rather than restating that rule here.
 
+#### Vendored upstream migration guides
+
+A guide imported verbatim from an upstream release with the vendoring tool (see
+[Importing a guide at a pinned tag](https://github.com/leynos/agent-helper-scripts/blob/main/documentation-library/README.md#importing-a-guide-at-a-pinned-tag))
+is an exception to the skeleton above. Its title, section order, checklist and
+diagnostics are the upstream author's, and the provenance note records that the
+file is generated. Do not reshape a vendored guide to fit this repository's
+skeleton, and do not hand-edit it: the next regeneration would discard the
+edit. Repository-specific migration advice belongs in a separate,
+repository-owned document that links to the vendored guide. The naming rule
+still applies: the filename is prefixed with the library name.
+
 #### Migration guide skeleton
 
 ````markdown
