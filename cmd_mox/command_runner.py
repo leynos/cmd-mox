@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import os
 import shutil
-import subprocess
 import typing as typ
 from pathlib import Path
 
-from .environment import CMOX_REAL_COMMAND_ENV_PREFIX
 from .ipc import Invocation, Response
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used for type hints
@@ -16,7 +14,13 @@ if typ.TYPE_CHECKING:  # pragma: no cover - used for type hints
 
 
 class CommandRunner:
-    """Run commands using the original system environment."""
+    """Hold the passthrough timeout and the managed environment.
+
+    CmdMox launches real commands in the shim, not in the pytest process, so
+    this class no longer runs a command itself. It carries the timeout the
+    controller puts in each ``PassthroughRequest``; the launch belongs to
+    :func:`execute_command`.
+    """
 
     def __init__(self, env_mgr: EnvironmentManager, *, timeout: float = 30.0) -> None:
         """Store the environment manager and the subprocess timeout."""
@@ -27,75 +31,6 @@ class CommandRunner:
     def timeout(self) -> float:
         """The configured subprocess timeout."""
         return self._timeout
-
-    def run(self, invocation: Invocation, extra_env: dict[str, str]) -> Response:
-        """Execute ``invocation`` with environment overrides.
-
-        ``extra_env`` values override both the runner's original environment and
-        any conflicting keys supplied by ``invocation.env``. The returned
-        :class:`Response` includes the applied overrides in ``Response.env``.
-
-        Common failures follow POSIX-like shell conventions:
-
-        * ``127`` - command not found
-        * ``126`` - command found but not executable or execution failed
-          (e.g., permission denied)
-        * ``124`` - execution timed out
-
-        Returns
-        -------
-        Response
-            The command result, including the applied environment overrides.
-        """
-        env = self._prepare_environment(extra_env, invocation.env)
-        merged_path = env.get(
-            "PATH",
-            self._env_mgr.original_environment.get("PATH", os.environ.get("PATH", "")),
-        )
-
-        override = os.environ.get(f"{CMOX_REAL_COMMAND_ENV_PREFIX}{invocation.command}")
-        resolved = resolve_command_with_override(
-            invocation.command, merged_path, override
-        )
-        if isinstance(resolved, Response):
-            return Response(
-                stdout=resolved.stdout,
-                stderr=resolved.stderr,
-                exit_code=resolved.exit_code,
-                env=dict(env),
-            )
-
-        return self._execute_command(resolved, invocation, env)
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-    def _prepare_environment(
-        self, extra_env: dict[str, str], invocation_env: dict[str, str]
-    ) -> dict[str, str]:
-        """Merge the original PATH with supplied environment variables.
-
-        Returns
-        -------
-        dict[str, str]
-            The environment passed to the real command.
-        """
-        path = self._env_mgr.original_environment.get("PATH") or os.environ.get(
-            "PATH", ""
-        )
-        return prepare_environment(path, extra_env, invocation_env)
-
-    def _execute_command(
-        self, resolved_path: Path, invocation: Invocation, env: dict[str, str]
-    ) -> Response:
-        """Run the command and translate common errors into responses.
-
-        Returns
-        -------
-        Response
-            The command result, including a conventional exit code on error.
-        """
-        return execute_command(resolved_path, invocation, env, timeout=self._timeout)
 
 
 def validate_override_path(command: str, override: str) -> Path | Response:
@@ -175,34 +110,36 @@ def execute_command(
 ) -> Response:
     """Execute *resolved_path* using *invocation* parameters.
 
+    The real launch runs through Cuprum, the repository's preferred external
+    command execution abstraction; :mod:`cmd_mox._cuprum_execution` performs
+    that launch. This function keeps the translation to the shim's exit-code
+    contract, because it owns the response the shim emits.
+
     Returns
     -------
     Response
         The captured command output and exit status.
     """
+    # Imported lazily: Cuprum's import is far more expensive than the launch it
+    # performs, and this module is imported by the shim that answers every
+    # mocked interaction. Only the passthrough branch should pay for it.
+    from . import _cuprum_execution
+
+    request = _cuprum_execution.LaunchRequest(
+        executable=resolved_path,
+        arguments=invocation.args,
+        stdin=invocation.stdin,
+        env=env,
+        timeout=timeout,
+    )
     try:
-        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - sanitized absolute path + shell=False
-            [str(resolved_path), *invocation.args],
-            input=invocation.stdin,
-            capture_output=True,
-            text=True,
-            env=env,
-            shell=False,
-            timeout=timeout,
-            check=False,
-        )
-        return Response(
-            stdout=result.stdout,
-            stderr=result.stderr,
-            exit_code=result.returncode,
-            env=dict(env),
-        )
-    except subprocess.TimeoutExpired:
+        outcome = _cuprum_execution.run_command(request)
+    except TimeoutError as exc:
         # ``%g`` keeps sub-second timeouts legible (0.5 -> "0.5") while
         # sparing whole numbers a spurious ".0" suffix (5.0 -> "5").
-        duration = f"{timeout:g}"
+        timeout = typ.cast("float", getattr(exc, "timeout", timeout))
         return Response(
-            stderr=f"{invocation.command}: timeout after {duration} seconds",
+            stderr=f"{invocation.command}: timeout after {timeout:g} seconds",
             exit_code=124,
             env=dict(env),
         )
@@ -226,3 +163,9 @@ def execute_command(
             exit_code=126,
             env=dict(env),
         )
+    return Response(
+        stdout=outcome.stdout,
+        stderr=outcome.stderr,
+        exit_code=outcome.exit_code,
+        env=dict(env),
+    )

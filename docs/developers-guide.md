@@ -1267,6 +1267,49 @@ execution. `tests/test_shim_startup.py` and `tests/test_shim_timeout.py` drive
 `shim.main()` in-process, with `test_shim_startup.py` also spawning a shim as a
 child process for its stdlib-shadowing case. `tests/test_shim_stdin_timeout.py`
 starts the generated launcher as a child process.
+## Real-command execution through Cuprum
+
+The passthrough path runs the real command through the pinned Cuprum release
+(`cuprum==0.2.0b3`); `cmd_mox._cuprum_execution` owns that launch and
+`cmd_mox.command_runner.execute_command` translates its outcome to the shim's
+exit-code contract. The rationale, the classification of every other execution
+site, and the retained-mechanism justifications are in
+[the Cuprum adoption assessment](cuprum-adoption-assessment.md).
+
+Implementation constraints for anyone editing this path:
+
+- **The Cuprum import is deferred to the passthrough branch.** Cuprum's import
+  costs hundreds of milliseconds in a fresh interpreter, and the shim is a
+  one-shot process, so a module-level import would tax every mocked
+  interaction. `cmd_mox/unittests/test_cuprum_execution.py::test_import_is_deferred`
+  pins the deferral in a child interpreter.
+- **Availability is threaded, not global.** `_cuprum_execution.warm()` returns a
+  frozen `ImportOutcome(available, elapsed)`; the shim passes `available`
+  through `_run_real_command` and `execute_command` into
+  `run_command(cuprum_available=...)`. There is no module-level launch-backend
+  state.
+- **The Cuprum import is excluded from the IPC budget.** The shim warms Cuprum
+  on the passthrough branch and extends its anchored deadline by the import
+  duration, so a tight `CMOX_IPC_TIMEOUT` can still report the child's result.
+- **A system Python without Cuprum still runs the command.** When Cuprum is not
+  importable, `run_command` falls back to an equivalent `subprocess.run`
+  launch, preserving the issue's "shim starts under a system Python"
+  invariant. Both paths apply universal-newline translation to stdout/stderr
+  and the platform line separator to stdin; a differential test proves the two
+  paths return an equal outcome.
+- **The response contract lives in `execute_command`.** Cuprum raises builtin
+  `FileNotFoundError` and `PermissionError`, and its `TimeoutExpired`
+  subclasses `TimeoutError`; the fallback raises `subprocess.TimeoutExpired`,
+  which is not a `TimeoutError`. `execute_command` catches both timeout types
+  and maps to `127`, `126` and `124`.
+- **Session and terminal.** The adapter keeps `ProcessGroupPolicy.INHERIT` on
+  every platform, so the child keeps the caller's session and controlling
+  terminal. `OWN_GROUP` reaps descendants but detaches the terminal; do not
+  switch without deciding terminal detachment is acceptable.
+
+`tests/test_cuprum_passthrough.py` drives real Cuprum commands and pipelines
+against CmdMox shims, covering the opposite direction from the adapter, and a
+real slow-failing-import test proves the deadline extension.
 
 ## Shim path filtering
 

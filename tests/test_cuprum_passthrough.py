@@ -1,0 +1,100 @@
+"""Real-process evidence that Cuprum and CmdMox compose in both directions.
+
+CmdMox's passthrough path now runs the real command through Cuprum, so the
+existing tests exercise one direction. These tests exercise the opposite one:
+a caller uses Cuprum to invoke a CmdMox shim and receives the mocked answer.
+That direction does not assume both libraries share an internal launch path,
+which keeps the verification independent rather than circular.
+
+Cuprum resolves a program in this order: an explicit ``catalogue`` argument,
+then the innermost active ``scoped(catalogue=...)``, then ``DEFAULT_CATALOGUE``.
+The shim is therefore bound through a catalogue, and resolved on the child's
+``PATH`` at launch, exactly as a reader's own test would resolve it.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import typing as typ
+
+import pytest
+
+from cmd_mox.environment import CMOX_REAL_COMMAND_ENV_PREFIX
+
+cuprum = pytest.importorskip("cuprum")
+
+pytest_plugins = ("cmd_mox.pytest_plugin",)
+
+pytestmark = [
+    pytest.mark.requires_unix_sockets,
+    pytest.mark.skipif(os.name == "nt", reason="POSIX PATH shim resolution"),
+]
+
+if typ.TYPE_CHECKING:  # pragma: no cover - typing only
+    from cmd_mox.controller import CmdMox
+
+
+def _command(program: str) -> typ.Any:  # ruff: ignore[any-type] - Cuprum's builder return type
+    """Return a Cuprum command builder for *program*.
+
+    Parameters
+    ----------
+    program : str
+        Program name to add to a per-test catalogue.
+
+    Returns
+    -------
+    callable
+        A Cuprum builder that yields a runnable command.
+    """
+    catalogue = cuprum.ProgramCatalogue.from_programs(
+        cuprum.Program(program), name="cmd-mox-compat"
+    )
+    return cuprum.sh.make(cuprum.Program(program), catalogue=catalogue)
+
+
+def test_cuprum_runs_a_cmd_mox_shim(cmd_mox: CmdMox) -> None:
+    """A Cuprum command resolves and runs a CmdMox shim placed on PATH."""
+    cmd_mox.stub("greet").returns(stdout="mocked hello")
+
+    result = _command("greet")().run_sync()
+
+    assert result.ok, "Cuprum reported a failed run for a mocked command"
+    assert result.stdout == "mocked hello", "Cuprum saw the mocked stdout"
+    assert cmd_mox.journal[0].command == "greet", "CmdMox recorded the command name"
+
+
+def test_cuprum_pipeline_with_a_cmd_mox_stage(cmd_mox: CmdMox) -> None:
+    """A Cuprum pipeline can carry a CmdMox shim as one stage."""
+    cmd_mox.stub("emit").returns(stdout="hello\n")
+    upper = _command(sys.executable)(
+        "-c", "import sys; sys.stdout.write(sys.stdin.read().upper())"
+    )
+
+    result = (_command("emit")() | upper).run_sync()
+
+    assert result.ok, "the pipeline reported a failed stage"
+    assert result.stdout == "HELLO\n", "the shim output reached the next stage"
+
+
+def test_cuprum_observes_cmd_mox_passthrough(
+    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Cuprum command drives a passthrough spy and sees the real output.
+
+    The real command runs through the Cuprum adapter, and CmdMox records the
+    invocation. This is the one test where the same call passes through both
+    libraries, so it doubles as an integration check of the adapter.
+    """
+    spy = cmd_mox.spy("realpython").passthrough()
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}realpython", sys.executable)
+
+    result = _command("realpython")(
+        "-c", "import sys; sys.stdout.write('real')"
+    ).run_sync()
+
+    assert result.ok, "the passthrough command failed"
+    assert result.stdout == "real", "the real command's output was captured"
+    assert spy.call_count == 1, "the spy recorded exactly one call"
+    spy.assert_called_with("-c", "import sys; sys.stdout.write('real')")

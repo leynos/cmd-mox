@@ -925,6 +925,16 @@ def test_passthrough_runs_the_real_command(cmd_mox, monkeypatch):
 Keep `CMOX_REAL_COMMAND_<name>` for tests. Elsewhere, letting the shim resolve
 the command from the original `PATH` avoids masking a misconfigured system.
 
+The real command runs through [Cuprum](https://github.com/leynos/cuprum), which
+CmdMox pins as a runtime dependency. The behaviour described here is unchanged:
+exit status `127` for a missing program, `126` for one that cannot run, `124`
+and a `"<cmd>: timeout after <n> seconds"` message for a timeout, and text
+capture of stdout and stderr. On POSIX a timed-out command's descendants are
+now reaped as a process group, so a child that spawns a helper no longer leaves
+it running. Cuprum is imported only when a passthrough actually runs, so tests
+that only use doubles pay nothing for it. The vendored
+[Cuprum users' guide](cuprum-users-guide.md) documents the underlying API.
+
 ## Record and replay fixtures
 
 Passthrough can also save what it sees. Recording runs a real command once and

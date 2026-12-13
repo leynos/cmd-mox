@@ -16,6 +16,13 @@
 - [Shellmock Migration Guide](./shellmock-migration-guide.md): Migrate from
   `shellmock` to CmdMox.
 - [Design Doc](./python-native-command-mocking-design.md): Design rationale.
+- [Cuprum Users' Guide](./cuprum-users-guide.md): Vendored upstream guide for
+  the pinned Cuprum release that CmdMox uses to run real commands.
+- [Cuprum 0.2.0 Migration Guide](./cuprum-v0-2-0-migration-guide.md): Vendored
+  upstream guide for moving an existing Cuprum integration to that release.
+- [Cuprum Adoption Assessment](./cuprum-adoption-assessment.md): How CmdMox
+  classifies each command-execution site against Cuprum, and why some are
+  deliberately retained.
 - [Fake Capabilities Design](./cmd-mox-fake-capabilities-design.md):
   Durable fixture writes and reusable helpers for stateful command fakes.
 - [RFC 001](./rfcs/rfc-0001-act-execution-environment.md): Proposed container

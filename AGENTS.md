@@ -175,6 +175,26 @@ When implementing changes, adhere to the following testing procedures:
     pass before and after, unit tests added for new units).
   - Ensure the refactoring commit itself passes all quality gates.
 
+## Command execution
+
+Real commands run through the pinned Cuprum release. The one launch lives in
+`cmd_mox/_cuprum_execution.py` and is reached from
+`cmd_mox.command_runner.execute_command` on the passthrough path.
+
+- **Import Cuprum lazily.** Cuprum's import costs several hundred milliseconds
+  in a fresh interpreter and the shim is a one-shot process, so a module-level
+  import would tax every mocked interaction. The deferral is pinned by a test.
+- **Keep the exception translation in `execute_command`.** Cuprum raises
+  builtin `FileNotFoundError` and `PermissionError`, and its `TimeoutExpired`
+  subclasses `TimeoutError`; the shim's `127`/`126`/`124` contract is applied
+  there, not in the Cuprum module.
+- **Do not migrate a launch that tests the operating-system boundary.** Real
+  process tests, reader-facing examples, and `scripts/uv_gate.py` stay on the
+  standard library on purpose.
+- **Read the assessment first.** `docs/cuprum-adoption-assessment.md`
+  classifies every execution site and states why each retained mechanism is
+  kept.
+
 ## Python Development Guidelines
 
 For Python development, refer to the detailed guidelines in the `.rules/`
