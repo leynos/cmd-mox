@@ -317,54 +317,48 @@ def test_named_pipe_server_round_trips_a_large_reply(
     assert response.stdout == payload, "the large reply was truncated or altered"
 
 
-def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadline(  # ruff: ignore[too-many-locals] - each local names one distinct artefact of the concurrent exchange
-    tmp_path: pathlib.Path,
-) -> None:
-    """A client that sends a request but never reads cannot pin a worker.
+def _invocation_envelope(command: str) -> bytes:
+    """Return a valid invocation request envelope for a raw peer to send.
 
-    The reply write and its peer-close probe are bounded by the reply deadline
-    and the shutdown event, so a peer that stops reading must not hold the
-    worker, the client slot, or ``stop()`` indefinitely. This drives a raw
-    handle rather than the repository client, because the repository client
-    always reads its reply.
+    A bare JSON object is rejected before dispatch, so the handler could never
+    run; this builds the same envelope the repository client sends.
+
+    Returns
+    -------
+    bytes
+        The UTF-8 request envelope, ready to write to the pipe.
     """
-    pytest.importorskip("pywintypes")
-    win32file = pytest.importorskip("win32file")
-    win32pipe = pytest.importorskip("win32pipe")
-
-    socket_path = tmp_path / "ipc.sock"
-    entered = threading.Event()
-    # The peer holds its handle open and unread until ``release`` is set, so the
-    # reply write really stalls against a live-but-idle peer while stop() runs.
-    release = threading.Event()
-    reply = "z" * (256 * 1024)
-    released: list[str] = []
-    # A real request envelope, so the server parses it and dispatches to the
-    # handler. A bare JSON object would be rejected before dispatch and the
-    # handler would never run, defeating the point of the test.
-    request = json.dumps({
+    return json.dumps({
         **wire.invocation_to_payload(
-            Invocation(command="cmd", args=[], stdin="", env={}, invocation_id="raw")
+            Invocation(command=command, args=[], stdin="", env={}, invocation_id="raw")
         ),
         "kind": KIND_INVOCATION,
         "correlation_id": "raw-peer",
     }).encode("utf-8")
 
-    def handler(invocation: Invocation) -> Response:
-        """Record the dispatch and answer with a reply larger than one buffer."""
-        released.append(invocation.command)
-        return Response(stdout=reply)
 
-    server = NamedPipeServer(
-        socket_path,
-        timeout=0.5,
-        handlers=IPCHandlers(handler=handler),
-    )
-    pipe_name = derive_pipe_name(socket_path)
-    server.start()
+def _raw_peer_thread(
+    pipe_name: str,
+    request: bytes,
+    sent: threading.Event,
+    release: threading.Event,
+) -> threading.Thread:
+    """Build a daemon thread that sends *request* and then never reads.
 
-    def reader() -> None:
-        """Send a request and then never read the reply."""
+    It signals *sent* once the request is written, then blocks on *release*
+    while holding the pipe open and unread, so a reply write against it
+    genuinely stalls. The handle is closed only when the thread is released.
+
+    Returns
+    -------
+    threading.Thread
+        The unstarted peer thread.
+    """
+    win32file = pytest.importorskip("win32file")
+    win32pipe = pytest.importorskip("win32pipe")
+
+    def serve() -> None:
+        """Write the request, hold the pipe open until released, then close it."""
         handle = win32file.CreateFile(
             pipe_name,
             win32file.GENERIC_READ | win32file.GENERIC_WRITE,
@@ -379,21 +373,58 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
                 handle, win32pipe.PIPE_READMODE_MESSAGE, None, None
             )
             win32file.WriteFile(handle, request)
-            entered.set()
-            # Stay connected and unread; only the outer cleanup releases us.
+            sent.set()
             release.wait(5.0)
         finally:
             win32file.CloseHandle(handle)
 
-    peer = threading.Thread(target=reader, daemon=True)
+    return threading.Thread(target=serve, daemon=True)
+
+
+def _wait_for_dispatch(released: list[str], timeout: float) -> None:
+    """Wait until the server has dispatched the request to its handler."""
+    deadline = time.monotonic() + timeout
+    while released != ["cmd"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+
+def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadline(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A client that sends a request but never reads cannot pin a worker.
+
+    The reply write and its peer-close probe are bounded by the reply deadline
+    and the shutdown event, so a peer that stops reading must not hold the
+    worker, the client slot, or ``stop()`` indefinitely. This drives a raw
+    handle rather than the repository client, because the repository client
+    always reads its reply.
+    """
+    pytest.importorskip("pywintypes")
+
+    socket_path = tmp_path / "ipc.sock"
+    sent = threading.Event()
+    # The peer holds its handle open and unread until ``release`` is set, so the
+    # reply write really stalls against a live-but-idle peer while stop() runs.
+    release = threading.Event()
+    reply = "z" * (256 * 1024)
+    released: list[str] = []
+
+    def handler(invocation: Invocation) -> Response:
+        """Record the dispatch and answer with a reply larger than one buffer."""
+        released.append(invocation.command)
+        return Response(stdout=reply)
+
+    server = NamedPipeServer(
+        socket_path, timeout=0.5, handlers=IPCHandlers(handler=handler)
+    )
+    server.start()
+    peer = _raw_peer_thread(
+        derive_pipe_name(socket_path), _invocation_envelope("cmd"), sent, release
+    )
     peer.start()
     try:
-        assert entered.wait(5.0), "the peer did not send its request"
-        # Give the server a moment to dispatch and begin the stalled reply write
-        # while the peer is still holding the pipe open and unread.
-        dispatch_deadline = time.monotonic() + 5.0
-        while released != ["cmd"] and time.monotonic() < dispatch_deadline:
-            time.sleep(0.01)
+        assert sent.wait(5.0), "the peer did not send its request"
+        _wait_for_dispatch(released, timeout=5.0)
         started = time.monotonic()
         server.stop()
         elapsed = time.monotonic() - started
