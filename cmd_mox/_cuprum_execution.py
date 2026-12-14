@@ -8,17 +8,31 @@ dependency is therefore imported inside :func:`run_command`, which only the
 passthrough branch calls, so every interaction a double answers stays on the
 standard library's fast path.
 
-This module returns a :class:`CommandOutcome` and deliberately lets Cuprum's
-exceptions escape: builtin ``FileNotFoundError`` and ``PermissionError``, and
-``TimeoutExpired`` (a ``TimeoutError``). :func:`cmd_mox.command_runner.execute_command`
-translates them by their builtin types, so no Cuprum exception class is imported
-here.
+**System-Python fallback.** A POSIX shim is a ``#!/usr/bin/env python3`` script,
+so a shim launched from a checkout can run under a system interpreter that
+cannot import the virtual environment's Cuprum. The mocked-call path is
+unaffected (it never imports Cuprum), but the passthrough path must still run
+the real command: the shim's contract is that it starts under a system Python
+outside the virtual environment. When Cuprum is not importable,
+:func:`run_command` therefore falls back to an equivalent
+:func:`subprocess.run` launch rather than failing. The fallback reproduces the
+same text capture, environment, deadline and newline contract, so callers
+cannot tell which path ran.
+
+This module returns a :class:`CommandOutcome` and deliberately lets launch
+exceptions escape: builtin ``FileNotFoundError`` and ``PermissionError``, and a
+``TimeoutError`` (Cuprum's ``TimeoutExpired``, or the standard library's
+``subprocess.TimeoutExpired`` from the fallback).
+:func:`cmd_mox.command_runner.execute_command` translates them by their builtin
+types, so no Cuprum exception class is imported here.
 """
 
 from __future__ import annotations
 
 import dataclasses as dc
 import locale
+import os
+import subprocess
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -143,8 +157,92 @@ def _translate_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
+def _encode_stdin(text: str) -> str:
+    r"""Apply the platform line translation ``subprocess`` uses for text stdin.
+
+    ``subprocess.run(text=True)`` wrapped stdin in a text writer, which on
+    Windows translates ``\\n`` to ``os.linesep`` (``\\r\n``) before the bytes
+    reach the child. Cuprum's ``StdinInput(text=...)`` encodes the string
+    directly, so a child reading stdin as bytes would see LF where the old path
+    gave CRLF. Translate here, only on Windows, so both platforms match the
+    prior behaviour. POSIX ``os.linesep`` is ``\\n``, so the translation is a
+    no-op there and is skipped.
+
+    Returns
+    -------
+    str
+        The stdin text with platform newline translation applied.
+    """
+    if os.linesep == "\n":
+        return text
+    return text.replace("\n", os.linesep)
+
+
+def _run_without_cuprum(request: LaunchRequest) -> CommandOutcome:
+    """Run the command with the standard library when Cuprum is unavailable.
+
+    This is the system-Python fallback. It reproduces the previous
+    ``subprocess.run`` launch exactly: a text-mode capture with the merged
+    environment, the invocation's stdin as input, and universal-newline
+    translation. The newline pass is redundant for ``text=True`` but harmless,
+    and keeping it makes both paths produce byte-identical text.
+
+    Returns
+    -------
+    CommandOutcome
+        Decoded output and the child's exit status.
+    """
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - sanitized absolute path, no shell
+        [str(request.executable), *request.arguments],
+        input=request.stdin,
+        capture_output=True,
+        text=True,
+        env=dict(request.env),
+        shell=False,
+        timeout=request.timeout,
+        check=False,
+    )
+    return CommandOutcome(
+        stdout=_translate_newlines(result.stdout),
+        stderr=_translate_newlines(result.stderr),
+        exit_code=result.returncode,
+    )
+
+
+def warm() -> float:
+    """Import Cuprum now and return how many seconds the import took.
+
+    Importing Cuprum costs hundreds of milliseconds. On the passthrough path
+    that cost is otherwise charged inside the shim's anchored IPC deadline, so a
+    tight ``CMOX_IPC_TIMEOUT`` can leave too little budget to report a
+    successful child result. The shim calls this on the passthrough branch and
+    extends its deadline by the returned duration, so the import is not counted
+    against the caller's budget. Once warmed, ``import cuprum`` is a no-op, so
+    this is safe to call when Cuprum is already loaded.
+
+    Returns
+    -------
+    float
+        Seconds spent importing Cuprum, or ``0.0`` when it is unavailable.
+    """
+    # Deferred: a mocked interaction must never pay this cost.
+    import time
+
+    start = time.perf_counter()
+    try:
+        import cuprum  # ruff: ignore[unused-import] - warmed on the passthrough branch only
+    except ModuleNotFoundError:
+        return 0.0
+    return time.perf_counter() - start
+
+
 def run_command(request: LaunchRequest) -> CommandOutcome:
-    """Run one real command through Cuprum and return its captured outcome.
+    """Run one real command and return its captured outcome.
+
+    The launch runs through Cuprum when it is importable, and through the
+    standard library otherwise, so a shim started under a system Python outside
+    the virtual environment still runs the real command (see the module
+    docstring).
 
     Parameters
     ----------
@@ -156,12 +254,13 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     CommandOutcome
         Decoded output and the child's exit status.
     """
-    from cuprum import (
-        StdinInput,
-    )
+    try:
+        from cuprum import StdinInput
+    except ModuleNotFoundError:
+        return _run_without_cuprum(request)
 
     result = _build_command(request).run_sync(
-        stdin=StdinInput(text=request.stdin),
+        stdin=StdinInput(text=_encode_stdin(request.stdin)),
         context=_execution_context(request.env),
         timeout=request.timeout,
     )

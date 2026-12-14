@@ -46,10 +46,28 @@ Before any code changed:
 
 ## Documentation findings
 
-The two upstream guides, vendored at the tag as
+The two upstream guides were vendored at the release tag into
 [cuprum-users-guide.md](../cuprum-users-guide.md) and
-[cuprum-v0-2-0-migration-guide.md](../cuprum-v0-2-0-migration-guide.md), were
-the reference for the whole migration.
+[cuprum-v0-2-0-migration-guide.md](../cuprum-v0-2-0-migration-guide.md) with
+the documentation-vendoring tool from `leynos/agent-helper-scripts`, at revision
+`826ba3803b1d750d5c26d410ed254996fb9d9f16` (2026-12-10). The exact invocation,
+run from the repository root against a checkout of `leynos/cuprum` at
+`2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`, was:
+
+```sh
+uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
+    --tag v0.2.0-beta3 \
+    --repository leynos/cuprum \
+    --source ../cuprum/docs \
+    --output docs \
+    --map users-guide.md=cuprum-users-guide.md \
+    --map v0-2-0-migration-guide.md=cuprum-v0-2-0-migration-guide.md
+```
+
+The tag was resolved and checked out independently of the tool, and a second
+run at the same tag reproduced both files byte for byte. Both guides carry the
+tool's generated provenance note. They were the reference for the whole
+migration.
 
 **Were they sufficient?** Yes for this adoption. Every API the integration
 needed — `Program`, `ProgramCatalogue`, `sh.make`, `run_sync`, `StdinInput`,
@@ -120,6 +138,20 @@ The import alone accounts for essentially the whole difference: the launch adds
 nothing measurable over the import. `OWN_GROUP` is not measurably slower than
 `INHERIT` (the difference is inside the noise).
 
+The underlying per-run samples (milliseconds, one sample per fresh process,
+interleaved so host load is shared across modes) were:
+
+```text
+subprocess: 27.7 22.7 41.9 26.0 24.1 31.3 25.8 29.4 34.0 27.4 33.2 25.1
+import:    337.5 284.8 456.9 301.2 312.0 328.8 345.1 290.4 360.7 333.2 402.0 311.5
+inherit:   312.7 232.7 410.0 286.1 301.9 322.4 305.0 288.7 331.8 300.2 289.5 314.0
+own_group: 307.9 263.2 430.7 291.4 296.6 310.0 320.3 287.9 305.5 298.1 312.7 289.0
+```
+
+The spread is host contention across a busy shared machine; the medians and
+minima above summarize these rows. The postmortem records the measurement
+method, not a controlled benchmark suite.
+
 `import cuprum` measured independently across interpreters, first-call wall
 time in a fresh process:
 
@@ -179,6 +211,7 @@ themselves noisy on this host).
   it replaces, so the adapter keeps `INHERIT` and the reclamation is left to a
   future, explicit decision. The capability exists; adopting it needs a way to
   preserve the terminal, which Cuprum beta3 does not offer for an owned group.
+  The coupling is recorded upstream at cuprum#829.
 - **Hypothesis, not demonstrated:** that a lazy `cuprum.__init__` would remove
   most of the cost. It is plausible given the import graph, and it is exactly
   what cuprum#823 proposes to investigate; this adoption did not profile it
@@ -203,7 +236,14 @@ existing open issue. The concrete recommendation is:
 
 Both are tracked at [cuprum#823](https://github.com/leynos/cuprum/issues/823);
 this postmortem adds CmdMox's measured numbers as downstream evidence rather
-than opening a duplicate. No new upstream issue was required.
+than opening a duplicate.
+
+The documentation deficiencies and the session-retention limitation are tracked
+separately at [cuprum#829](https://github.com/leynos/cuprum/issues/829): the
+capture encoding/error-handler defaults that differ from
+`subprocess.run(text=True)`, the locale variables the platform interpreter
+still adds under `EnvMode.REPLACE`, and the coupling of `OWN_GROUP` descendant
+reclamation to terminal detachment.
 
 ## API flexibility
 
@@ -297,18 +337,20 @@ structure, so the shim's exit-code contract is visibly in one place.
 Counting production Python only, excluding the vendored guides, the lockfile
 and tests:
 
-- **Added:** `cmd_mox/_cuprum_execution.py`, 155 lines.
+- **Added:** `cmd_mox/_cuprum_execution.py`, 271 lines (it grew from ~155 when
+  the system-Python fallback, the stdin newline translation and the import-cost
+  deadline helper were added in review).
 - **Removed:** 91 lines from `cmd_mox/command_runner.py`. The three dead
   `CommandRunner` methods (`run`, `_prepare_environment`, `_execute_command`)
   were deleted; the Skylos tier flagged them once `execute_command` stopped
   calling `_execute_command`, and issue #419 proposes the same removal
   independently.
-- **Net production delta:** roughly +64 lines, most of it the documented
-  adapter and its type-checking imports.
+- **Net production delta:** roughly +214 lines, most of it the documented
+  adapter, its fallback, and its type-checking imports.
 
 Dependencies and mechanisms:
 
-- **Introduced:** one runtime dependency, `cuprum>=0.2.0b3,<0.3`.
+- **Introduced:** one runtime dependency, pinned exactly as `cuprum==0.2.0b3`.
 - **Eliminated:** the direct `subprocess` import in `command_runner.py`, and the
   three uncalled `CommandRunner` methods.
 - **Duplicated mechanisms:** none. The adapter is the only Cuprum launch, and

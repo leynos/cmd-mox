@@ -31,6 +31,8 @@ from cmd_mox._cuprum_execution import (
 )
 
 _PATH = {"PATH": os.environ.get("PATH", "")}
+# Repository root, so child interpreters can import the checkout's cmd_mox.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _run(
@@ -88,6 +90,62 @@ def test_run_command_translates_newlines_like_text_mode() -> None:
     outcome = _run("import sys; sys.stdout.buffer.write(b'a\\r\\nb\\rc\\n')")
 
     assert outcome.stdout == "a\nb\nc\n", "universal newlines were not applied"
+
+
+def test_encode_stdin_matches_platform_linesep() -> None:
+    """Stdin translation turns LF into the platform separator, and no more."""
+    from cmd_mox._cuprum_execution import _encode_stdin
+
+    translated = _encode_stdin("a\nb")
+
+    assert translated == "a" + os.linesep + "b"
+
+
+def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> None:
+    """A system Python without Cuprum still runs the real command.
+
+    The POSIX shim is a ``#!/usr/bin/env python3`` script, so it may run under an
+    interpreter that cannot import the virtual environment's Cuprum. This runs a
+    child interpreter with Cuprum made unimportable (an empty directory placed
+    first on ``PYTHONPATH`` with ``cuprum`` shadowed by a module that raises) and
+    checks the launch still runs the real command.
+
+    The fallback path is exercised directly here, because making Cuprum
+    unimportable in-process would also disable the Cuprum branch this test file
+    otherwise relies on.
+    """
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "cuprum.py").write_text(
+        "raise ModuleNotFoundError('No module named cuprum', name='cuprum')\n"
+    )
+    script = tmp_path / "probe.py"
+    template = (
+        "import sys\n"
+        "sys.path.insert(0, SHADOW)\n"
+        "from pathlib import Path\n"
+        "from cmd_mox._cuprum_execution import LaunchRequest, run_command\n"
+        "out = run_command(LaunchRequest(executable=Path(PYEXE), "
+        "arguments=['-c', 'import sys; sys.stdout.write(\"fallback\")'], "
+        "stdin='', env={'PATH': '/usr/bin'}, timeout=30))\n"
+        "sys.stdout.write(out.stdout)\n"
+        "sys.exit(0 if out.stdout == 'fallback' else 3)\n"
+    )
+    script.write_text(
+        template.replace("SHADOW", repr(str(shadow))).replace(
+            "PYEXE", repr(sys.executable)
+        )
+    )
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "fallback", "the fallback did not run the child"
 
 
 def test_run_command_applies_exact_environment() -> None:
@@ -213,7 +271,7 @@ def test_import_is_deferred(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=False,
-        env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
     )
 
     assert result.returncode == 0, result.stderr

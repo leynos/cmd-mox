@@ -556,6 +556,16 @@ def _handle_passthrough(
     if directive is None:  # pragma: no cover - defensive guard
         return response
 
+    # Cuprum's import is charged inside the shim's anchored IPC budget unless it
+    # is excluded. Warm it here and extend the deadline by exactly the time it
+    # took, so a harness with a tight CMOX_IPC_TIMEOUT can still report the
+    # child's result. The import is a no-op when Cuprum is already loaded (or
+    # unavailable, where warm() returns 0.0 and the fallback runs).
+    if deadline is not None:
+        from cmd_mox import _cuprum_execution
+
+        deadline += _cuprum_execution.warm()
+
     failure = _ShimEventContext(
         _SHIM_PASSTHROUGH_REPORT_OPERATION,
         "deadline_expired",

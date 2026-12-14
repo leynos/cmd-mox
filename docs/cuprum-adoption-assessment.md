@@ -118,6 +118,23 @@ deliberate, measured trade-off rather than an unexamined regression, and the
 postmortem records the workload characteristics that would change the
 conclusion if Cuprum's import cost fell.
 
+**System-Python fallback.** The issue's invariants include "The shim stays able
+to start under a system Python outside the virtual environment." A POSIX shim
+is a `#!/usr/bin/env python3` script, so from a checkout it can run under an
+interpreter that cannot import the virtual environment's Cuprum. The mocked
+path never imports Cuprum, so it is unaffected; but the passthrough path must
+still run the real command. `run_command` therefore falls back to an equivalent
+`subprocess.run` launch when Cuprum is not importable, reproducing the same
+text capture, environment, deadline and newline contract, so the launch never
+raises `ModuleNotFoundError` for a missing optional dependency.
+
+**IPC budget.** Cuprum's import is charged inside the shim's anchored IPC
+deadline, so a tight `CMOX_IPC_TIMEOUT` could leave no budget to report a
+successful child result. The shim warms Cuprum on the passthrough branch and
+extends its deadline by the import duration, so the import is not counted
+against the caller's budget. See
+[the developers' guide](developers-guide.md#real-command-execution-through-cuprum).
+
 ### Pre-existing shim start-up limitation (not caused by this adoption)
 
 While testing the shim under interpreters other than the project virtual
