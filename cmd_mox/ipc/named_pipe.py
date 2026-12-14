@@ -608,9 +608,8 @@ class _NamedPipeState:
             compute_deadline(REPLY_TIMEOUT_SECONDS, clock=self._clock),
         )
 
-    def _reply_timeout_event(
-        self, exc: ReplyTimeoutError, started: float
-    ) -> WorkerEvent:
+    @staticmethod
+    def _reply_timeout_event(exc: ReplyTimeoutError, started: float) -> WorkerEvent:
         """Describe a reply that could not be delivered within its budget.
 
         Returns
@@ -618,9 +617,12 @@ class _NamedPipeState:
         WorkerEvent
             A ``timeout`` event naming the reply phase when the budget
             expired, otherwise a ``completed`` event attributed to server
+            shutdown. The cause is read from *exc*, which records what stopped
+            the wait at cancellation time; a ``stop()`` that runs during the
+            drain does not retroactively turn an expired deadline into a
             shutdown.
         """
-        if exc.stopped or self.stop_event.is_set():
+        if exc.stopped:
             return WorkerEvent(
                 "completed",
                 error_category="ServerStopped",

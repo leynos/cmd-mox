@@ -47,8 +47,14 @@ def _request_result(response_bytes: bytes | None) -> _RequestResult:
     return _RequestResult(response_bytes=response_bytes, correlation_id=None)
 
 
-def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make the read and dispatch succeed, then the reply delivery time out."""
+def _patch_reply_timeout(
+    state: object, monkeypatch: pytest.MonkeyPatch, *, stopped: bool = False
+) -> None:
+    """Make the read and dispatch succeed, then fail reply delivery.
+
+    ``stopped`` selects the cause the delivery records: an expired reply
+    deadline (the default) or a server shutdown.
+    """
     monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
     monkeypatch.setattr(
         named_pipe,
@@ -57,8 +63,8 @@ def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None
     )
 
     def fail_delivery(*_args: object) -> bool:
-        """Simulate reply delivery exhausting its reply budget."""
-        raise ReplyTimeoutError(stopped=False)
+        """Simulate reply delivery cancelled by the selected cause."""
+        raise ReplyTimeoutError(stopped=stopped)
 
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
 
@@ -350,7 +356,7 @@ def test_serve_one_request_attributes_a_reply_timeout_to_shutdown(
     patch_win32()
     state = build_state()
     state.stop_event.set()
-    _patch_reply_timeout(state, monkeypatch)
+    _patch_reply_timeout(state, monkeypatch, stopped=True)
 
     with _observability.capture_events() as events:
         state._serve_one_request(object(), time.perf_counter())

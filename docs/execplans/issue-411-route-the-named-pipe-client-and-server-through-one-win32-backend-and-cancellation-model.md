@@ -36,7 +36,10 @@ once the cancelled operation drains, so it can trail the deadline by that
 (unbounded) drain time. Server reply delivery gets its own budget and a
 `ReplyTimeoutError`, separate from the request read deadline, so a slow handler
 cannot withhold a reply from a client that is still reading, and a peer that
-stops reading cannot pin a worker past the reply deadline or a shutdown.
+stops reading cannot pin a worker past the reply deadline or a shutdown — the
+deadline or the shutdown event ends the I/O wait, after which the worker
+cancels and drains the pending operation (the drain is unbounded, as for the
+client) and only then releases its slot.
 
 ## Constraints
 
@@ -106,7 +109,17 @@ stops reading cannot pin a worker past the reply deadline or a shutdown.
       diagnostic messages, the non-reading-peer test keeps the peer connected
       through `stop()`, the slow-read test advances the clock inside the read,
       and the timeout documentation states the drain is unbounded.
-- [ ] Re-run CI, clear the next CodeRabbit round, mark ready, merge.
+- [x] CodeRabbit round 2 (14 findings): preserved the operation error when
+      the event/handle close also fails, documented the separate reply budget
+      and the unbounded drain, made the stalled-phase client tests
+      deterministic, delivered oversized undecodable replies through
+      continuation reads, and added diagnostic assertion messages.
+- [x] CodeRabbit round 3 (4 findings): `_reply_timeout_event` classifies by the
+      cause recorded on `ReplyTimeoutError` so a `stop()` during the drain no
+      longer relabels an expired deadline; qualified the worker-release
+      guarantee in the purpose section; strengthened the non-reading-peer test
+      with an idempotent-second-stop release check.
+- [ ] Re-run CI, mark ready, merge.
 
 ## Surprises & discoveries
 
