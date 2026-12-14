@@ -97,10 +97,10 @@ When implementing changes, adhere to the following testing procedures:
       Investigate every Skylos finding and remove genuine dead code. For a
       verified false positive, first model an implicit runtime caller with a
       precise, typed entry-point rule in
-      `[tool.skylos.dead_code.entrypoints]`; use `type = "method"` for methods
-      and include the fully qualified symbol and a caller-specific reason. Only
-      when an entry-point rule cannot describe the boundary may a documented
-      allow-list exception be added with
+      `[[tool.skylos.dead_code.entrypoints]]`; use `type = "method"` for
+      methods and include the fully qualified symbol and a caller-specific
+      reason. Only when an entry-point rule cannot describe the boundary may a
+      documented allow-list exception be added with
       `make skylos-allow SYMBOL=handler REASON="Loaded by plugin registry"`.
       The installed `df12-skylos allow` command requires both variables to
       contain non-whitespace values and serializes the whitelist

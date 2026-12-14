@@ -8,8 +8,9 @@
   new `cmd_mox.ipc` surface, including `RetryConfig`, callback timeouts, and
   `cmd_mox.fs_retry`.
 - [Changelog](../CHANGELOG.md): Notable changes in each release.
-- [Developer Guide](./developers-guide.md): Local checks, linting policy, IPC
-  and shim internals, mutation testing, and release publishing.
+- [Developer Guide](./developers-guide.md): Local checks and linting, the IPC
+  and shim architecture, extension points, test placement, mutation workflow
+  contracts, and release publishing.
 - [Documentation Style Guide](./documentation-style-guide.md): Conventions for
   writing documentation in this repository.
 - [Shellmock Migration Guide](./shellmock-migration-guide.md): Migrate from
