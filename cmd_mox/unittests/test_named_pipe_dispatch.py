@@ -6,7 +6,6 @@ reply wiring, and the terminal worker events.
 
 from __future__ import annotations
 
-import dataclasses as dc
 import logging
 import threading
 import time
@@ -16,6 +15,7 @@ import pytest
 from cmd_mox.ipc import _observability, named_pipe
 from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
 from cmd_mox.ipc._server_core import _RequestResult
+from cmd_mox.ipc.windows import ERROR_BROKEN_PIPE, ERROR_NO_DATA
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
     FakeEventHandle,
@@ -32,6 +32,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
 )
 from cmd_mox.unittests._named_pipe_test_helpers import (
     _assert_bounded,
+    _connection_events,
     _run_worker,
     _worker_events,
 )
@@ -50,7 +51,7 @@ def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None
     """Make the read and dispatch succeed, then the reply delivery time out."""
     monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
     monkeypatch.setattr(
-        named_pipe,
+        named_pipe.serving,
         "_request_pipeline",
         lambda *_args: _request_result(b"reply"),
     )
@@ -62,7 +63,7 @@ def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
 
 
-def test_dispatch_request_forwards_the_request_and_reply(
+def test_dispatch_stage_forwards_the_request_and_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The pipeline and delivery receive the request's exact identities."""
@@ -70,40 +71,38 @@ def test_dispatch_request_forwards_the_request_and_reply(
     handle = object()
     deadline = 42.0
     raw = b"raw"
-    pipeline_calls: list[tuple[object, object, object]] = []
+    calls: list[tuple[str, object, ...]] = []
 
     def pipeline(outer: object, request: object, transport: object) -> _RequestResult:
         """Record the pipeline call and return a reply to deliver."""
-        pipeline_calls.append((outer, request, transport))
+        calls.append(("pipeline", outer, request, transport))
         return _request_result(b"reply")
 
-    monkeypatch.setattr(named_pipe, "_request_pipeline", pipeline)
-    delivery_calls: list[tuple[object, object, object]] = []
+    monkeypatch.setattr(named_pipe.serving, "_request_pipeline", pipeline)
 
-    def deliver(
-        delivered_handle: object, payload: object, delivered_deadline: object
-    ) -> bool:
+    def deliver(target: object, payload: object, budget: object) -> bool:
         """Record the delivery and confirm it."""
-        delivery_calls.append((delivered_handle, payload, delivered_deadline))
+        calls.append(("deliver", target, payload, budget))
         return True
 
     monkeypatch.setattr(state, "_deliver_reply", deliver)
+    stage = named_pipe.serving.ServingStage(handle, deadline, time.perf_counter())
 
-    assert state._dispatch_request(handle, raw, deadline) is None, "delivery failed"
+    result = named_pipe.serving._reply_stage_result(state, stage, raw)
 
-    [(outer, request, transport)] = pipeline_calls
-    assert outer is state.outer, "the pipeline received another server"
-    assert request is raw, "the pipeline received other request bytes"
-    assert transport == "named_pipe", "the pipeline transport label changed"
-    assert delivery_calls == [(handle, b"reply", deadline)], (
-        "the reply was delivered on another operation"
-    )
+    assert result.failure == "none", "a confirmed reply was misclassified"
+    assert calls == [
+        ("pipeline", state.outer, raw, "named_pipe"),
+        ("deliver", handle, b"reply", deadline),
+    ], "the pipeline and delivery received other identities"
 
 
-def test_dispatch_request_skips_a_missing_request(
+def test_a_disconnected_peer_runs_no_pipeline(
+    patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A peer that disconnected before sending a request runs no pipeline."""
+    patch_win32()
     state = build_state()
     pipeline_calls: list[object] = []
 
@@ -112,24 +111,32 @@ def test_dispatch_request_skips_a_missing_request(
         pipeline_calls.append(args)
         return _request_result(b"reply")
 
-    monkeypatch.setattr(named_pipe, "_request_pipeline", pipeline)
+    monkeypatch.setattr(named_pipe.serving, "_request_pipeline", pipeline)
+    monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: None)
     monkeypatch.setattr(
         state,
         "_deliver_reply",
         lambda *_args: pytest.fail("a missing request was answered"),
     )
 
-    assert state._dispatch_request(object(), None, 42.0) is None
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
+
     assert pipeline_calls == [], "a missing request reached the pipeline"
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "receive_closed",
+        "peer_closed",
+    ), "a missing request was not reported as a peer close"
 
 
-def test_dispatch_request_skips_delivery_without_a_response(
+def test_dispatch_stage_skips_delivery_without_a_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A pipeline result with no response bytes owes no delivery."""
     state = build_state()
     monkeypatch.setattr(
-        named_pipe,
+        named_pipe.serving,
         "_request_pipeline",
         lambda *_args: _request_result(None),
     )
@@ -138,29 +145,42 @@ def test_dispatch_request_skips_delivery_without_a_response(
         "_deliver_reply",
         lambda *_args: pytest.fail("an empty response was delivered"),
     )
+    stage = named_pipe.serving.ServingStage(object(), 42.0, time.perf_counter())
 
     # The delivery stub fails the test if an empty response is delivered.
-    assert state._dispatch_request(object(), b"raw", 42.0) is None
+    result = named_pipe.serving._reply_stage_result(state, stage, b"raw")
+
+    assert result.failure == "connection_failed", "a missing reply was misclassified"
 
 
-def test_dispatch_request_reports_an_unconfirmed_delivery(
+def test_an_unconfirmed_delivery_is_a_dropped_reply(
+    patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A client that sends more data leaves delivery unconfirmed."""
+    patch_win32()
     state = build_state()
+    monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
     monkeypatch.setattr(
-        named_pipe,
+        named_pipe.serving,
         "_request_pipeline",
         lambda *_args: _request_result(b"reply"),
     )
     monkeypatch.setattr(state, "_deliver_reply", lambda *_args: False)
 
-    assert state._dispatch_request(object(), b"raw", 42.0) == "PipeError", (
-        "the unconfirmed delivery category changed"
-    )
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
+
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "transport_error",
+    ), "the unconfirmed delivery category changed"
+    [completed] = _worker_events(events, "completed")
+    assert completed.error_category is None, "the worker reported a connection fate"
 
 
-def test_dispatch_request_delivers_an_empty_response(
+def test_dispatch_stage_delivers_an_empty_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An empty response is still a response and must be delivered."""
@@ -168,7 +188,7 @@ def test_dispatch_request_delivers_an_empty_response(
     handle = object()
     deadline = 42.0
     monkeypatch.setattr(
-        named_pipe,
+        named_pipe.serving,
         "_request_pipeline",
         lambda *_args: _request_result(b""),
     )
@@ -182,9 +202,11 @@ def test_dispatch_request_delivers_an_empty_response(
         return True
 
     monkeypatch.setattr(state, "_deliver_reply", deliver)
+    stage = named_pipe.serving.ServingStage(handle, deadline, time.perf_counter())
 
-    assert state._dispatch_request(handle, b"raw", deadline) is None
+    result = named_pipe.serving._reply_stage_result(state, stage, b"raw")
 
+    assert result.failure == "none", "an empty response was treated as no response"
     assert deliveries == [(handle, b"", deadline)], (
         "an empty response was treated as no response"
     )
@@ -233,42 +255,106 @@ def test_deliver_reply_injects_the_transport_collaborators(
     )
 
 
-def test_reply_timeout_event_distinguishes_stop_from_deadline() -> None:
-    """A reply timeout is a shutdown completion or a deadline timeout."""
+def test_reply_timeout_distinguishes_stop_from_deadline(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reply timeout is a dropped reply, a shutdown completion otherwise."""
+    patch_win32()
     state = build_state()
-    started = time.perf_counter()
+    monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
+    monkeypatch.setattr(
+        named_pipe.serving,
+        "_request_pipeline",
+        lambda *_args: _request_result(b"reply"),
+    )
 
-    expired = state._reply_timeout_event(started)
+    def fail_delivery(*_args: object) -> bool:
+        """Simulate the reply budget expiring before delivery completes.
 
-    assert expired.outcome == "timeout", "an expired reply was misreported"
-    assert expired.error_category == "Timeout", "wrong reply timeout category"
-    assert expired.duration_ms is None, "a timeout must not report a duration"
+        Raises
+        ------
+        TimeoutError
+            Always, at the reply boundary.
+        """
+        raise TimeoutError
+
+    monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
+
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
+
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "timeout",
+    ), "an expired reply was misreported"
+    [completed] = _worker_events(events, "completed")
+    assert completed.duration_ms is not None, "the worker lost its duration"
 
     state.stop_event.set()
-    stopped = state._reply_timeout_event(started)
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
 
-    assert stopped.outcome == "completed", "a shutdown was misreported"
+    assert not _connection_events(events), (
+        "a shutdown was reported as a connection fate"
+    )
+    [stopped] = _worker_events(events, "completed")
     assert stopped.error_category == "ServerStopped", "wrong shutdown category"
     assert stopped.duration_ms is not None, "the shutdown completion lost its duration"
-    assert stopped.duration_ms >= 0, "the completion duration was negative"
 
 
-def test_cancellation_event_distinguishes_timeout_from_shutdown() -> None:
-    """A cancelled read is a deadline timeout or a shutdown completion."""
+def test_cancelled_read_distinguishes_timeout_from_shutdown(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cancelled read is a connection timeout or a shutdown completion."""
+    patch_win32()
     state = build_state()
-    started = time.perf_counter()
 
-    timed_out = state._cancellation_event(PipeReadCancelled(timed_out=True), started)
+    def cancel_read(_handle: object, _deadline: object) -> bytes:
+        """Simulate a read cancelled because the deadline expired.
 
-    assert timed_out.outcome == "timeout", "a read timeout was misreported"
-    assert timed_out.error_category == "ReadTimeout", "wrong read timeout category"
-    assert timed_out.duration_ms is None, "a timeout must not report a duration"
+        Raises
+        ------
+        PipeReadCancelled
+            Always, reporting a timeout.
+        """
+        raise PipeReadCancelled(timed_out=True)
 
-    stopped = state._cancellation_event(PipeReadCancelled(timed_out=False), started)
+    monkeypatch.setattr(state, "_read_request", cancel_read)
 
-    assert stopped.outcome == "completed", "a shutdown was misreported"
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
+
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "receive_timeout",
+        "timeout",
+    ), "a read timeout was misreported"
+    [completed] = _worker_events(events, "completed")
+    assert completed.error_category is None, "the worker reported a connection fate"
+
+    def stop_read(_handle: object, _deadline: object) -> bytes:
+        """Simulate a read cancelled by a server stop.
+
+        Raises
+        ------
+        PipeReadCancelled
+            Always, reporting a shutdown.
+        """
+        raise PipeReadCancelled(timed_out=False)
+
+    monkeypatch.setattr(state, "_read_request", stop_read)
+
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
+
+    assert not _connection_events(events), (
+        "a shutdown was reported as a connection fate"
+    )
+    [stopped] = _worker_events(events, "completed")
     assert stopped.error_category == "ServerStopped", "wrong shutdown category"
-    assert stopped.duration_ms is not None, "the shutdown completion lost its duration"
 
 
 def test_serve_one_request_shares_one_deadline_with_dispatch(
@@ -295,25 +381,36 @@ def test_serve_one_request_shares_one_deadline_with_dispatch(
         return b"raw"
 
     monkeypatch.setattr(state, "_read_request", read)
-    dispatches: list[tuple[object, object, object]] = []
+    deliveries: list[tuple[object, object, object]] = []
 
-    def dispatch(
-        dispatch_handle: object, raw: object, dispatch_deadline: object
-    ) -> str:
-        """Record the dispatch and report an unconfirmed delivery."""
-        dispatches.append((dispatch_handle, raw, dispatch_deadline))
-        return "PipeError"
+    def deliver(
+        delivered_handle: object, payload: object, delivered_deadline: object
+    ) -> bool:
+        """Record the delivery and report an unconfirmed reply."""
+        deliveries.append((delivered_handle, payload, delivered_deadline))
+        return False
 
-    monkeypatch.setattr(state, "_dispatch_request", dispatch)
+    monkeypatch.setattr(state, "_deliver_reply", deliver)
+    monkeypatch.setattr(
+        named_pipe.serving,
+        "_request_pipeline",
+        lambda *_args: _request_result(b"reply"),
+    )
 
     with _observability.capture_events() as events:
         state._serve_one_request(handle, time.perf_counter())
 
     assert computed == [2.5], "the deadline did not use the server timeout"
     assert reads == [(handle, deadline)], "the read used another deadline"
-    assert dispatches == [(handle, b"raw", deadline)], "dispatch lost the shared budget"
+    assert deliveries == [(handle, b"reply", deadline)], (
+        "delivery lost the shared budget"
+    )
+    [connection] = _connection_events(events)
+    assert connection.outcome == "response_dropped", (
+        "the dropped reply was not reported"
+    )
     [completed] = _worker_events(events, "completed")
-    assert completed.error_category == "PipeError", "the dispatch result was dropped"
+    assert completed.error_category is None, "the worker reported a connection fate"
     assert completed.duration_ms is not None, "the completion lost its duration"
 
 
@@ -322,7 +419,7 @@ def test_serve_one_request_reports_a_reply_timeout(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A reply that outlives its budget becomes a terminal timeout event."""
+    """A reply that outlives its budget becomes a dropped-reply event."""
     caplog.set_level(logging.ERROR, logger="cmd_mox.ipc.named_pipe")
     patch_win32()
     state = build_state()
@@ -331,8 +428,13 @@ def test_serve_one_request_reports_a_reply_timeout(
     with _observability.capture_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
-    [timed_out] = _worker_events(events, "timeout")
-    assert timed_out.error_category == "Timeout", "wrong reply timeout category"
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "timeout",
+    ), "wrong reply timeout category"
+    [completed] = _worker_events(events, "completed")
+    assert completed.error_category is None, "the worker reported a connection fate"
     assert caplog.records == [], "a reply timeout was logged as a failure"
 
 
@@ -353,7 +455,9 @@ def test_serve_one_request_attributes_a_reply_timeout_to_shutdown(
     assert completed.duration_ms is not None, (
         "the shutdown completion lost its duration"
     )
-    assert not _worker_events(events, "timeout"), "a shutdown was reported as a timeout"
+    assert not _connection_events(events), (
+        "a shutdown was reported as a connection fate"
+    )
 
 
 def test_serve_one_request_reports_a_broken_pipe_without_logging(
@@ -368,15 +472,20 @@ def test_serve_one_request_reports_a_broken_pipe_without_logging(
 
     def fail_read(_handle: object, _deadline: object) -> bytes:
         """Simulate the client closing the pipe."""
-        raise FakeWinError(named_pipe.ERROR_BROKEN_PIPE)
+        raise FakeWinError(ERROR_BROKEN_PIPE)
 
     monkeypatch.setattr(state, "_read_request", fail_read)
 
     with _observability.capture_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "receive_closed",
+        "peer_closed",
+    ), "wrong disconnect category"
     [completed] = _worker_events(events, "completed")
-    assert completed.error_category == "BrokenPipe", "wrong disconnect category"
+    assert completed.error_category is None, "the worker reported a connection fate"
     assert completed.duration_ms is not None, "the failure lost its duration"
     assert caplog.records == [], "a client disconnect was logged as a failure"
 
@@ -406,36 +515,27 @@ def test_serve_one_request_logs_an_unexpected_backend_error(
         "the handler failure diagnostic changed"
     )
     assert record.exc_info is not None, "the handler failure lost its exception"
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "receive_closed",
+        "transport_error",
+    ), "wrong backend failure category"
     [completed] = _worker_events(events, "completed")
-    assert completed.error_category == "PipeError", "wrong backend failure category"
-
-
-@dc.dataclass(slots=True, frozen=True)
-class _ReplyFailureCase:
-    """One reply failure code and its expected worker category."""
-
-    winerror: int
-    category: str
+    assert completed.error_category is None, "the worker reported a connection fate"
 
 
 @pytest.mark.parametrize(
-    "case",
+    "winerror",
     [
-        pytest.param(
-            _ReplyFailureCase(named_pipe.ERROR_BROKEN_PIPE, "BrokenPipe"),
-            id="broken-pipe",
-        ),
-        pytest.param(
-            _ReplyFailureCase(named_pipe.ERROR_NO_DATA, "NoData"),
-            id="no-data",
-        ),
+        pytest.param(ERROR_BROKEN_PIPE, id="broken-pipe"),
+        pytest.param(ERROR_NO_DATA, id="no-data"),
     ],
 )
 def test_serve_one_request_reports_a_reply_failure_without_logging(
     patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    case: _ReplyFailureCase,
+    winerror: int,
 ) -> None:
     """A reply lost to a disconnected client is bounded, quiet, and cleaned up."""
     caplog.set_level(logging.ERROR, logger="cmd_mox.ipc.named_pipe")
@@ -444,14 +544,14 @@ def test_serve_one_request_reports_a_reply_failure_without_logging(
     state._client_slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
     monkeypatch.setattr(
-        named_pipe,
+        named_pipe.serving,
         "_request_pipeline",
         lambda *_args: _request_result(b"reply"),
     )
 
     def fail_delivery(*_args: object) -> bool:
         """Simulate the client disappearing while the reply is delivered."""
-        raise FakeWinError(case.winerror)
+        raise FakeWinError(winerror)
 
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
     handle = object()
@@ -459,8 +559,13 @@ def test_serve_one_request_reports_a_reply_failure_without_logging(
     with _observability.capture_events() as events:
         slot = _run_worker(state, handle)
 
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "peer_closed",
+    ), "wrong reply failure category"
     [completed] = _worker_events(events, "completed")
-    assert completed.error_category == case.category, "wrong reply failure category"
+    assert completed.error_category is None, "the worker reported a connection fate"
     assert completed.duration_ms is not None, "the failure lost its duration"
     _assert_bounded(completed)
     assert caplog.records == [], "a client disconnect was logged as a failure"

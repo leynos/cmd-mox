@@ -41,6 +41,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
 from cmd_mox.unittests._named_pipe_test_helpers import (
     _assert_bounded,
     _clocked_wait,
+    _connection_events,
     _run_worker,
     _worker_events,
 )
@@ -49,10 +50,12 @@ from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-#: Error category each client-disconnect code is reported under.
-_DISCONNECT_CATEGORIES = {
-    ERROR_BROKEN_PIPE: "BrokenPipe",
-    ERROR_NO_DATA: "NoData",
+#: Worker outcome each client-disconnect code ends with. A disconnect is a
+#: connection fate (a peer close), not a worker failure, so the worker completes
+#: without a category.
+_DISCONNECT_WORKER_CATEGORY = {
+    ERROR_BROKEN_PIPE: None,
+    ERROR_NO_DATA: None,
 }
 
 
@@ -69,7 +72,7 @@ def _answer_with(monkeypatch: pytest.MonkeyPatch, response: bytes | None) -> Non
         """
         return _RequestResult(response_bytes=response, correlation_id=None)
 
-    monkeypatch.setattr(named_pipe, "_request_pipeline", pipeline)
+    monkeypatch.setattr(named_pipe.serving, "_request_pipeline", pipeline)
 
 
 def _patch_request(
@@ -118,6 +121,16 @@ def _assert_single_completion(
     assert completed.error_category == category, "wrong completion category"
     _assert_bounded(completed)
     return completed
+
+
+def _assert_unconfirmed_reply(events: list[_observability.IPCEvent]) -> None:
+    """Assert the worker completed and the connection reports a dropped reply."""
+    _assert_single_completion(events, None)
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "transport_error",
+    ), "an unconfirmed reply was not reported as a dropped reply"
 
 
 def test_reply_delivery_confirms_a_client_close(
@@ -229,9 +242,13 @@ def _assert_reply_phase_times_out(
     with _observability.capture_events() as events:
         slot = _run_worker(state, handle)
 
-    [timed_out] = _worker_events(events, "timeout")
-    assert timed_out.error_category == "Timeout", "wrong reply timeout category"
-    _assert_bounded(timed_out)
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "timeout",
+    ), "wrong reply timeout category"
+    [completed] = _worker_events(events, "completed")
+    assert completed.error_category is None, "the worker reported a connection fate"
     assert file_fake.cancelled == [handle], "the pending operation was not cancelled"
     assert file_fake.read_calls == expected_read_calls, "the probe read count changed"
     assert closed_pipe_handles(file_fake) == [handle], "the client handle leaked"
@@ -323,7 +340,7 @@ def test_a_budget_spent_during_dispatch_withholds_the_reply(
         clock.now += state.outer.timeout + 1.0
         return _RequestResult(response_bytes=b"reply", correlation_id=None)
 
-    monkeypatch.setattr(named_pipe, "_request_pipeline", pipeline)
+    monkeypatch.setattr(named_pipe.serving, "_request_pipeline", pipeline)
     _patch_request(monkeypatch, state)
     # The deadline is valid when dispatch begins, so the handler is really
     # exercised; only the delivery attempt sees that the budget is spent.
@@ -338,8 +355,11 @@ def test_a_budget_spent_during_dispatch_withholds_the_reply(
         slot = _run_worker(state, handle)
 
     assert handled == [b"request"], "the handler was skipped"
-    [timed_out] = _worker_events(events, "timeout")
-    assert timed_out.error_category == "Timeout", "wrong reply timeout category"
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "timeout",
+    ), "wrong reply timeout category"
     assert not file_fake.overlapped_writes, "a reply was written past the budget"
     assert not file_fake.read_calls, "the peer was probed past the budget"
     assert closed_pipe_handles(file_fake) == [handle], "the client handle leaked"
@@ -365,6 +385,7 @@ def test_reply_delivery_shutdown_is_reported_as_stopped(
 
     _assert_single_completion(events, "ServerStopped")
     assert not _worker_events(events, "timeout"), "shutdown was reported as a timeout"
+    assert not _connection_events(events), "shutdown was reported as a connection fate"
 
 
 def test_unexpected_client_data_leaves_the_reply_unconfirmed(
@@ -385,7 +406,7 @@ def test_unexpected_client_data_leaves_the_reply_unconfirmed(
     with _observability.capture_events() as events:
         _run_worker(state, object())
 
-    _assert_single_completion(events, "PipeError")
+    _assert_unconfirmed_reply(events)
 
 
 def test_no_reply_is_written_or_confirmed_without_a_response(
@@ -429,7 +450,7 @@ def test_reply_write_disconnect_codes_stay_quiet(
     with _observability.capture_events() as events:
         _run_worker(state, object())
 
-    _assert_single_completion(events, _DISCONNECT_CATEGORIES[winerror])
+    _assert_single_completion(events, _DISCONNECT_WORKER_CATEGORY[winerror])
     _assert_no_error_log(caplog)
 
 

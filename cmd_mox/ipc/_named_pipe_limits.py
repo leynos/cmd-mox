@@ -25,6 +25,12 @@ if typ.TYPE_CHECKING:
     import threading
 
 #: Operation name for every bounded event emitted by a named-pipe worker.
+#:
+#: Worker events describe a worker's own resource lifetime: it was admitted, it
+#: was refused, or it completed. A connection's fate — a timeout, a peer close,
+#: a dropped reply — is reported separately under
+#: :data:`cmd_mox.ipc._connection_events.CONNECTION_OPERATION`, so both
+#: transports share one vocabulary for it.
 WORKER_OPERATION: typ.Final[str] = "ipc.named_pipe.worker"
 
 # Worker events describe cmd_mox.ipc.named_pipe behaviour, so they are logged
@@ -33,7 +39,13 @@ WORKER_OPERATION: typ.Final[str] = "ipc.named_pipe.worker"
 _WORKER_LOGGER: typ.Final[logging.Logger] = logging.getLogger("cmd_mox.ipc.named_pipe")
 
 type WorkerOutcome = typ.Literal[
-    "admitted", "rejected", "completed", "timeout", "read_size_rejected"
+    "admitted", "rejected", "completed", "read_size_rejected"
+]
+
+#: Bounded labels for a refused admission. They are also connection
+#: categories, so a refusal is comparable with the Unix transport's.
+type WorkerRefusalCategory = typ.Literal[
+    "ClientLimitReached", "ThreadStartFailed", "ServerStopping"
 ]
 
 
@@ -50,9 +62,10 @@ class WorkerEvent:
     Parameters
     ----------
     outcome:
-        Terminal state of the worker transition.
+        Worker transition: admitted, refused, completed, or size-rejected.
     error_category:
-        Closed-set failure label, set on rejection, timeout, and error exits.
+        Closed-set failure label, set when the worker ended on a refusal, a
+        shutdown, or an oversize request.
     duration_ms:
         Measured worker lifetime, set on completion.
     message_size:
@@ -60,7 +73,9 @@ class WorkerEvent:
     """
 
     outcome: WorkerOutcome
-    error_category: _observability._NamedPipeErrorCategory | None = None
+    error_category: (
+        _observability._NamedPipeLifecycleCategory | WorkerRefusalCategory | None
+    ) = None
     duration_ms: float | None = None
     message_size: int | None = None
 

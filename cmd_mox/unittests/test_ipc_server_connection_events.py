@@ -157,7 +157,7 @@ def _assert_response_drop_result(
     assert writer.flush_called is (scenario.stage == "flush"), (
         "Flush was called inconsistently with the failing stage"
     )
-    if scenario.expected_category == "ConnectionError":
+    if scenario.expected_category == "peer_closed":
         _assert_disconnect_logged_quietly(caplog)
     else:
         _assert_unexpected_write_error_logged(caplog)
@@ -177,12 +177,14 @@ def _assert_response_drop_is_correlated(
         and event.outcome == "response_dropped"
     ]
     assert event.transport == "unix", "Connection event omitted its transport"
-    assert event.error_category == "ConnectionError", "Wrong bounded error category"
+    assert event.error_category == "peer_closed", "Wrong bounded error category"
     assert event.correlation_id == correlation_id, (
         "Response drop lost request correlation"
     )
     assert event.duration_ms is not None, "Connection event omitted its duration"
     assert event.duration_ms >= 0, "Connection event duration must be nonnegative"
+    # Connection categories are retained in counter keys, so a peer close and a
+    # timeout keep separate counters instead of collapsing into one.
     counter_key = _observability.EventKey(
         operation="ipc.server.connection",
         transport="unix",
@@ -190,7 +192,7 @@ def _assert_response_drop_is_correlated(
         outcome="response_dropped",
         cache_name=None,
         cache_outcome=None,
-        error_category=None,
+        error_category="peer_closed",
     )
     assert _observability.counter_snapshot()[counter_key] == count_before + 1, (
         "Response drop must increment its bounded counter once"
@@ -261,6 +263,8 @@ def test_ipc_handler_correlates_response_drop_with_validated_envelope(
         ),
     )
     caplog.set_level(logging.INFO, logger="cmd_mox.ipc.server")
+    # Connection categories are retained in counter keys, so a peer close and a
+    # timeout keep separate counters instead of collapsing into one.
     counter_key = _observability.EventKey(
         operation="ipc.server.connection",
         transport="unix",
@@ -268,7 +272,7 @@ def test_ipc_handler_correlates_response_drop_with_validated_envelope(
         outcome="response_dropped",
         cache_name=None,
         cache_outcome=None,
-        error_category=None,
+        error_category="peer_closed",
     )
     count_before = _observability.counter_snapshot().get(counter_key, 0)
 
@@ -288,19 +292,17 @@ def test_ipc_handler_correlates_response_drop_with_validated_envelope(
     "scenario",
     [
         pytest.param(
-            _ResponseDropScenario(
-                "write", BrokenPipeError, errno.EPIPE, "ConnectionError"
-            ),
+            _ResponseDropScenario("write", BrokenPipeError, errno.EPIPE, "peer_closed"),
             id="broken-pipe-during-write",
         ),
         pytest.param(
             _ResponseDropScenario(
-                "flush", ConnectionResetError, errno.ECONNRESET, "ConnectionError"
+                "flush", ConnectionResetError, errno.ECONNRESET, "peer_closed"
             ),
             id="connection-reset-during-flush",
         ),
         pytest.param(
-            _ResponseDropScenario("flush", OSError, errno.EBADF, "OSError"),
+            _ResponseDropScenario("flush", OSError, errno.EBADF, "transport_error"),
             id="unexpected-flush-error",
         ),
     ],
@@ -348,7 +350,7 @@ def test_ipc_handler_records_receive_connection_drop() -> None:
     assert any(
         event.operation == "ipc.server.connection"
         and event.outcome == "receive_closed"
-        and event.error_category == "ConnectionError"
+        and event.error_category == "peer_closed"
         for event in events
     ), "Receive-side connection reset did not emit a bounded event"
 

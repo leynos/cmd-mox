@@ -54,7 +54,7 @@ def test_ipc_server_reports_timeout_when_deadline_expires_before_handle(
     assert timeout_event is not None, (
         "Expired deadline did not emit a receive timeout event"
     )
-    assert timeout_event.error_category == "TimeoutError", (
+    assert timeout_event.error_category == "timeout", (
         "Expired receive deadline reported the wrong error category"
     )
 
@@ -139,7 +139,7 @@ def test_ipc_server_bounds_incomplete_request_read(
         for event in events
         if event.operation == "ipc.server.connection"
         and event.outcome == "receive_timeout"
-        and event.error_category == "TimeoutError"
+        and event.error_category == "timeout"
     ]
     assert event.correlation_id is None, "Incomplete request must not carry correlation"
 
@@ -258,7 +258,7 @@ def test_ipc_handler_drops_the_reply_when_the_connection_budget_is_spent(
         if item.operation == "ipc.server.connection"
         and item.outcome == "response_dropped"
     ]
-    assert event.error_category == "TimeoutError", (
+    assert event.error_category == "timeout", (
         "A spent reply budget reported the wrong bounded category"
     )
     assert event.correlation_id == "request-123", "Response drop lost correlation"

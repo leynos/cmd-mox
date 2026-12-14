@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import dataclasses as dc
 import errno
 import logging
 import socketserver
@@ -13,6 +12,11 @@ import typing as typ
 from functools import cache, partial
 
 from . import _observability
+from ._connection_events import (
+    ConnectionErrorCategory,
+    ConnectionReport,
+    connection_reporter,
+)
 from ._limits import (
     MAX_ACTIVE_CLIENTS,
     MAX_MESSAGE_SIZE,
@@ -42,80 +46,27 @@ _CLIENT_DISCONNECT_ERRNOS = frozenset({
     errno.ENOTCONN,
 })
 
-type _ConnectionOutcome = typ.Literal[
-    "receive_timeout",
-    "receive_closed",
-    "response_dropped",
-    "read_size_rejected",
-    "rejected",
-]
-type _ConnectionErrorCategory = typ.Literal[
-    "ConnectionClosed",
-    "ConnectionError",
-    "OSError",
-    "TimeoutError",
-    "MessageTooLargeError",
-    "ClientLimitReached",
-    "ThreadStartFailed",
-]
-
-_CONNECTION_OPERATION: typ.Final[str] = "ipc.server.connection"
-_CONNECTION_EVENT_MESSAGE: typ.Final[str] = "IPC server connection outcome"
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _ConnectionReport:
-    """Bounded metadata describing one refused, stalled, or completed connection.
-
-    The fields are exactly the dimensions the connection event carries, so a
-    call site states which outcome carries which detail while the emitter stays
-    a single-argument function that cannot drift from the event shape.
-    """
-
-    outcome: _ConnectionOutcome
-    error_category: _ConnectionErrorCategory
-    started: float | None = None
-    correlation_id: str | None = None
-    message_size: int | None = None
-
-
-def _emit_connection_outcome(report: _ConnectionReport) -> None:
-    """Emit bounded metadata for a stalled, refused, or completed connection."""
-    duration_ms = (
-        None if report.started is None else _observability.elapsed_ms(report.started)
-    )
-    _observability.emit(
-        _observability.IPCEvent(
-            operation=_CONNECTION_OPERATION,
-            transport="unix",
-            outcome=report.outcome,
-            error_category=report.error_category,
-            duration_ms=duration_ms,
-            message_size=report.message_size,
-            correlation_id=report.correlation_id,
-        ),
-        logger=logger,
-        message=_CONNECTION_EVENT_MESSAGE,
-    )
+_emit_connection_outcome = connection_reporter(logger, "unix")
 
 
 def _connection_error_category(
     error: OSError,
-) -> _ConnectionErrorCategory:
-    """Map socket exceptions to a bounded observability category.
+) -> ConnectionErrorCategory:
+    """Map socket exceptions to the shared connection category.
 
     Returns
     -------
-    _ConnectionErrorCategory
-        The fixed category used for the socket exception.
+    ConnectionErrorCategory
+        ``timeout`` for a spent budget, ``peer_closed`` when the client went
+        away, and ``transport_error`` for any other socket failure.
     """
     match error:
         case TimeoutError():
-            return "TimeoutError"
+            return "timeout"
         case ConnectionError():
-            return "ConnectionError"
+            return "peer_closed"
         case _:
-            return "OSError"
+            return "transport_error"
 
 
 if typ.TYPE_CHECKING:
@@ -409,7 +360,7 @@ class _IPCHandler(socketserver.StreamRequestHandler):
             ),
         )
 
-    def handle(self) -> None:  # pragma: no cover - exercised via behaviour tests
+    def handle(self) -> None:
         """Handle one Unix connection and record bounded failure events."""
         started = time.perf_counter()
         raw = _read_request_or_report(self, started)
@@ -418,9 +369,9 @@ class _IPCHandler(socketserver.StreamRequestHandler):
         result = _request_pipeline(self.server.outer, raw, "unix")  # type: ignore[attr-defined, ty:unresolved-attribute]
         if result.response_bytes is None:
             _emit_connection_outcome(
-                _ConnectionReport(
+                ConnectionReport(
                     "receive_closed",
-                    "ConnectionClosed",
+                    "peer_closed",
                     started,
                     result.correlation_id,
                 )
@@ -445,7 +396,7 @@ def _read_request_or_report(handler: _IPCHandler, started: float) -> bytes | Non
         # Returning without a response closes the connection, and the client
         # sees EOF rather than a misleading error frame.
         _emit_connection_outcome(
-            _ConnectionReport(
+            ConnectionReport(
                 "read_size_rejected",
                 "MessageTooLargeError",
                 started,
@@ -456,15 +407,13 @@ def _read_request_or_report(handler: _IPCHandler, started: float) -> bytes | Non
         return None
     except TimeoutError:
         _emit_connection_outcome(
-            _ConnectionReport("receive_timeout", "TimeoutError", started)
+            ConnectionReport("receive_timeout", "timeout", started)
         )
         logger.info("IPC connection timed out while receiving request")
         return None
     except OSError as exc:
         _emit_connection_outcome(
-            _ConnectionReport(
-                "receive_closed", _connection_error_category(exc), started
-            )
+            ConnectionReport("receive_closed", _connection_error_category(exc), started)
         )
         logger.info("IPC connection closed while receiving request")
         return None
@@ -492,9 +441,9 @@ def _deliver_reply(
         # The reply budget is spent. A second error reply would need the same
         # socket the client is no longer reading, so drop it instead.
         _emit_connection_outcome(
-            _ConnectionReport(
+            ConnectionReport(
                 "response_dropped",
-                "TimeoutError",
+                "timeout",
                 started,
                 correlation_id,
             )
@@ -502,7 +451,7 @@ def _deliver_reply(
         logger.info("IPC connection timed out while replying")
     except OSError as exc:
         _emit_connection_outcome(
-            _ConnectionReport(
+            ConnectionReport(
                 "response_dropped",
                 _connection_error_category(exc),
                 started,
@@ -557,7 +506,7 @@ def _inner_server_cls() -> _InnerServerClass:
             slot = acquire_client_slot(self._admission)
             if slot is None:
                 _emit_connection_outcome(
-                    _ConnectionReport("rejected", "ClientLimitReached")
+                    ConnectionReport("rejected", "ClientLimitReached")
                 )
                 self.shutdown_request(request)
                 return
@@ -570,7 +519,7 @@ def _inner_server_cls() -> _InnerServerClass:
                 # permit; the accept loop still closes the request socket.
                 self._release_request_slot(request)
                 _emit_connection_outcome(
-                    _ConnectionReport("rejected", "ThreadStartFailed")
+                    ConnectionReport("rejected", "ThreadStartFailed")
                 )
                 raise
 

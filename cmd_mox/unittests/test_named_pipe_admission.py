@@ -32,6 +32,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
 )
 from cmd_mox.unittests._named_pipe_test_helpers import (
     _assert_bounded,
+    _connection_events,
     _run_worker,
     _worker_events,
 )
@@ -396,7 +397,7 @@ def test_completed_client_releases_capacity(
     state._client_slots = threading.BoundedSemaphore(1)
     monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"{}")
     monkeypatch.setattr(
-        named_pipe,
+        named_pipe.serving,
         "_request_pipeline",
         lambda *_args: _RequestResult(response_bytes=b"response", correlation_id=None),
     )
@@ -437,8 +438,12 @@ def test_read_failure_releases_capacity(
 
     completed = _worker_events(events, "completed")
     assert len(completed) == 1, "the failure was not reported"
-    assert completed[0].error_category == "PipeError", "wrong failure category"
     _assert_bounded(completed[0])
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "receive_closed",
+        "transport_error",
+    ), "wrong failure category"
     assert slot.released, "permit was not released"
     assert state._client_slots.acquire(blocking=False), "capacity was not returned"
     assert pipe_fake.disconnected == [handle], "handle was not disconnected"

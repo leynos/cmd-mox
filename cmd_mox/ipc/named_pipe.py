@@ -11,7 +11,6 @@ import typing as typ
 
 from cmd_mox import _path_utils as path_utils
 from cmd_mox.ipc.windows import (
-    ERROR_BROKEN_PIPE,
     ERROR_FILE_NOT_FOUND,
     ERROR_IO_PENDING,
     ERROR_MORE_DATA,
@@ -24,18 +23,19 @@ from cmd_mox.ipc.windows import (
     NamedPipeBackend,
     NamedPipeCreateSpec,
     PipeFileOpenSpec,
-    PipeMessageTooLargeError,
     PipeReadOptions,
     derive_pipe_name,
     read_pipe_message,
 )
 
-from . import _observability
+from . import _named_pipe_serving as serving
+from ._connection_events import ConnectionReport
 from ._named_pipe_limits import (
     MAX_ACTIVE_CLIENTS,
     ClientSlot,
     PipeReadCancelled,
     WorkerEvent,
+    WorkerRefusalCategory,
     acquire_client_slot,
     emit_worker_event,
     join_threads_before,
@@ -45,7 +45,6 @@ from ._server_core import (
     IPCHandlers,
     _BaseIPCServer,
     _CallbackServerBase,
-    _request_pipeline,
 )
 from ._win32_named_pipe_backend import Win32NamedPipeBackend
 from .deadline import compute_deadline, remaining, timeout_ms, wait_with_budget
@@ -336,15 +335,21 @@ class _NamedPipeState:
         self,
         handle: object,
         slot: ClientSlot | None,
-        error_category: _observability._NamedPipeErrorCategory,
+        error_category: WorkerRefusalCategory,
     ) -> None:
         """Report a refused admission and release everything it reserved.
 
         The permit is released exactly once by :meth:`ClientSlot.release`, and
-        the handle is disposed of, because no worker will ever own either.
+        the handle is disposed of, because no worker will ever own either. The
+        refusal is reported both as a connection outcome, in the vocabulary
+        both transports share, and as a worker rejection, so a refusal is
+        comparable across platforms while remaining visible on the accept path.
         """
         if slot is not None:
             slot.release()
+        serving.report_connection(
+            ConnectionReport("rejected", error_category=error_category)
+        )
         emit_worker_event(WorkerEvent("rejected", error_category=error_category))
         self._dispose_handle(handle)
 
@@ -507,74 +512,32 @@ class _NamedPipeState:
                 if slot is not None:
                     slot.release()
 
-    def _serve_one_request(self, handle: object, started: float) -> None:
-        """Read, dispatch, and answer one request, emitting its outcome.
-
-        Dispatch is not interrupted by the deadline: a handler that spends the
-        remaining budget still runs to completion and commits its side effects.
-        Only delivery is refused, because the client has stopped waiting, so
-        the reply is withheld and the worker reports a terminal timeout.
-        """
-        try:
-            deadline = compute_deadline(self.outer.timeout)
-            raw = self._read_request(handle, deadline)
-            unconfirmed = self._dispatch_request(handle, raw, deadline)
-        except PipeMessageTooLargeError as exc:
-            # The limit trips before any envelope is parsed, so no correlation
-            # id exists; only the byte count is reported, never the bytes.
-            emit_worker_event(
-                WorkerEvent(
-                    "read_size_rejected",
-                    error_category="PipeMessageTooLargeError",
-                    message_size=exc.received,
-                )
-            )
-        except PipeReadCancelled as exc:
-            emit_worker_event(self._cancellation_event(exc, started))
-        except TimeoutError:
-            # Only the reply can raise this; the request was handled, so the
-            # worker ends here rather than escaping with an exception.
-            emit_worker_event(self._reply_timeout_event(started))
-        except self._backend.error as exc:
-            if exc.winerror not in {ERROR_BROKEN_PIPE, ERROR_NO_DATA}:
-                logger.exception("Named pipe handler failed")
-            emit_worker_event(
-                WorkerEvent(
-                    "completed",
-                    error_category=self._pipe_error_category(exc),
-                    duration_ms=_observability.elapsed_ms(started),
-                )
-            )
-        else:
-            emit_worker_event(
-                WorkerEvent(
-                    "completed",
-                    error_category=unconfirmed,
-                    duration_ms=_observability.elapsed_ms(started),
-                )
-            )
-
-    def _dispatch_request(
-        self, handle: object, raw: bytes | None, deadline: float
-    ) -> _observability._NamedPipeErrorCategory | None:
-        """Run the pipeline and deliver its reply, if one is owed.
+    def connection_deadline(self) -> float:
+        """Return a fresh per-connection deadline from the server timeout.
 
         Returns
         -------
-        _observability._NamedPipeErrorCategory | None
-            ``None`` when no reply was owed or the client closed the pipe
-            after delivery, otherwise the label describing why delivery is
-            unconfirmed.
+        float
+            One absolute monotonic budget, shared by the request read and the
+            reply delivery so neither end can renew it mid-exchange.
         """
-        if raw is None:
-            return None
-        result = _request_pipeline(self.outer, raw, "named_pipe")
-        if result.response_bytes is None:
-            # Nothing to deliver, so there is also nothing to confirm.
-            return None
-        if self._deliver_reply(handle, result.response_bytes, deadline):
-            return None
-        return "PipeError"
+        return compute_deadline(self.outer.timeout)
+
+    def _serve_one_request(self, handle: object, started: float) -> None:
+        """Read, dispatch, and answer one request, emitting both vocabularies.
+
+        The read, pipeline, and reply policy lives in
+        :mod:`cmd_mox.ipc._named_pipe_serving`; this method exists so the
+        transport keeps one entry point per worker thread.
+
+        Parameters
+        ----------
+        handle:
+            The connected pipe instance to serve.
+        started:
+            The :func:`time.perf_counter` reading taken when the worker began.
+        """
+        serving.serve_one_request(self, handle, started)
 
     def _deliver_reply(self, handle: object, payload: bytes, deadline: float) -> bool:
         """Write the reply and watch for the client's close.
@@ -593,60 +556,6 @@ class _NamedPipeState:
             clock=self._clock,
         )
         return delivery.deliver(handle, payload, deadline)
-
-    def _reply_timeout_event(self, started: float) -> WorkerEvent:
-        """Describe a reply that could not be delivered within its budget.
-
-        Returns
-        -------
-        WorkerEvent
-            A ``timeout`` event when the budget expired, otherwise a
-            ``completed`` event attributed to server shutdown.
-        """
-        if self.stop_event.is_set():
-            return WorkerEvent(
-                "completed",
-                error_category="ServerStopped",
-                duration_ms=_observability.elapsed_ms(started),
-            )
-        return WorkerEvent("timeout", error_category="Timeout")
-
-    @staticmethod
-    def _cancellation_event(exc: PipeReadCancelled, started: float) -> WorkerEvent:
-        """Describe a cancelled read as a bounded worker event.
-
-        Returns
-        -------
-        WorkerEvent
-            A ``timeout`` event when the deadline expired, otherwise a
-            ``completed`` event attributed to server shutdown.
-        """
-        if exc.timed_out:
-            return WorkerEvent("timeout", error_category="ReadTimeout")
-        return WorkerEvent(
-            "completed",
-            error_category="ServerStopped",
-            duration_ms=_observability.elapsed_ms(started),
-        )
-
-    @staticmethod
-    def _pipe_error_category(
-        exc: BaseException,
-    ) -> _observability._NamedPipeErrorCategory:
-        """Map a pywin32 error to a closed-set failure label.
-
-        Returns
-        -------
-        _observability._NamedPipeErrorCategory
-            One of ``"BrokenPipe"``, ``"NoData"``, or ``"PipeError"``. The
-            exception message is never used.
-        """
-        winerror = getattr(exc, "winerror", None)
-        if winerror == ERROR_BROKEN_PIPE:
-            return "BrokenPipe"
-        if winerror == ERROR_NO_DATA:
-            return "NoData"
-        return "PipeError"
 
     def _read_request(self, handle: object, deadline: float) -> bytes | None:
         """Read one size-bounded request from *handle* within *deadline*.

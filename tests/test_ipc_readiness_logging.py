@@ -80,7 +80,7 @@ def test_readiness_probe_logs_connection_close_at_info(
         for item in events
         if item.operation == "ipc.server.connection"
         and item.outcome == "receive_closed"
-        and item.error_category == "ConnectionClosed"
+        and item.error_category == "peer_closed"
     ]
     assert event.correlation_id is None, "Readiness probe must not carry correlation"
 

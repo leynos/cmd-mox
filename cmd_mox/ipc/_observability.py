@@ -61,30 +61,55 @@ type _BackendErrorCategory = typ.Literal[
 _BACKEND_ERROR_CATEGORIES: typ.Final[frozenset[str]] = frozenset(
     typ.get_args(_BackendErrorCategory.__value__)
 )
-type _NamedPipeErrorCategory = typ.Literal[
+
+#: Terminal state of one connection at a transport-neutral boundary. Both the
+#: Unix and named-pipe servers report connections with this closed set, so a
+#: record does not have to be interpreted differently per platform.
+type ConnectionOutcome = typ.Literal[
+    "receive_timeout",
+    "receive_closed",
+    "response_dropped",
+    "read_size_rejected",
+    "rejected",
+]
+
+#: Bounded failure label for a connection outcome.
+#:
+#: ``timeout``, ``peer_closed`` and ``transport_error`` are the vocabulary the
+#: two transports share for a connection's fate. The remaining labels describe
+#: resource refusals that end a connection before it is served, so they are
+#: transport-neutral too. These categories are retained in counter keys, which
+#: is what keeps a Unix connection timeout distinguishable from a peer close.
+type ConnectionErrorCategory = typ.Literal[
+    "timeout",
+    "peer_closed",
+    "transport_error",
+    "MessageTooLargeError",
+    "ClientLimitReached",
+    "ThreadStartFailed",
+    "ServerStopping",
+]
+_CONNECTION_ERROR_CATEGORIES: typ.Final[frozenset[str]] = frozenset(
+    typ.get_args(ConnectionErrorCategory.__value__)
+)
+
+#: Bounded labels the named-pipe worker reports for its own resource
+#: lifecycle. A worker event describes admission and completion, not a
+#: connection's fate, so these stay separate from the connection vocabulary.
+type _NamedPipeLifecycleCategory = typ.Literal[
     "ClientLimitReached",
     "ThreadStartFailed",
     "ServerStopping",
     "PipeMessageTooLargeError",
-    "BrokenPipe",
-    "NoData",
-    "PipeError",
-    "ReadTimeout",
-    "Timeout",
     "ServerStopped",
 ]
-type _UnixConnectionErrorCategory = typ.Literal[
-    "MessageTooLargeError",
-    "ClientLimitReached",
-    "ThreadStartFailed",
-]
-_UNIX_CONNECTION_ERROR_CATEGORIES: typ.Final[frozenset[str]] = frozenset(
-    typ.get_args(_UnixConnectionErrorCategory.__value__)
+_NAMED_PIPE_LIFECYCLE_CATEGORIES: typ.Final[frozenset[str]] = frozenset(
+    typ.get_args(_NamedPipeLifecycleCategory.__value__)
 )
 _COUNTER_ERROR_CATEGORIES: typ.Final[frozenset[str]] = (
     _BACKEND_ERROR_CATEGORIES
-    | frozenset(typ.get_args(_NamedPipeErrorCategory.__value__))
-    | _UNIX_CONNECTION_ERROR_CATEGORIES
+    | _CONNECTION_ERROR_CATEGORIES
+    | _NAMED_PIPE_LIFECYCLE_CATEGORIES
 )
 
 

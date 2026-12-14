@@ -218,7 +218,9 @@ def test_named_pipe_handler_uses_shared_helpers(
 
     monkeypatch.setattr("cmd_mox.ipc.named_pipe.read_pipe_message", fake_read)
     monkeypatch.setattr(state, "_deliver_reply", fake_deliver)
-    monkeypatch.setattr("cmd_mox.ipc.named_pipe._request_pipeline", fake_process)
+    monkeypatch.setattr(
+        "cmd_mox.ipc._named_pipe_serving._request_pipeline", fake_process
+    )
 
     state._handle_client(handle)
 

@@ -35,6 +35,7 @@ from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import]
 from cmd_mox.unittests._named_pipe_test_helpers import (
     _assert_bounded,
     _clocked_wait,
+    _connection_events,
     _run_worker,
     _worker_events,
 )
@@ -230,11 +231,14 @@ def test_blocked_client_read_times_out_and_cleans_up(
     with _observability.capture_events() as events:
         slot = _run_worker(state, handle)
 
-    timed_out = _worker_events(events, "timeout")
-    assert len(timed_out) == 1, "the timeout was not reported"
-    assert timed_out[0].error_category == "ReadTimeout", "wrong timeout category"
-    assert timed_out[0].message_size is None, "timeout must not report a size"
-    _assert_bounded(timed_out[0])
+    [timed_out] = _connection_events(events)
+    assert (timed_out.outcome, timed_out.error_category) == (
+        "receive_timeout",
+        "timeout",
+    ), "wrong timeout category"
+    assert timed_out.message_size is None, "timeout must not report a size"
+    [completed] = _worker_events(events, "completed")
+    _assert_bounded(completed)
     assert file_fake.cancelled == [handle], "the blocked read was not cancelled"
     assert pipe_fake.disconnected == [handle], "handle was not disconnected"
     assert handle in file_fake.closed, "handle was not closed"
@@ -260,7 +264,7 @@ def test_shutdown_cancelled_read_is_reported_as_a_stopped_worker(
     completed = _worker_events(events, "completed")
     assert len(completed) == 1, "shutdown cancellation was not reported"
     assert completed[0].error_category == "ServerStopped", "wrong category"
-    assert not _worker_events(events, "timeout"), "shutdown reported as a timeout"
+    assert not _connection_events(events), "shutdown reported as a connection fate"
     assert slot.released, "permit was not released"
 
 

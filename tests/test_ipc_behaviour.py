@@ -609,7 +609,7 @@ def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() ->
                     sum(
                         event.operation == "ipc.server.connection"
                         and event.outcome == "response_dropped"
-                        and event.error_category == "TimeoutError"
+                        and event.error_category == "timeout"
                         for event in events
                     )
                     == 2

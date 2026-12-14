@@ -11,6 +11,7 @@ from __future__ import annotations
 import time
 import typing as typ
 
+from cmd_mox.ipc._connection_events import CONNECTION_OPERATION
 from cmd_mox.ipc._named_pipe_limits import (
     WORKER_OPERATION,
     ClientSlot,
@@ -47,6 +48,28 @@ def _worker_events(
         event
         for event in events
         if event.operation == WORKER_OPERATION and event.outcome == outcome
+    ]
+
+
+def _connection_events(
+    events: cabc.Sequence[_observability.IPCEvent],
+    outcome: str | None = None,
+) -> list[_observability.IPCEvent]:
+    """Return captured connection events, optionally filtered by *outcome*.
+
+    Connection events use the transport-neutral vocabulary both servers share,
+    so a named-pipe assertion here can be compared directly with the Unix one.
+
+    Returns
+    -------
+    list[cmd_mox.ipc._observability.IPCEvent]
+        The matching events, in emission order.
+    """
+    return [
+        event
+        for event in events
+        if event.operation == CONNECTION_OPERATION
+        and (outcome is None or event.outcome == outcome)
     ]
 
 

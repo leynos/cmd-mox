@@ -50,16 +50,16 @@ _EXPECTED_NAMED_PIPE_ERROR_CATEGORIES = frozenset({
     "ThreadStartFailed",
     "ServerStopping",
     "PipeMessageTooLargeError",
-    "BrokenPipe",
-    "NoData",
-    "PipeError",
-    "ReadTimeout",
     "ServerStopped",
 })
-_EXPECTED_UNIX_CONNECTION_ERROR_CATEGORIES = frozenset({
+_EXPECTED_SHARED_CONNECTION_ERROR_CATEGORIES = frozenset({
+    "timeout",
+    "peer_closed",
+    "transport_error",
     "MessageTooLargeError",
     "ClientLimitReached",
     "ThreadStartFailed",
+    "ServerStopping",
 })
 
 
@@ -293,9 +293,9 @@ def test_counter_key_preserves_fixed_named_pipe_error_categories() -> None:
         _observability.reset_counters()
 
 
-def test_counter_key_preserves_fixed_unix_connection_error_categories() -> None:
-    """Keep closed Unix size and admission labels available for diagnosis."""
-    categories = _EXPECTED_UNIX_CONNECTION_ERROR_CATEGORIES
+def test_counter_key_preserves_shared_connection_error_categories() -> None:
+    """Keep the shared connection categories countable on both transports."""
+    categories = _EXPECTED_SHARED_CONNECTION_ERROR_CATEGORIES
     _observability.reset_counters()
     try:
         for error_category in categories:
@@ -313,7 +313,7 @@ def test_counter_key_preserves_fixed_unix_connection_error_categories() -> None:
         }
 
         assert counter_categories == categories, (
-            "Fixed Unix connection categories must remain separate counters"
+            "Shared connection categories must remain separate counters"
         )
     finally:
         _observability.reset_counters()
