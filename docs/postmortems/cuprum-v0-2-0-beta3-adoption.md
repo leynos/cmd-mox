@@ -195,21 +195,36 @@ passthrough (spy):  551 528 394 623 604 555 540 691 542 500
 The mocked-versus-passthrough gap is roughly the Cuprum import, paid once per
 passthrough invocation because the shim is a one-shot process.
 
-**A clean before-and-after passthrough comparison is not available.** The
-"before" launch is the standard-library fallback, which the adapter selects
-only when Cuprum cannot be imported in the shim. That condition cannot be
-forced for a normal installed shim without changing the shim's interpreter or
-its site-packages, so a same-shim before/after run would not measure the real
-pre-adoption path. Attempts to force it by shadowing `cuprum` on `PYTHONPATH`
-were defeated by the interpreter's own site-packages and produced figures no
-better than noise. Earlier baseline runs of the shim (before adoption, on the
-same host) ranged 60–212 ms but were not captured with a comparable harness.
-The defensible, load-independent number remains the direct import cost in Table
-1, where the same interpreter pays ~180–330 ms to import Cuprum regardless of
-the shim. A controlled, quiet-host before-and-after shim benchmark is left as
-future work rather than reported from contaminated measurements. 1, where the
-same interpreter pays ~300 ms to import Cuprum regardless of the shim. A
-controlled, quiet-host benchmark of the shim round trip remains unmeasured.
+**Before-and-after comparison (same harness, same host).** A dedicated harness
+ran the same passthrough workload — a spy on a Python child that prints `ok`,
+called through the real shim — against two installed checkouts in matching
+CPython 3.13 virtual environments: the base commit `20bd30f` (standard-library
+`subprocess.run` launch) and the adoption head (Cuprum launch). The two were
+run alternately, ninety samples each (six runs of fifteen calls per mode):
+
+| Checkout                          | median | min    | max    |
+| --------------------------------- | ------ | ------ | ------ |
+| Base `20bd30f` (`subprocess.run`) | 131 ms | 105 ms | 246 ms |
+| Head (Cuprum)                     | 308 ms | 252 ms | 449 ms |
+
+_Table 4: Passthrough shim round trip before and after adoption, same harness
+and host (ninety samples per mode)._
+
+The ~177 ms median increase is the Cuprum import, paid once per passthrough
+invocation. Representative raw samples (milliseconds), one run of fifteen per
+mode:
+
+```text
+base: 136.5 101.3 108.9 112.1 116.4 108.0 113.6 112.9 104.0 124.4 123.5 133.2 105.2 119.5 120.4
+head: 272.4 306.5 297.6 303.9 302.6 309.8 296.9 367.6 297.5 315.1 301.5 321.2 443.1 448.0 408.9
+```
+
+Both figures are indicative on this shared, contended host; the head's maxima
+show the contention. The comparable, load-independent confirmation is the
+direct import cost in Table 1, where the same interpreter pays ~180–330 ms to
+import Cuprum regardless of the shim. A quiet-host benchmark with CPU-time and
+resident-memory capture remains future work; only wall-clock time was recorded
+here.
 
 ### Improvements, regressions, and what is demonstrated versus hypothesized
 

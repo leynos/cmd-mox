@@ -187,6 +187,28 @@ Cuprum does not change them. Classification: **Retained**, excluded by scope.
 Writes symlinks and `.cmd` text. No process launch. Classification:
 **Retained**.
 
+### Requirements per site
+
+Each relevant execution site and the requirements it must preserve, classified
+as above. "Adapted" means the site runs through the Cuprum adapter; "retained"
+means the standard library is deliberately kept.
+
+| Site                                                                                                                                        | Resolution                                                                         | Args / env / cwd                                                         | Streams                                      | Timeout / cleanup                                                                                       | Errors                                                                     | Observability / platform         | Class                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | -------------------------------- | ------------------------------- |
+| Passthrough launch (`shim.py` → `execute_command` → `_cuprum_execution`)                                                                    | absolute path from merged `PATH`, shim dir removed; `CMOX_REAL_COMMAND_*` override | argv verbatim; `PATH`+invocation+expectation env merged; no `cwd` change | text capture of stdout/stderr; stdin as text | controller-supplied timeout; `INHERIT` session; descendants not reaped; import excluded from IPC budget | 127/126/124/126-generic; never a traceback; fallback timeout mapped to 124 | shim IPC events; POSIX + Windows | **Adapted**                     |
+| `CommandRunner`                                                                                                                             | none (bookkeeping)                                                                 | none                                                                     | none                                         | holds the 30 s timeout                                                                                  | none                                                                       | none                             | **Retained**                    |
+| `PassthroughCoordinator`                                                                                                                    | none                                                                               | none                                                                     | none                                         | per-request timing                                                                                      | none                                                                       | duration recorded                | **Retained**                    |
+| `cmd_mox/ipc/*`                                                                                                                             | none (transport)                                                                   | n/a                                                                      | byte stream over socket / named pipe         | transport deadlines                                                                                     | transport errors                                                           | shim IPC events; POSIX + Windows | **Retained** (excluded)         |
+| `shimgen.py`                                                                                                                                | none (writes links/`.cmd`)                                                         | n/a                                                                      | n/a                                          | n/a                                                                                                     | collision errors                                                           | `.cmd` on Windows                | **Retained**                    |
+| `examples/test_*.py`                                                                                                                        | reader's `shutil.which`                                                            | reader's argv/env                                                        | reader's capture                             | reader's timeout                                                                                        | `CalledProcessError`                                                       | reader's                         | **Retained**                    |
+| `tests/steps/*`, `tests/helpers/*`                                                                                                          | prepared command path                                                              | test harness                                                             | capture                                      | harness timeout (`RUN_TIMEOUT_SECONDS`)                                                                 | harness                                                                    | test-only                        | **Retained** (deferred to #440) |
+| Real-process tests (`test_shim_timeout`, `test_shim_stdin_timeout`, `test_ipc_behaviour`, `test_shim_startup`, process-boundary unit tests) | test-created paths                                                                 | test env                                                                 | capture                                      | real OS deadlines                                                                                       | real OS errors                                                             | operating-system boundary        | **Retained**                    |
+| `tests/helpers/release_workflow.py`                                                                                                         | Bash                                                                               | workflow env                                                             | capture                                      | 30 s                                                                                                    | exit status                                                                | CI                               | **Retained** (out of scope)     |
+| `scripts/uv_gate.py`                                                                                                                        | stdlib only, Python 3.9+                                                           | pre-venv env                                                             | capture                                      | its own                                                                                                 | its own                                                                    | stdlib tooling                   | **Retained** (excluded)         |
+
+_Table 2: Command-execution sites with their preserved requirements and
+classification._
+
 ## Development and example execution surface
 
 ### Examples: `examples/test_*.py`
@@ -249,11 +271,21 @@ covers:
 - a Cuprum pipeline in which one stage is a CmdMox shim;
 - a passthrough spy whose real command runs through the Cuprum adapter while
   CmdMox records the invocation;
-- the failure translations (`127`, `126`, `124`) driven through the adapter.
+- a real passthrough that must report its result under a tight
+  `CMOX_IPC_TIMEOUT`, proving the import cost is excluded from the IPC budget.
 
 These tests are independent of the shim's own launch path: they use Cuprum to
 call into CmdMox, which is the opposite direction from the adapter and does not
 assume that both use Cuprum internally.
+
+The failure translations (`127` not found, `126` not executable or launch
+failure, `124` timeout) are covered by the adapter unit tests in
+`cmd_mox/unittests/test_cuprum_execution.py`
+(`test_run_command_raises_file_not_found`, `..._permission_error`,
+`..._timeout_error`) and by `cmd_mox/unittests/test_command_runner.py`
+(`test_execute_command_translates_adapter_failures`,
+`test_execute_command_maps_fallback_timeout_to_124`), not by the composition
+tests above.
 
 ## Capability gaps
 
@@ -291,8 +323,11 @@ for the postmortem's upstream recommendations; none blocks the migrated path.
 - Everything that is bookkeeping, transport, generation, a reader-facing
   example, or an independent operating-system test: **Retained**, each with the
   reason above.
-- No production execution site remains on `subprocess` except the adapter's
-  own translation surface, which delegates the launch to Cuprum.
+- No production execution site remains on `subprocess` except the adapter
+  itself: it delegates the launch to Cuprum when Cuprum is importable, and to
+  an equivalent `subprocess.run` fallback when it is not (a system Python
+  outside the virtual environment). `command_runner.py` retains a `subprocess`
+  import only to catch `subprocess.TimeoutExpired` for that fallback.
 
 The upstream findings gathered while reaching this decision, including the
 process-group evidence and the import-cost measurement, are carried into
