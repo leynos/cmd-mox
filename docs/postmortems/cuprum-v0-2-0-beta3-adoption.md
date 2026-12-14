@@ -421,6 +421,20 @@ Retained technical debt and limitations:
 - Windows passthrough uses `INHERIT` unchanged and is exercised by the existing
   Windows smoke target in CI, but was not measured for latency on this Linux
   host.
+- **Pre-existing IPC-budget limit, not introduced here.** The shim's IPC budget
+  defaults to 5 s (`CMOX_IPC_TIMEOUT`) while the passthrough child timeout is
+  30 s, and the child's execution time is charged to that budget. A passthrough
+  child that runs longer than the IPC budget therefore prints its output but
+  cannot report the result, and the shim exits with an IPC error. This
+  reproduces identically at the base commit `20bd30f`, so it is a property of
+  the existing shim, not of the Cuprum adoption; the issue's timeout criterion
+  is about the child's exit status (124 with its message), which the child
+  still produces. It is out of scope for this adoption — IPC transport is
+  excluded by the issue (#409, #410, #411) — and is tracked separately at
+  [cmd-mox#529](https://github.com/leynos/cmd-mox/issues/529). The adoption's
+  deadline-extension fix (excluding the import cost) narrows but does not
+  eliminate this mismatch; resolving it fully means deriving the report budget
+  from the child timeout, which that issue covers.
 
 ## Reproducing the measurements
 
