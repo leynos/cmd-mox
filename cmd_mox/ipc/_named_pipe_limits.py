@@ -80,22 +80,6 @@ def emit_worker_event(event: WorkerEvent) -> None:
     )
 
 
-class PipeReadCancelled(Exception):  # ruff: ignore[error-suffix-on-exception-name] - names an internal control-flow signal, not a user-facing error
-    """Internal signal that a pending overlapped read was cancelled.
-
-    Attributes
-    ----------
-    timed_out:
-        ``True`` when the per-client read deadline expired, ``False`` when
-        server shutdown cancelled the read.
-    """
-
-    def __init__(self, *, timed_out: bool) -> None:
-        """Record whether the read deadline rather than shutdown cancelled it."""
-        super().__init__("named pipe read cancelled")
-        self.timed_out = timed_out
-
-
 def join_threads_before(
     threads: cabc.Iterable[threading.Thread],
     deadline: float,
@@ -132,7 +116,6 @@ __all__ = [
     "MAX_ACTIVE_CLIENTS",
     "WORKER_OPERATION",
     "ClientSlot",
-    "PipeReadCancelled",
     "WorkerEvent",
     "WorkerOutcome",
     "acquire_client_slot",

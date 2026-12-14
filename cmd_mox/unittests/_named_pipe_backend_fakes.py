@@ -20,8 +20,6 @@ from cmd_mox.ipc.windows import (
     NamedPipeCreateSpec,
     PipeFileOpenSpec,
     PyWinErrorProtocol,
-    PyWinTypesProtocol,
-    Win32FileProtocol,
 )
 
 from ._win32_fakes import (
@@ -93,26 +91,6 @@ class FakeNamedPipeBackend(NamedPipeBackend):
         self.GENERIC_READ = FakeWin32File.GENERIC_READ
         self.GENERIC_WRITE = FakeWin32File.GENERIC_WRITE
         self.OPEN_EXISTING = FakeWin32File.OPEN_EXISTING
-
-    @property
-    @typ.override
-    def win32file(self) -> Win32FileProtocol:
-        """The ``win32file`` view the transport hands to its shared helpers.
-
-        The fakes model the whole overlapped-I/O surface, while the helper
-        protocol declares only the synchronous subset those helpers call.
-        Returning the concrete fake as that narrower view keeps the port
-        honest without splitting the fake into two objects. The fake serves
-        both read forms: ``ReadFile(handle, chunk_size)`` for this synchronous
-        view and ``ReadFile(handle, buffer, overlapped)`` for the backend.
-        """
-        return typ.cast("Win32FileProtocol", self._file_fake)
-
-    @property
-    @typ.override
-    def pywintypes(self) -> PyWinTypesProtocol:
-        """The ``pywintypes`` view the transport hands to its shared helpers."""
-        return typ.cast("PyWinTypesProtocol", self._pywintypes_fake)
 
     @typ.override
     def create_event(self) -> object:
@@ -344,6 +322,54 @@ class FakeNamedPipeBackend(NamedPipeBackend):
             spec.flags_and_attributes,
             spec.template_file,
         )
+
+    @typ.override
+    def open_pipe(self, name: str) -> object:
+        """Open a scripted client handle for *name*.
+
+        The fake performs the same two calls the adapter does, so a test can
+        assert the exact open arguments and the message-mode change without a
+        real pipe.
+
+        Parameters
+        ----------
+        name:
+            The pipe name the client is opening.
+
+        Returns
+        -------
+        object
+            The scripted handle, or the scripted error is raised.
+        """
+        handle = self._file_fake.CreateFile(
+            name,
+            self.GENERIC_READ | self.GENERIC_WRITE,
+            0,
+            None,
+            self.OPEN_EXISTING,
+            self.FILE_FLAG_OVERLAPPED,
+            None,
+        )
+        self.pipe.SetNamedPipeHandleState(
+            handle,
+            self.PIPE_READMODE_MESSAGE,
+            None,
+            None,
+        )
+        return handle
+
+    @typ.override
+    def wait_named_pipe(self, name: str, timeout_ms: int) -> None:
+        """Record a scripted availability wait.
+
+        Parameters
+        ----------
+        name:
+            The pipe name the client waited on.
+        timeout_ms:
+            Milliseconds the client was willing to wait.
+        """
+        self.pipe.WaitNamedPipe(name, timeout_ms)
 
     @typ.override
     def close_handle(self, handle: object) -> None:

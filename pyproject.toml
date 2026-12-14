@@ -461,9 +461,6 @@ reason = "Both public validators state a fixed contract and delegate their whole
 members = ["cmd_mox/verifiers.py", "cmd_mox/_diagnostic_format.py"]
 reason = "nose matches the import prelude the two modules must share: __future__ annotations, the collections.abc and typing aliases, defaultdict and indent, plus the private formatting names verifiers imports from _diagnostic_format. An import statement has no behaviour to share, and there is nowhere else to put it that does not move the dependency into a third module. Both fragments are reported unnamed, so the keys are path-only and also cover any future family contained entirely within these two files."
 [[tool.duplication_gate.allow]]
-members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/_named_pipe_reply.py"]
-reason = "The adapter from wait_with_budget to each transport is intentionally parallel: the request read raises PipeReadCancelled with a timed_out flag, while reply delivery cancels the overlapped write and raises TimeoutError. Extracting it would need injected cancel and error-factory callbacks that obscure both outcomes; the shared wait, recheck, and finite-cap policy already lives in deadline.wait_with_budget."
-[[tool.duplication_gate.allow]]
 members = ["cmd_mox/ipc/named_pipe.py", "cmd_mox/ipc/server.py"]
 reason = "Both callback transports must import the same four symbols from _server_core: IPCHandlers, _BaseIPCServer, _CallbackServerBase, and _request_pipeline. The matching text is a dictated import prelude, not duplicated logic, and moving it into a third module would only restate the imports both transports already require. The keys are path-only because nose reports the fragment unnamed."
 [[tool.duplication_gate.allow]]
@@ -472,6 +469,12 @@ reason = "Both modules declare independent TYPE_CHECKING-only import blocks; sha
 [[tool.duplication_gate.allow]]
 members = ["cmd_mox/test_doubles.py", "cmd_mox/record/session.py"]
 reason = "nose matches the typing-only import prelude both modules share: __future__ annotations, the collections.abc and typing aliases, and private names imported only for annotations. An import block has no behaviour to share, and moving it to a third module would add indirection without removing a dependency. Both fragments are reported unnamed, so the keys are path-only and also cover any future family contained entirely within these two files."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/ipc/_named_pipe_reply.py", "cmd_mox/ipc/client.py"]
+reason = "The matched fragment is the import prelude both endpoints share: the OverlappedCancelled, PipeIoSession, read_overlapped_chunk, and write_overlapped_message names from cmd_mox.ipc._overlapped_io. An import statement has no behaviour to share, and moving it to a third module would only restate the dependency both endpoints already require. The keys are path-only because nose reports the fragment unnamed."
+[[tool.duplication_gate.allow]]
+unit = "cmd_mox/ipc/_overlapped_io.py"
+reason = "One identical line appears twice in one module: session.require_budget(deadline). Each call guards a different resource immediately after it allocates - run_overlapped refuses before creating the overlapped structure and its event, read_overlapped_chunk refuses before allocating the read buffer, because a buffer pinned for an already-refused read is wasted. The shared line is the shape of a guard, not a behaviour; folding it into a helper would move the allocate-or-not decision behind another indirection. nose reports the fragment unnamed, so the keys are path-only and also cover any future single-line repetition wholly inside this module."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"

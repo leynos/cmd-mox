@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import threading
 import time
 import typing as typ
 
@@ -28,6 +29,7 @@ from cmd_mox.ipc import (
     invoke_server,
     report_passthrough_result,
 )
+from cmd_mox.ipc.windows import derive_pipe_name
 from tests.helpers.ipc_dispatch import dispatch_events
 
 if typ.TYPE_CHECKING:
@@ -310,3 +312,74 @@ def test_named_pipe_server_round_trips_a_large_reply(
 
     assert handled == ["large"], "the handler did not serve the request"
     assert response.stdout == payload, "the large reply was truncated or altered"
+
+
+def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadline(  # ruff: ignore[too-many-locals] - each local names one distinct artefact of the concurrent exchange
+    tmp_path: pathlib.Path,
+) -> None:
+    """A client that sends a request but never reads cannot pin a worker.
+
+    The reply write and its peer-close probe are bounded by the reply deadline
+    and the shutdown event, so a peer that stops reading must not hold the
+    worker, the client slot, or ``stop()`` indefinitely. This drives a raw
+    handle rather than the repository client, because the repository client
+    always reads its reply.
+    """
+    pytest.importorskip("pywintypes")
+    win32file = pytest.importorskip("win32file")
+    win32pipe = pytest.importorskip("win32pipe")
+
+    socket_path = tmp_path / "ipc.sock"
+    entered = threading.Event()
+    reply = "z" * (256 * 1024)
+    released: list[str] = []
+
+    def handler(invocation: Invocation) -> Response:
+        """Signal that the request was dispatched, then answer with a big reply."""
+        released.append(invocation.command)
+        entered.set()
+        return Response(stdout=reply)
+
+    server = NamedPipeServer(
+        socket_path,
+        timeout=0.5,
+        handlers=IPCHandlers(handler=handler),
+    )
+    pipe_name = derive_pipe_name(socket_path)
+    server.start()
+
+    def reader() -> None:
+        """Send a request and then never read the reply."""
+        handle = win32file.CreateFile(
+            pipe_name,
+            win32file.GENERIC_READ | win32file.GENERIC_WRITE,
+            0,
+            None,
+            win32file.OPEN_EXISTING,
+            0,
+            None,
+        )
+        try:
+            win32pipe.SetNamedPipeHandleState(
+                handle, win32pipe.PIPE_READMODE_MESSAGE, None, None
+            )
+            win32file.WriteFile(handle, b'{"kind": "invocation"}')
+            entered.wait(5.0)
+        finally:
+            win32file.CloseHandle(handle)
+
+    peer = threading.Thread(target=reader, daemon=True)
+    peer.start()
+    try:
+        assert entered.wait(5.0), "the request never reached the handler"
+        started = time.monotonic()
+        server.stop()
+        elapsed = time.monotonic() - started
+    finally:
+        peer.join(5.0)
+        server.stop()
+
+    assert released == ["cmd"], "the handler did not run"
+    # ``stop()`` waits at most ``timeout`` for the workers; the reply deadline
+    # and the shutdown event are what bound the worker stuck writing to the peer.
+    assert elapsed < 5.0, "stop() waited past its bound for a non-reading peer"

@@ -8,8 +8,12 @@ from __future__ import annotations
 
 import threading
 import time
+import typing as typ
 
 import pytest
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 from cmd_mox.ipc import _observability, named_pipe
 from cmd_mox.ipc.windows import PipeMessageTooLargeError
@@ -134,23 +138,22 @@ def test_oversized_read_is_rejected_without_dispatch(
 def test_read_request_forwards_handle_backend_and_bounds(
     patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The shared reader receives its handle, backend views, and bounds."""
+    """The shared reader receives its handle, chunk reader, error type, and bounds."""
     patch_win32()
     state = build_state()
     handle = object()
     deadline = time.monotonic() + 5.0
-    calls: list[tuple[object, object, object, named_pipe.PipeReadOptions]] = []
+    calls: list[tuple[object, object, named_pipe.PipeReadOptions]] = []
     chunks: list[tuple[object, float, int]] = []
 
     def read_message(
-        handle_arg: object,
         *,
-        win32file: object,
-        pywintypes: object,
+        read_chunk: cabc.Callable[[int], tuple[int, bytes]],
+        error: object,
         options: named_pipe.PipeReadOptions,
     ) -> bytes:
         """Record the shared reader's arguments and return raw bytes."""
-        calls.append((handle_arg, win32file, pywintypes, options))
+        calls.append((read_chunk, error, options))
         return b"raw"
 
     def read_chunk(
@@ -165,19 +168,16 @@ def test_read_request_forwards_handle_backend_and_bounds(
 
     assert state._read_request(handle, deadline) == b"raw", "the read result changed"
 
-    [(forwarded, win32file, pywintypes, options)] = calls
-    assert forwarded is handle, "the client handle was not forwarded"
-    assert win32file is state._backend.win32file, "the win32file view was not forwarded"
-    assert pywintypes is state._backend.pywintypes, (
-        "the pywintypes view was not forwarded"
-    )
+    [(reader, error, options)] = calls
+    assert error is state._backend.error, "the backend error type was not forwarded"
     assert options.chunk_size == named_pipe.PIPE_CHUNK_SIZE, "wrong chunk size"
     assert options.max_bytes == named_pipe.MAX_MESSAGE_SIZE, "wrong message bound"
-    reader = options.read_chunk
-    assert reader is not None, "the bounded reader was not supplied"
-    assert reader(8) == (0, b"raw"), "the bounded reader did not reach the transport"
+    chunk_reader = typ.cast("cabc.Callable[[int], tuple[int, bytes]]", reader)
+    assert chunk_reader(8) == (0, b"raw"), (
+        "the chunk reader did not reach the transport"
+    )
     assert chunks == [(handle, deadline, 8)], (
-        "the bounded reader did not share the handle and deadline"
+        "the chunk reader did not share the handle and deadline"
     )
 
 

@@ -1,16 +1,14 @@
 """Unit tests for the Windows IPC client's pipe request helpers.
 
-These tests run on every platform: the pywin32 modules are replaced with
-recording stand-ins, so handle creation, per-phase deadlines, cancellation, and
-exactly-once closing are exercised without native named pipes.
+These tests run on every platform: the client builds a scripted fake backend
+instead of touching native named pipes, so connecting, the overlapped write,
+the chunked reply read, per-phase deadlines, deadline cancellation, and the
+exactly-once handle close are all exercised without a Windows host.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import pathlib
-import types
-import typing as typ
 
 import pytest
 from hypothesis import given
@@ -18,33 +16,21 @@ from hypothesis import strategies as st
 
 from cmd_mox.ipc import client, windows
 from cmd_mox.ipc.client import RetryConfig, _ConnectionContext
-from cmd_mox.ipc.windows import MAX_MESSAGE_SIZE, PIPE_CHUNK_SIZE, PipeReadOptions
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
+from cmd_mox.ipc.windows import ERROR_IO_PENDING
+from cmd_mox.unittests._named_pipe_fakes import (
+    FakeWin32File,
+    FakeWinError,
+    ScriptedRead,
+    ScriptedWrite,
+    closed_pipe_handles,
+)
+from tests.helpers.ipc_windows import (
+    DummyPipeError,
+    build_fake_backend,
+    install_backend,
+)
 
 _TIMEOUT_MESSAGE = "IPC client operation timed out"
-
-
-class _RecordingBlockingRunner:
-    """Run blocking closures synchronously while recording their phases."""
-
-    def __init__(self) -> None:
-        """Start with no recorded phases."""
-        self.deadlines: list[float] = []
-        self.cancels: list[cabc.Callable[[], None]] = []
-
-    def __call__(
-        self,
-        func: cabc.Callable[[], object],
-        *,
-        deadline: float,
-        cancel: cabc.Callable[[], None],
-    ) -> object:
-        """Record the phase, run the closure and return its value."""
-        self.deadlines.append(deadline)
-        self.cancels.append(cancel)
-        return func()
 
 
 class _FakeClock:
@@ -62,377 +48,217 @@ class _FakeClock:
         return left
 
 
-class _BudgetRecordingRunner:
-    """Run blocking closures while advancing a fake clock past each phase."""
-
-    def __init__(self, clock: _FakeClock, advance: float) -> None:
-        """Record the clock and how far each phase advances it."""
-        self.clock = clock
-        self.advance = advance
-        self.budgets: list[float] = []
-
-    def __call__(
-        self,
-        func: cabc.Callable[[], object],
-        *,
-        deadline: float,
-        cancel: cabc.Callable[[], None],
-    ) -> object:
-        """Record the budget the phase sees, advance the clock, then run it."""
-        time_left = self.clock.remaining(deadline)
-        self.budgets.append(time_left)
-        self.clock.now += self.advance
-        return func()
-
-
-@dataclasses.dataclass(slots=True)
-class _SendPipeSpy:
-    """Recorded artefacts of one ``_send_pipe_request`` call."""
-
-    handle: object
-    connects: list[tuple[str, object, float]]
-    writes: list[tuple[object, bytes, object]]
-    reads: list[tuple[object, object, object, PipeReadOptions]]
-    closes: list[object]
-
-
-def _bind_send_pipe_request(
-    monkeypatch: pytest.MonkeyPatch,
-) -> _SendPipeSpy:
-    """Install recording doubles for one ``_send_pipe_request`` call."""
-    spy = _SendPipeSpy(handle=object(), connects=[], writes=[], reads=[], closes=[])
-
-    def connect(pipe_name: str, context: object, *, deadline: float) -> object:
-        """Record the connection arguments and return the shared handle."""
-        spy.connects.append((pipe_name, context, deadline))
-        return spy.handle
-
-    def write(h: object, payload: bytes, *, win32file: object) -> None:
-        """Record the write arguments."""
-        spy.writes.append((h, payload, win32file))
-
-    def read(
-        h: object, *, win32file: object, pywintypes: object, options: PipeReadOptions
-    ) -> bytes:
-        """Record the read arguments and return a fixed reply."""
-        spy.reads.append((h, win32file, pywintypes, options))
-        return b"reply"
-
-    monkeypatch.setattr(client, "pywintypes", types.SimpleNamespace(error=RuntimeError))
-    monkeypatch.setattr(client, "derive_pipe_name", lambda _path: "hashed-pipe")
-    monkeypatch.setattr(client, "_connect_pipe_with_retries", connect)
-    monkeypatch.setattr(client, "write_pipe_payload", write)
-    monkeypatch.setattr(client, "read_pipe_message", read)
-    monkeypatch.setattr(
-        client,
-        "win32file",
-        types.SimpleNamespace(CloseHandle=spy.closes.append),
+def _context(
+    *, timeout: float = 1.0, attempts: int = 1, deadline: float | None = None
+) -> _ConnectionContext:
+    """Build a connection context for one pipe request."""
+    return _ConnectionContext(
+        timeout=timeout,
+        retry_config=RetryConfig(attempts=attempts, backoff=0.0, jitter=0.0),
+        deadline=deadline,
     )
-    return spy
 
 
-@pytest.fixture
-def send_pipe_spy(monkeypatch: pytest.MonkeyPatch) -> _SendPipeSpy:
-    """Install the recording transport doubles and return their spy."""
-    return _bind_send_pipe_request(monkeypatch)
-
-
-def test_send_pipe_request_shares_one_deadline_across_every_phase(
-    send_pipe_spy: _SendPipeSpy,
+def test_send_pipe_request_writes_then_reads_and_closes_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Connect, write and read draw down a single computed deadline."""
-    runner = _RecordingBlockingRunner()
-    computed: list[float] = []
+    """The request is written whole, the reply read, and the handle closed once."""
+    handle = object()
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite()],
+        reads=[
+            ScriptedRead(data=b"reply", status=0),
+            ScriptedRead(error=FakeWinError(windows.ERROR_BROKEN_PIPE)),
+        ],
+    )
+    install_backend(monkeypatch, build_fake_backend(win32file=file_fake))
 
-    def compute(timeout: float) -> float:
-        """Record the timeout and return one fixed deadline."""
-        computed.append(timeout)
-        return 101.0
-
-    monkeypatch.setattr(client, "_run_blocking_io", runner)
-    monkeypatch.setattr(client, "compute_deadline", compute)
-    context = _ConnectionContext(timeout=2.0, retry_config=RetryConfig())
-
-    result = client._send_pipe_request(pathlib.Path("socket"), b"payload", context)
+    result = client._send_pipe_request(pathlib.Path("socket"), b"payload", _context())
 
     assert result == b"reply", "the pipe reply was not returned"
-    assert computed == [2.0], "the deadline was not computed exactly once"
-    assert runner.deadlines == [101.0, 101.0], (
-        "the write and read phases did not share the computed deadline"
-    )
-    assert send_pipe_spy.connects == [("hashed-pipe", context, 101.0)], (
-        "the connection did not use the hashed pipe name and shared deadline"
-    )
-    assert send_pipe_spy.writes == [
-        (send_pipe_spy.handle, b"payload", client.win32file)
-    ], "the write did not forward the handle, payload and Win32 module"
-    assert len(send_pipe_spy.reads) == 1, "the read phase did not run exactly once"
-    assert send_pipe_spy.reads[0][:3] == (
-        send_pipe_spy.handle,
-        client.win32file,
-        client.pywintypes,
-    ), "the read did not use the connected handle and Win32 modules"
-    options = send_pipe_spy.reads[0][3]
-    assert options.chunk_size == PIPE_CHUNK_SIZE, "the read chunk size changed"
-    assert options.max_bytes == MAX_MESSAGE_SIZE, "the read size limit changed"
-    assert send_pipe_spy.closes == [send_pipe_spy.handle], (
-        "the pipe handle was not closed exactly once"
+    assert [(h, payload) for h, payload, _ in file_fake.overlapped_writes] == [
+        (handle, b"payload")
+    ], "the request did not reach the overlapped write whole"
+    assert not file_fake.flushes, "the client flushed rather than relying on the read"
+    assert closed_pipe_handles(file_fake) == [handle], (
+        "the handle was not closed exactly once"
     )
 
 
-def test_send_pipe_request_spends_one_budget_across_write_and_read(
-    send_pipe_spy: _SendPipeSpy,
+def test_send_pipe_request_reads_a_multi_chunk_reply(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each later phase sees less of the shared budget than the one before."""
-    clock = _FakeClock()
-    runner = _BudgetRecordingRunner(clock, advance=0.4)
-    monkeypatch.setattr(client, "_run_blocking_io", runner)
-    monkeypatch.setattr(client, "compute_deadline", lambda _timeout: 1.0)
-    monkeypatch.setattr(client, "remaining", clock.remaining)
+    """A reply spanning chunks is concatenated until the terminal status.
 
-    client._send_pipe_request(
-        pathlib.Path("socket"),
-        b"payload",
-        _ConnectionContext(timeout=1.0, retry_config=RetryConfig()),
+    ``ERROR_MORE_DATA`` means the read buffer filled completely, so the
+    continuation chunk is exactly one chunk long; only the terminal chunk may
+    be shorter. The test therefore sizes the first chunk to the read buffer.
+    """
+    handle = object()
+    first_chunk = b"a" * windows.PIPE_CHUNK_SIZE
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite()],
+        reads=[
+            ScriptedRead(data=first_chunk, more=True),
+            ScriptedRead(data=b"second", status=0),
+        ],
     )
+    install_backend(monkeypatch, build_fake_backend(win32file=file_fake))
 
-    assert runner.budgets == [pytest.approx(1.0), pytest.approx(0.6)], (
-        "the write and read phases did not draw down one shared budget"
-    )
+    result = client._send_pipe_request(pathlib.Path("socket"), b"q", _context())
+
+    assert result == first_chunk + b"second", "the reply chunks were not concatenated"
+    assert file_fake.read_calls == 2, "the reader stopped before the final chunk"
 
 
-def test_send_pipe_request_stops_when_the_shared_budget_is_spent(
-    send_pipe_spy: _SendPipeSpy,
+def test_send_pipe_request_times_out_and_closes_when_the_read_stalls(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A budget spent by the write phase prevents the reply read entirely."""
+    """A stalled reply read is cancelled at the deadline and the handle closed."""
+    handle = object()
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite()],
+        reads=[ScriptedRead(status=ERROR_IO_PENDING)],
+    )
+    backend = build_fake_backend(win32file=file_fake)
+    install_backend(monkeypatch, backend)
+
     clock = _FakeClock()
-    runner = _BudgetRecordingRunner(clock, advance=1.5)
-    monkeypatch.setattr(client, "_run_blocking_io", runner)
-    monkeypatch.setattr(client, "compute_deadline", lambda _timeout: 1.0)
+    base = client.compute_deadline
+
+    def budget_aware_wait(_handles: object, wait_ms: int) -> int:
+        """Advance the clock by the wait, then report a timeout."""
+        clock.now += wait_ms / 1000
+        return backend.WAIT_TIMEOUT
+
+    monkeypatch.setattr(backend, "wait", budget_aware_wait)
+    monkeypatch.setattr(client, "compute_deadline", lambda timeout, **_k: base(timeout))
     monkeypatch.setattr(client, "remaining", clock.remaining)
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(TimeoutError) as excinfo:
         client._send_pipe_request(
             pathlib.Path("socket"),
             b"payload",
-            _ConnectionContext(timeout=1.0, retry_config=RetryConfig()),
+            _context(timeout=0.05),
         )
 
-    assert send_pipe_spy.writes, "the write phase did not run"
-    assert not send_pipe_spy.reads, "the expired budget still read the reply"
-    assert send_pipe_spy.closes == [send_pipe_spy.handle], (
-        "the handle was not closed after the expiry"
+    assert str(excinfo.value) == _TIMEOUT_MESSAGE, "the timeout message changed"
+    assert file_fake.cancelled == [handle], "the stalled read was not cancelled"
+    assert closed_pipe_handles(file_fake) == [handle], (
+        "the handle was not closed after the timeout"
     )
 
 
-@pytest.mark.parametrize("deadline", [42.0, 0.0], ids=["future", "zero"])
 def test_send_pipe_request_reuses_the_context_deadline_verbatim(
-    send_pipe_spy: _SendPipeSpy,
     monkeypatch: pytest.MonkeyPatch,
-    deadline: float,
 ) -> None:
-    """A supplied deadline is never recomputed, even when it reads as zero."""
-    runner = _RecordingBlockingRunner()
-    computed: list[float] = []
-    monkeypatch.setattr(client, "_run_blocking_io", runner)
-    monkeypatch.setattr(client, "compute_deadline", computed.append)
-    context = _ConnectionContext(
-        timeout=2.0, retry_config=RetryConfig(), deadline=deadline
+    """A supplied future deadline is honoured and never recomputed."""
+    handle = object()
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite()],
+        reads=[ScriptedRead(data=b"reply", status=0)],
+    )
+    install_backend(monkeypatch, build_fake_backend(win32file=file_fake))
+    monkeypatch.setattr(
+        client,
+        "compute_deadline",
+        lambda *_a, **_k: pytest.fail("a supplied deadline was recomputed"),
+    )
+    monkeypatch.setattr(client.time, "monotonic", lambda: 100.0)
+
+    result = client._send_pipe_request(
+        pathlib.Path("socket"), b"payload", _context(deadline=200.0)
     )
 
-    client._send_pipe_request(pathlib.Path("socket"), b"payload", context)
-
-    assert not computed, "a supplied deadline was replaced by a fresh one"
-    assert runner.deadlines == [deadline, deadline], (
-        "the phases did not share the supplied deadline"
-    )
-    assert send_pipe_spy.connects[0][2] == deadline, (
-        "the connection did not use the supplied deadline"
-    )
-
-
-@dataclasses.dataclass(slots=True)
-class _FailingPhaseCase:
-    """One phase failing, with the observables that must still hold."""
-
-    phase: str
-    patch_target: str
-    expected_writes: int
-    expected_phases: int
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(
-            _FailingPhaseCase("write", "write_pipe_payload", 0, 1), id="write"
-        ),
-        pytest.param(_FailingPhaseCase("read", "read_pipe_message", 1, 2), id="read"),
-    ],
-)
-def test_send_pipe_request_closes_once_when_a_phase_fails(
-    send_pipe_spy: _SendPipeSpy,
-    monkeypatch: pytest.MonkeyPatch,
-    case: _FailingPhaseCase,
-) -> None:
-    """A failing write or read skips later phases and closes the handle once."""
-    runner = _RecordingBlockingRunner()
-    error = RuntimeError(f"{case.phase} failed")
-
-    def fail(*_args: object, **_kwargs: object) -> object:
-        """Raise the sentinel failure standing in for the broken phase."""
-        raise error
-
-    monkeypatch.setattr(client, "_run_blocking_io", runner)
-    monkeypatch.setattr(client, "compute_deadline", lambda _timeout: 10.0)
-    monkeypatch.setattr(client, case.patch_target, fail)
-
-    with pytest.raises(RuntimeError) as excinfo:
-        client._send_pipe_request(
-            pathlib.Path("socket"),
-            b"payload",
-            _ConnectionContext(timeout=1.0, retry_config=RetryConfig()),
-        )
-
-    assert excinfo.value is error, "the phase error was replaced"
-    assert len(send_pipe_spy.writes) == case.expected_writes, (
-        "the write phase did not run exactly when the failure allowed it"
-    )
-    assert not send_pipe_spy.reads, "the recording read ran against the failure"
-    assert len(runner.deadlines) == case.expected_phases, (
-        "the phases after the failure still ran"
-    )
-    assert send_pipe_spy.closes == [send_pipe_spy.handle], (
+    assert result == b"reply", "the supplied deadline was replaced"
+    assert closed_pipe_handles(file_fake) == [handle], (
         "the handle was not closed exactly once"
     )
 
 
-def test_send_pipe_request_writes_and_reads_through_win32_stand_ins(
+def test_send_pipe_request_treats_a_zero_deadline_as_expired(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The real write and read helpers exchange a message over a stand-in pipe."""
-    written: list[str] = []
-
-    class _FakeHandle:
-        """Record whether the fake pipe handle has been closed."""
-
-        def __init__(self) -> None:
-            """Start with the handle open."""
-            self.closed = False
-
-    handle = _FakeHandle()
-    monkeypatch.setattr(
-        client, "_connect_pipe_with_retries", lambda *_args, **_kwargs: handle
+    """A zero deadline is a spent budget, not an absent one."""
+    handle = object()
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite()],
+        reads=[ScriptedRead(data=b"reply", status=0)],
     )
+    install_backend(monkeypatch, build_fake_backend(win32file=file_fake))
     monkeypatch.setattr(
         client,
-        "pywintypes",
-        types.SimpleNamespace(error=RuntimeError),
-    )
-    monkeypatch.setattr(
-        client,
-        "win32file",
-        types.SimpleNamespace(
-            WriteFile=lambda _handle, payload: written.append(payload.decode("utf-8")),
-            FlushFileBuffers=lambda *_args, **_kwargs: None,
-            CloseHandle=lambda target: setattr(target, "closed", True),
-            ReadFile=lambda *_args, **_kwargs: (0, b"{}"),
-        ),
-    )
-
-    response = client._send_pipe_request(
-        pathlib.Path("pipe"),
-        b"{}",
-        # The phases touch only stand-ins, so a generous budget removes the
-        # chance that thread startup on a loaded host consumes it.
-        _ConnectionContext(timeout=5.0, retry_config=RetryConfig()),
-    )
-
-    assert response == b"{}", "the reply was not returned verbatim"
-    assert written == ["{}"], "the payload did not reach the pipe writer"
-    assert handle.closed is True, "the handle was not closed after the exchange"
-
-
-def test_send_pipe_request_closes_once_when_a_phase_is_cancelled(
-    send_pipe_spy: _SendPipeSpy,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Cancellation and the finally block share one idempotent close."""
-    closes: list[object] = []
-    monkeypatch.setattr(client, "compute_deadline", lambda _timeout: 10.0)
-
-    def cancel_then_raise(
-        _func: cabc.Callable[[], object],
-        *,
-        deadline: float,
-        cancel: cabc.Callable[[], None],
-    ) -> object:
-        """Cancel without running the phase, then report a timeout."""
-        del deadline
-        cancel()
-        raise TimeoutError(_TIMEOUT_MESSAGE)
-
-    monkeypatch.setattr(client, "_run_blocking_io", cancel_then_raise)
-    monkeypatch.setattr(
-        client,
-        "win32file",
-        types.SimpleNamespace(CloseHandle=closes.append),
+        "compute_deadline",
+        lambda *_a, **_k: pytest.fail("a zero deadline was replaced"),
     )
 
     with pytest.raises(TimeoutError):
         client._send_pipe_request(
-            pathlib.Path("socket"),
-            b"payload",
-            _ConnectionContext(timeout=1.0, retry_config=RetryConfig()),
+            pathlib.Path("socket"), b"payload", _context(deadline=0.0)
         )
 
-    assert not send_pipe_spy.writes, "the write body ran after cancellation"
-    assert not send_pipe_spy.reads, "the read ran after cancellation"
-    assert closes == [send_pipe_spy.handle], (
-        "the cancellation close and the finally close were not exactly-once"
-    )
+    assert file_fake.read_calls == 0, "an expired deadline still read a reply"
 
 
-def test_send_pipe_request_offers_cancellation_to_the_read_phase(
-    send_pipe_spy: _SendPipeSpy,
+def test_send_pipe_request_closes_the_handle_when_the_write_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Both phases receive the same handle-closing cancellation callable."""
-    monkeypatch.setattr(client, "compute_deadline", lambda _timeout: 10.0)
-    cancels: list[object] = []
+    """A failing write skips the read and still closes the handle once."""
+    handle = object()
+    failure = FakeWinError(windows.ERROR_PIPE_BUSY)
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite(start_error=failure)],
+    )
+    install_backend(monkeypatch, build_fake_backend(win32file=file_fake))
 
-    def run_then_time_out(
-        func: cabc.Callable[[], object],
-        *,
-        deadline: float,
-        cancel: cabc.Callable[[], None],
-    ) -> object:
-        """Run the write phase, then time out the read phase."""
-        del deadline
-        cancels.append(cancel)
-        if len(cancels) == 1:
-            return func()
-        raise TimeoutError(_TIMEOUT_MESSAGE)
+    with pytest.raises(FakeWinError) as excinfo:
+        client._send_pipe_request(pathlib.Path("socket"), b"payload", _context())
 
-    monkeypatch.setattr(client, "_run_blocking_io", run_then_time_out)
-
-    with pytest.raises(TimeoutError):
-        client._send_pipe_request(
-            pathlib.Path("socket"),
-            b"payload",
-            _ConnectionContext(timeout=1.0, retry_config=RetryConfig()),
-        )
-
-    assert len(cancels) == 2, "both phases must be given a cancellation callable"
-    assert cancels[0] is not None, "the write phase lost its cancellation"
-    assert cancels[1] == cancels[0], "the read phase lost its cancellation"
-    assert send_pipe_spy.writes, "the write body never ran"
-    assert not send_pipe_spy.reads, "the read body ran after the timeout"
-    assert send_pipe_spy.closes == [send_pipe_spy.handle], (
+    assert excinfo.value is failure, "the write error was replaced"
+    assert file_fake.read_calls == 0, "the read ran after the write failed"
+    assert closed_pipe_handles(file_fake) == [handle], (
         "the handle was not closed exactly once"
+    )
+
+
+def test_send_pipe_request_retries_a_busy_pipe_then_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A busy first open is retried and the eventual handle used."""
+    handle = object()
+    busy = DummyPipeError(windows.ERROR_PIPE_BUSY)
+    outcomes = [busy, handle]
+
+    def next_open() -> object:
+        """Raise the busy error once, then return the eventual handle."""
+        outcome = outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    file_fake = FakeWin32File(
+        create_file_result=next_open,
+        writes=[ScriptedWrite()],
+        reads=[ScriptedRead(data=b"ok", status=0)],
+    )
+    backend = build_fake_backend(win32file=file_fake)
+    install_backend(monkeypatch, backend)
+
+    result = client._send_pipe_request(
+        pathlib.Path("socket"), b"payload", _context(attempts=2)
+    )
+
+    assert result == b"ok", "the retried request did not return its reply"
+    assert len(file_fake.create_file_calls) == 2, "the connect was not retried"
+    assert backend.pipe.wait_calls, "the retry did not wait for availability"
+    assert closed_pipe_handles(file_fake) == [handle], (
+        "the eventual handle was not closed"
     )
 
 
@@ -451,7 +277,7 @@ def test_should_retry_pipe_error_checks_code_and_remaining_attempts(
     winerror: int | None, attempt: int, max_retries: int, *, expected: bool
 ) -> None:
     """Only busy or missing pipes with attempts remaining are retried."""
-    exc = types.SimpleNamespace(winerror=winerror)
+    exc = type("Exc", (), {"winerror": winerror})()
 
     assert client._should_retry_pipe_error(exc, attempt, max_retries) is expected, (
         "the retry decision was wrong"
@@ -475,10 +301,9 @@ def test_should_retry_pipe_error_matches_the_documented_rule(
     """Retrying happens exactly for a retryable code with attempts remaining."""
     retryable = winerror in {windows.ERROR_PIPE_BUSY, windows.ERROR_FILE_NOT_FOUND}
     expected = retryable and attempt < max_retries - 1
+    exc = type("Exc", (), {"winerror": winerror})()
 
-    decision = client._should_retry_pipe_error(
-        types.SimpleNamespace(winerror=winerror), attempt, max_retries
-    )
+    decision = client._should_retry_pipe_error(exc, attempt, max_retries)
 
     assert decision is expected, "the retry decision diverged from the rule"
 

@@ -1,0 +1,123 @@
+# Route the named-pipe client and server through one Win32 backend and cancellation model
+
+This ExecPlan (execution plan) is a living document. The sections `Constraints`,
+`Tolerances`, `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`,
+`Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
+be kept up to date as work proceeds.
+
+Status: IN PROGRESS
+
+Branch:
+`issue-411-route-the-named-pipe-client-and-server-through-one-win32-backend-and-cancellation-model`
+
+Issue: [#411](https://github.com/leynos/cmd-mox/issues/411)
+
+Lody session:
+<https://lody.ai/leynos/sessions/5d252c3d-a106-493c-8391-205334b5ef14>
+
+Roadmap item: none.
+
+## Purpose / big picture
+
+The Windows named-pipe transport had two concurrency designs. The server read
+and cancelled through an injected `NamedPipeBackend` port using overlapped I/O
+and `WaitForMultipleObjects`. The client bypassed that port, calling `pywin32`
+module globals and cancelling a blocked `ReadFile` with a thread per operation
+plus `CancelSynchronousIo`, an outcome dict, and a sentinel. The port also
+leaked the `win32file` and `pywintypes` module views, so the server's reply
+write bypassed it too. The result was two cancellation models and two families
+of test fakes.
+
+After this change both endpoints run every overlapped operation through one
+helper, `cmd_mox/ipc/_overlapped_io.py`, over one `NamedPipeBackend` port with
+no raw module views. The client issues, waits, cancels, and drains on its own
+thread, so its timeout report is exact and no worker can linger holding the
+handle. Server reply delivery gets its own budget and a `ReplyTimeoutError`,
+separate from the request read deadline, so a slow handler cannot withhold a
+reply from a client that is still reading, and a peer that stops reading cannot
+pin a worker past the reply deadline or a shutdown.
+
+## Constraints
+
+- Preserve the public `cmd_mox.ipc` surface and the `NamedPipeBackend` port
+  methods the server already relied on.
+- Keep the client retry policy, observability events, and per-phase deadlines.
+- Keep `read_pipe_message`'s bounds, error semantics, and `PipeReadOptions`
+  positional contract.
+- Remove `Win32FileProtocol` and `PyWinTypesProtocol`; keep
+  `PyWinErrorProtocol`.
+- Keep every `pywin32` import behind the existing single platform guard in
+  `cmd_mox/ipc/windows.py`.
+- Windows-only integration tests stay gated and runnable under
+  `make windows-smoke`.
+
+## Tolerances
+
+- Windows-only code paths cannot be executed on the POSIX development host;
+  their behaviour is pinned by fake-backend unit tests and the Windows-gated
+  integration tests, run in CI.
+- The full gate suite must be green before each push that runs CI.
+
+## Risks
+
+- Removing the client's `CancelSynchronousIo` path changes timeout timing from
+  "up to a grace period later" to "immediate"; the client docstrings and the
+  migration note must say so.
+- A separate reply budget changes the earlier "one shared deadline" contract;
+  the design document and developer guide must be corrected.
+
+## Progress
+
+- [x] (2026-12-14) Created branch, set session title, linked the session on the
+      issue.
+- [x] Added `cmd_mox/ipc/_overlapped_io.py` with `PipeIoSession`,
+      `run_overlapped`, `read_overlapped_chunk`, `write_overlapped_message`,
+      `OverlappedCancelled`, and `PipeWriteError`.
+- [x] Added `open_pipe` and `wait_named_pipe` to `NamedPipeBackend`; removed
+      the `win32file`/`pywintypes` views and the unused `win32api` binding.
+- [x] Rewrote `read_pipe_message` to take an injected chunk reader and error
+      type; deleted `write_pipe_payload` and the synchronous `_read_pipe_chunk`.
+- [x] Moved the server read and reply onto the shared helper; added
+      `REPLY_TIMEOUT_SECONDS`, `ReplyTimeoutError`, and the `ReplyTimeout`
+      worker-event category.
+- [x] Moved the client onto the backend and shared helper; deleted
+      `_run_blocking_io`, `_validate_initial_deadline`,
+      `_join_with_timeout_and_cancel`, `_extract_outcome`, `_SENTINEL`, and the
+      `_bounded_thread` use in `client.py`.
+- [x] Rewrote the client and named-pipe tests against `FakeNamedPipeBackend`;
+      removed the obsolete blocking/join test modules.
+- [x] Updated the developer guide, design document, and migration note.
+- [ ] Full gates, CodeRabbit review, PR, merge.
+
+## Surprises & discoveries
+
+- The stray `/tmp/pyproject.toml` from another project on this host injects a
+  `descriptor_guard` plugin that breaks the documentation-example tests and the
+  plugin-help test when `TMPDIR` resolves under `/tmp`. Running the gates with
+  `TMPDIR` outside `/tmp` and `NO_COLOR=1` avoids it; this is environmental and
+  unrelated to the change.
+
+## Decision log
+
+- Bundled the per-operation collaborators (`backend`, `stop`, `wait`, `clock`)
+  into `PipeIoSession` and the in-flight handles into `_InFlight` to satisfy
+  the four-argument source ceiling without suppressing it.
+- Kept `ReplyTimeoutError` distinct from the shared `TimeoutError` so the reply
+  phase is reported under its own `ReplyTimeout` worker category.
+
+## Outcomes & retrospective
+
+Pending completion.
+
+## Conformance basis
+
+The change is conformant when `make check-fmt`, `make lint` (including Skylos
+and the duplication gate), `make typecheck`, and `make test` all pass, and the
+Windows-only tests are present and gated.
+
+## Verification plan
+
+1. `make check-fmt`, `make lint`, `make typecheck`, `make test` on the POSIX
+   host, with `TMPDIR` outside `/tmp`.
+2. `make windows-smoke` and `make windows` in CI for the Windows-gated tests.
+3. CodeRabbit review cleared before marking the PR ready.

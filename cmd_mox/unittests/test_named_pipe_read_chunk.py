@@ -10,14 +10,14 @@ import threading
 import time
 import typing as typ
 
+import pytest
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-import pytest
-
-from cmd_mox.ipc import _observability, named_pipe
-from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
-from cmd_mox.ipc.windows import ERROR_IO_PENDING
+from cmd_mox.ipc import _observability
+from cmd_mox.ipc._overlapped_io import OverlappedCancelled
+from cmd_mox.ipc.windows import ERROR_IO_PENDING, ERROR_MORE_DATA
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
     FakeEventHandle,
@@ -51,7 +51,7 @@ def test_read_chunk_refuses_a_chunk_once_the_budget_is_spent(
     file_fake, _pipe_fake = patch_win32(FakeWin32File(reads=[ScriptedRead(data=b"hi")]))
     state = build_state()
 
-    with pytest.raises(PipeReadCancelled) as excinfo:
+    with pytest.raises(OverlappedCancelled) as excinfo:
         state._read_chunk(object(), time.monotonic() - 1.0, 8)
 
     assert excinfo.value.timed_out is True, "a spent budget was not a timeout"
@@ -78,77 +78,40 @@ def test_read_chunk_waits_for_a_pending_overlapped_read(
     assert file_fake.closed, "the overlapped event handle leaked"
 
 
-def test_read_chunk_threads_one_operation_through_its_helpers(  # ruff: ignore[too-many-locals] - each local is an identity the read must preserve
+def test_read_chunk_runs_the_shared_overlapped_lifecycle(  # ruff: ignore[too-many-locals] - each local names one distinct identity the read must preserve
     patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The start, wait, and finish helpers receive one operation's identity."""
+    """The read issues, waits, drains, and closes one operation in place.
+
+    The lifecycle now lives in :mod:`cmd_mox.ipc._overlapped_io`, shared with
+    the client, so this pins the parts the server depends on: one operation,
+    awaited on its own event plus the shutdown handle, and the event released.
+    """
+    event_fake = FakeWin32Event()
     file_fake, _pipe_fake = patch_win32(
-        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=ERROR_IO_PENDING)])
+        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=ERROR_IO_PENDING)]),
+        win32event=event_fake,
     )
     state = build_state()
     handle = object()
-    deadline = time.monotonic() + 5.0
-    created: list[tuple[object, object]] = []
-    real_create = state._backend.create_overlapped
 
-    def create() -> tuple[object, object]:
-        """Record the operation and its event as the transport creates them."""
-        pair = real_create()
-        created.append(pair)
-        return pair
+    status, data = state._read_chunk(handle, time.monotonic() + 5.0, 8)
 
-    monkeypatch.setattr(state._backend, "create_overlapped", create)
-    helper_names = (
-        "_start_overlapped_read",
-        "_await_read",
-        "_finish_overlapped_read",
-    )
-    originals = {name: getattr(state, name) for name in helper_names}
-    calls: list[tuple[object, ...]] = []
-
-    for name in helper_names:
-
-        def spy(
-            *args: object,
-            _name: str = name,
-            _original: cabc.Callable[..., object] = originals[name],
-        ) -> object:
-            """Record the helper call, then run the real helper."""
-            calls.append((_name, *args))
-            return _original(*args)
-
-        monkeypatch.setattr(state, name, spy)
-
-    status, data = state._read_chunk(handle, deadline, 8)
-
-    [(overlapped, event)] = created
-    start = next(call for call in calls if call[0] == "_start_overlapped_read")
-    awaited = next(call for call in calls if call[0] == "_await_read")
-    finish = next(call for call in calls if call[0] == "_finish_overlapped_read")
-    buffer = start[2]
+    [(read_handle, buffer, overlapped)] = file_fake.read_operations
+    operation_event = typ.cast("typ.Any", overlapped).hEvent
     assert status == 0, "the completed read reported pending"
     assert data == b"hi", "the completed read lost its bytes"
-    assert start[1] is handle, "the read started on another handle"
-    assert start[3] is overlapped, "the read started on another operation"
-    assert awaited[1] is handle, "the wait used another handle"
-    assert awaited[2] is overlapped, "the wait used another operation"
-    assert awaited[3] is event, "the wait used another event"
-    assert finish[1] is handle, "completion used another handle"
-    assert finish[2] is overlapped, "completion used another operation"
-    assert finish[3] is buffer, "completion used another buffer"
-    assert finish[4] == 8, "completion lost the chunk size"
-    assert file_fake.read_operations == [(handle, buffer, overlapped)], (
-        "the backend read did not receive the operation's buffer"
+    assert read_handle is handle, "the read started on another handle"
+    assert bytes(buffer[:2]) == b"hi", "the read filled some other buffer"
+    assert (handle, overlapped, True) in file_fake.overlapped_results, (
+        "the completed read was not drained"
     )
-    assert file_fake.overlapped_results == [(handle, overlapped, True)], (
-        "the backend completed another operation"
+    [(watched, _stop)] = [handles for handles, _all, _ms in event_fake.waits]
+    watched_handles = typ.cast("cabc.Sequence[object]", watched)
+    assert operation_event == watched_handles[0], (
+        "the wait did not watch the read's event"
     )
-    assert file_fake.closed == [event], "the operation's event leaked"
-    trace = typ.cast("FakeNamedPipeBackend", state._backend).trace
-    assert [(call.operation, call.handle) for call in trace] == [
-        ("drain", handle),
-        ("close", event),
-    ], "the operation was not drained before its event was released"
+    assert operation_event in file_fake.closed, "the overlapped event leaked"
 
 
 def test_read_chunk_wait_covers_the_deadline_and_the_stop_handle(
@@ -179,7 +142,7 @@ def test_read_chunk_wait_covers_the_deadline_and_the_stop_handle(
     ],
     ids=["deadline-expired", "server-stopped"],
 )
-def test_read_chunk_cancels_and_drains_on_wait_failure(
+def test_read_chunk_cancels_and_drains_on_wait_failure(  # ruff: ignore[too-many-locals] - each local names one distinct identity the cancellation must preserve
     patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
     wait_result: int,
@@ -195,21 +158,23 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(
     _clocked_wait(state, monkeypatch)
     handle = object()
 
-    with pytest.raises(PipeReadCancelled) as excinfo:
+    with pytest.raises(OverlappedCancelled) as excinfo:
         state._read_chunk(handle, time.monotonic() + 5.0, 8)
 
     assert excinfo.value.timed_out is timed_out, "cancellation cause mismatch"
-    operation_event = event_fake.events[0]
     [(_, _buffer, overlapped)] = file_fake.read_operations
+    operation_event = typ.cast("typ.Any", overlapped).hEvent
     assert file_fake.cancel_calls == [(handle, overlapped)], (
         "the pending read was not cancelled in place"
     )
     assert file_fake.overlapped_results == [(handle, overlapped, True)], (
         "the cancelled read was not drained before release"
     )
-    assert event_fake.waits[0][0][0] is operation_event, (
-        "the wait did not watch the read's own event"
+    [(watched, stop_handle)] = [handles for handles, _all, _ms in event_fake.waits]
+    assert watched == [operation_event, stop_handle], (
+        "the wait did not watch the read's event and the shutdown event"
     )
+    assert operation_event is not stop_handle, "the wait watched one handle twice"
     assert file_fake.closed == [operation_event], "the overlapped event leaked"
 
 
@@ -271,9 +236,7 @@ def test_read_chunk_treats_a_more_data_completion_as_a_continuation(
     event_fake = FakeWin32Event()
     patch_win32(
         FakeWin32File(
-            reads=[
-                ScriptedRead(data=b"hi", error=FakeWinError(named_pipe.ERROR_MORE_DATA))
-            ]
+            reads=[ScriptedRead(data=b"hi", error=FakeWinError(ERROR_MORE_DATA))]
         ),
         win32event=event_fake,
     )
@@ -281,7 +244,7 @@ def test_read_chunk_treats_a_more_data_completion_as_a_continuation(
 
     status, data = state._read_chunk(object(), time.monotonic() + 5.0, 2)
 
-    assert status == named_pipe.ERROR_MORE_DATA, "continuation status lost"
+    assert status == ERROR_MORE_DATA, "continuation status lost"
     assert data == b"hi", "a filled buffer must be returned in full"
     assert event_fake.waits == [], "a synchronous completion was waited on"
 

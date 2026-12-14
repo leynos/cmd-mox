@@ -1,25 +1,24 @@
-"""Unit tests for the Windows IPC client's pipe-availability wait."""
+"""Unit tests for the Windows IPC client's pipe-availability wait.
+
+The wait now goes through the injected backend rather than a module-global
+``win32pipe``, so these tests drive the fake backend's ``wait_named_pipe`` and
+pin the millisecond conversion, the budget clamping, the fallback sleep, and
+the error handling.
+"""
 
 from __future__ import annotations
-
-import types
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from cmd_mox.ipc import client, windows
+from cmd_mox.ipc import client
+from cmd_mox.ipc.windows import ERROR_PIPE_BUSY
 from tests.helpers.ipc_windows import (
     TIMEOUT_MESSAGE,
     DummyPipeError,
-    patch_windows_modules,
+    build_fake_backend,
 )
-
-
-@pytest.fixture(autouse=True)
-def _patch_windows_modules(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Stub Windows-only modules so the named-pipe client runs on any platform."""
-    patch_windows_modules(monkeypatch)
 
 
 class _PipeWaitClock:
@@ -55,21 +54,16 @@ def _bind_pipe_wait_clock(
     ],
 )
 def test_wait_for_pipe_availability_bounds_the_wait_in_milliseconds(
-    monkeypatch: pytest.MonkeyPatch, delay: float, expected_ms: int
+    delay: float, expected_ms: int
 ) -> None:
     """Waits convert seconds to milliseconds with a one-millisecond floor."""
-    waits: list[tuple[str, int]] = []
-    monkeypatch.setattr(
-        client,
-        "win32pipe",
-        types.SimpleNamespace(
-            WaitNamedPipe=lambda name, wait_ms: waits.append((name, wait_ms))
-        ),
+    backend = build_fake_backend()
+
+    client._wait_for_pipe_availability(backend, "pipe", delay)
+
+    assert backend.pipe.wait_calls == [("pipe", expected_ms)], (
+        "the wait duration was mis-converted"
     )
-
-    client._wait_for_pipe_availability("pipe", delay)
-
-    assert waits == [("pipe", expected_ms)], "the wait duration was mis-converted"
 
 
 @given(
@@ -84,22 +78,15 @@ def test_wait_for_pipe_availability_bounds_any_wait_by_the_budget(
     delay: float, remaining: float
 ) -> None:
     """Every positive delay is floored at 1 ms and capped by the budget."""
-    waits: list[int] = []
+    backend = build_fake_backend()
 
     with pytest.MonkeyPatch.context() as patch:
         # A zero clock makes the remaining budget exactly ``remaining``, so the
         # bounds below describe the helper's arithmetic rather than rounding.
         _bind_pipe_wait_clock(patch, _PipeWaitClock())
-        patch.setattr(
-            client,
-            "win32pipe",
-            types.SimpleNamespace(
-                WaitNamedPipe=lambda _name, wait_ms: waits.append(wait_ms)
-            ),
-        )
-        client._wait_for_pipe_availability("pipe", delay, deadline=remaining)
+        client._wait_for_pipe_availability(backend, "pipe", delay, deadline=remaining)
 
-    [wait_ms] = waits
+    [(_, wait_ms)] = backend.pipe.wait_calls
     assert wait_ms >= 1, "the wait was not floored at one millisecond"
     assert wait_ms <= max(1, remaining * 1000), (
         "the wait overran the remaining deadline budget"
@@ -112,19 +99,14 @@ def test_wait_for_pipe_availability_caps_the_wait_to_the_remaining_deadline(
 ) -> None:
     """A near deadline shortens the wait below the requested delay."""
     clock = _PipeWaitClock(now=10.0)
-    waits: list[tuple[str, int]] = []
+    backend = build_fake_backend()
     _bind_pipe_wait_clock(monkeypatch, clock)
-    monkeypatch.setattr(
-        client,
-        "win32pipe",
-        types.SimpleNamespace(
-            WaitNamedPipe=lambda name, wait_ms: waits.append((name, wait_ms))
-        ),
+
+    client._wait_for_pipe_availability(backend, "pipe", 1.0, deadline=10.25)
+
+    assert backend.pipe.wait_calls == [("pipe", 250)], (
+        "the wait overran the remaining deadline"
     )
-
-    client._wait_for_pipe_availability("pipe", 1.0, deadline=10.25)
-
-    assert waits == [("pipe", 250)], "the wait overran the remaining deadline"
 
 
 @pytest.mark.parametrize(
@@ -139,20 +121,15 @@ def test_wait_for_pipe_availability_refuses_an_exhausted_deadline(
 ) -> None:
     """An exhausted deadline raises without polling or sleeping."""
     clock = _PipeWaitClock(now=now)
-    waits: list[object] = []
+    backend = build_fake_backend()
     sleeps: list[float] = []
     _bind_pipe_wait_clock(monkeypatch, clock)
-    monkeypatch.setattr(
-        client,
-        "win32pipe",
-        types.SimpleNamespace(WaitNamedPipe=lambda *_args: waits.append(_args)),
-    )
     monkeypatch.setattr(client.time, "sleep", sleeps.append)
 
     with pytest.raises(TimeoutError):
-        client._wait_for_pipe_availability("pipe", 1.0, deadline=deadline)
+        client._wait_for_pipe_availability(backend, "pipe", 1.0, deadline=deadline)
 
-    assert not waits, "an exhausted deadline still polled the pipe"
+    assert not backend.pipe.wait_calls, "an exhausted deadline still polled the pipe"
     assert not sleeps, "an exhausted deadline still slept"
 
 
@@ -171,18 +148,19 @@ def test_wait_for_pipe_availability_sleeps_only_the_remaining_budget(
 ) -> None:
     """A pipe error falls back to sleeping for the budget left after the wait."""
     clock = _PipeWaitClock(now=10.0)
+    backend = build_fake_backend()
     sleeps: list[float] = []
     _bind_pipe_wait_clock(monkeypatch, clock)
 
-    def wait(_name: str, _wait_ms: int) -> None:
+    def wait(_name: str, _timeout_ms: int) -> None:
         """Spend *consumed* of the budget, then report the pipe as busy."""
         clock.now += consumed
-        raise DummyPipeError(windows.ERROR_PIPE_BUSY)
+        raise DummyPipeError(ERROR_PIPE_BUSY)
 
-    monkeypatch.setattr(client, "win32pipe", types.SimpleNamespace(WaitNamedPipe=wait))
+    monkeypatch.setattr(backend, "wait_named_pipe", wait)
     monkeypatch.setattr(client.time, "sleep", sleeps.append)
 
-    client._wait_for_pipe_availability("pipe", 1.0, deadline=deadline)
+    client._wait_for_pipe_availability(backend, "pipe", 1.0, deadline=deadline)
 
     assert sleeps == [pytest.approx(expected)], (
         "the fallback sleep did not use the budget recomputed after the wait"
@@ -192,19 +170,20 @@ def test_wait_for_pipe_availability_sleeps_only_the_remaining_budget(
 def test_wait_for_pipe_availability_propagates_unexpected_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Only ``pywintypes.error`` triggers the fallback sleep."""
+    """Only the backend's error type triggers the fallback sleep."""
     error = LookupError("unexpected")
+    backend = build_fake_backend()
     sleeps: list[float] = []
 
-    def wait(_name: str, _wait_ms: int) -> None:
+    def wait(_name: str, _timeout_ms: int) -> None:
         """Raise an error type the fallback must not swallow."""
         raise error
 
-    monkeypatch.setattr(client, "win32pipe", types.SimpleNamespace(WaitNamedPipe=wait))
+    monkeypatch.setattr(backend, "wait_named_pipe", wait)
     monkeypatch.setattr(client.time, "sleep", sleeps.append)
 
     with pytest.raises(LookupError) as excinfo:
-        client._wait_for_pipe_availability("pipe", 0.5)
+        client._wait_for_pipe_availability(backend, "pipe", 0.5)
 
     assert excinfo.value is error, "the unexpected error was replaced"
     assert not sleeps, "an unexpected error still slept"

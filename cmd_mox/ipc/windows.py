@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses as dc
-import functools
 import hashlib
 import importlib
 import logging
@@ -30,7 +29,6 @@ if typ.TYPE_CHECKING:
 if path_utils.IS_WINDOWS:  # pragma: win32-only
     try:
         pywintypes = importlib.import_module("pywintypes")
-        win32api = importlib.import_module("win32api")
         win32event = importlib.import_module("win32event")
         win32file = importlib.import_module("win32file")
         win32pipe = importlib.import_module("win32pipe")
@@ -39,19 +37,12 @@ if path_utils.IS_WINDOWS:  # pragma: win32-only
         raise RuntimeError(msg) from exc
 else:  # pragma: no cover - non-Windows fallbacks for type-checkers
     pywintypes = typ.cast("typ.Any", None)
-    win32api = typ.cast("typ.Any", None)
     win32event = typ.cast("typ.Any", None)
     win32file = typ.cast("typ.Any", None)
     win32pipe = typ.cast("typ.Any", None)
 
-#: Reads one chunk of *chunk_size* bytes, returning ``(status, data)`` exactly
-#: as :func:`win32file.ReadFile` would.
+#: Reads one chunk of *chunk_size* bytes, returning ``(status, data)``.
 type PipeChunkReader = cabc.Callable[[int], tuple[int, bytes]]
-
-#: One chunk read outcome: ``(status, data)``, or ``None`` once the peer has
-#: disconnected. Private to :func:`_read_pipe_chunk`; not part of the public
-#: surface.
-type _PipeReadResult = tuple[int, bytes] | None
 
 WINDOWS_PIPE_PREFIX: typ.Final[str] = r"\\.\pipe\cmdmox-"
 PIPE_CHUNK_SIZE: typ.Final[int] = DEFAULT_READ_CHUNK_SIZE
@@ -91,54 +82,6 @@ class PyWinErrorProtocol(Exception):  # ruff: ignore[error-suffix-on-exception-n
     """Minimal pywin32 error interface for type checking."""
 
     winerror: int
-
-
-class PyWinTypesProtocol(typ.Protocol):
-    """Interface capturing pywintypes' error attribute."""
-
-    error: type[PyWinErrorProtocol]
-
-
-class Win32FileProtocol(typ.Protocol):
-    """Subset of win32file methods used by IPC helpers."""
-
-    def ReadFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, handle: object, chunk_size: int
-    ) -> tuple[int, bytes]:
-        """Read up to *chunk_size* bytes, returning the status and data read."""
-
-    def WriteFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, handle: object, payload: bytes
-    ) -> None:
-        """Write *payload* to the pipe handle."""
-
-    def FlushFileBuffers(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, handle: object
-    ) -> None:
-        """Flush buffered writes on the pipe handle through to the peer."""
-
-    def CloseHandle(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, handle: object
-    ) -> None:
-        """Close the Win32 handle."""
-
-    def AllocateReadBuffer(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, size: int
-    ) -> object:
-        """Allocate a writable buffer of *size* bytes for an overlapped read."""
-
-    def GetOverlappedResult(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self,
-        handle: object,
-        overlapped: object,
-        wait: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - pywin32 takes the wait flag positionally
-    ) -> int:
-        """Return the bytes transferred by an overlapped operation."""
-
-    def CancelIoEx(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
-        self, handle: object, overlapped: object
-    ) -> None:
-        """Cancel the pending overlapped operation on the handle."""
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -218,23 +161,25 @@ class PipeFileOpenSpec:
 
 
 class NamedPipeBackend(typ.Protocol):
-    """Narrow port over the Win32 named-pipe operations the transport needs.
+    """Narrow port over the Win32 named-pipe operations both endpoints need.
 
-    :class:`~cmd_mox.ipc.named_pipe._NamedPipeState` owns pipe lifecycle,
-    cancellation, and bounded reads, but it must not reach for ``pywin32``
-    module globals. This port is that seam: the Windows adapter implements it
-    over the real modules, and the transport tests implement it over
-    scriptable fakes.
+    :class:`~cmd_mox.ipc.named_pipe._NamedPipeState` and
+    :mod:`cmd_mox.ipc.client` each own one end of a named-pipe exchange, but
+    neither may reach for ``pywin32`` module globals. This port is that single
+    seam: the Windows adapter implements it over the real modules, and the
+    tests implement it over scriptable fakes. Because both ends go through it,
+    there is one cancellation model to reason about rather than two.
 
     Handles, buffers, and overlapped structures stay opaque ``object`` values.
     They are created by this port and only ever passed back to it, so naming
     the concrete Win32 types here would add coupling without adding safety.
+
+    The port deliberately exposes no ``win32file`` or ``pywintypes`` module
+    view. An attribute holding a whole module would let a caller perform raw
+    I/O - and match a raw error type - outside the operations declared here,
+    which is exactly the bypass this seam exists to prevent.
     """
 
-    #: ``win32file`` view used by the shared read/write helpers.
-    win32file: Win32FileProtocol
-    #: ``pywintypes`` view used by the shared read/write helpers.
-    pywintypes: PyWinTypesProtocol
     #: Exception type raised by every failing Win32 call.
     error: type[PyWinErrorProtocol]
 
@@ -442,6 +387,41 @@ class NamedPipeBackend(typ.Protocol):
         """
         ...
 
+    def open_pipe(self, name: str) -> object:
+        """Open *name* for duplex, message-mode, overlapped I/O as a client.
+
+        Unlike :meth:`create_file`, which exists only to wake the accept loop,
+        this opens the client end the transport actually exchanges messages
+        over. The returned handle must therefore be overlapped and in message
+        read mode, because both endpoints issue every blocking call against an
+        ``OVERLAPPED`` structure.
+
+        Parameters
+        ----------
+        name:
+            Fully qualified pipe name, usually from :func:`derive_pipe_name`.
+
+        Returns
+        -------
+        object
+            The opened, mode-configured pipe handle. The caller owns it and
+            must close it through :meth:`close_handle`.
+        """
+        ...
+
+    def wait_named_pipe(self, name: str, timeout_ms: int) -> None:
+        """Wait until *name* has a free server instance, or *timeout_ms* expires.
+
+        Parameters
+        ----------
+        name:
+            Fully qualified pipe name to wait on.
+        timeout_ms:
+            Milliseconds to wait before reporting the pipe as still busy,
+            already clamped by the caller to the remaining connect budget.
+        """
+        ...
+
     def create_file(self, spec: PipeFileOpenSpec) -> object:
         """Open the pipe described by *spec*, used only to wake the accept loop.
 
@@ -540,40 +520,54 @@ def _read_pipe_chunk(
     read_chunk: PipeChunkReader,
     chunk_size: int,
     *,
-    pywintypes: PyWinTypesProtocol,
-) -> _PipeReadResult:
+    error: type[PyWinErrorProtocol],
+) -> tuple[int, bytes] | None:
     """Read one pipe chunk and handle peer disconnection.
 
     Returns
     -------
-    _PipeReadResult
+    tuple[int, bytes] | None
         The ``(status, data)`` pair, or ``None`` when the peer disconnected.
     """
     try:
         return read_chunk(chunk_size)
-    except pywintypes.error as exc:
+    except error as exc:
         if exc.winerror == ERROR_BROKEN_PIPE:
             return None
         raise
 
 
 def read_pipe_message(
-    handle: object,
     *,
-    win32file: Win32FileProtocol,
-    pywintypes: PyWinTypesProtocol,
+    read_chunk: PipeChunkReader,
+    error: type[PyWinErrorProtocol],
     options: PipeReadOptions | None = None,
 ) -> bytes:
-    """Read a complete, size-bounded message from a named pipe *handle*.
+    """Read a complete, size-bounded message from a named pipe.
 
     Windows delivers named pipe messages in chunks, reporting ``ERROR_MORE_DATA``
     while the message continues. We loop until the status indicates completion
     or the peer disappears (``ERROR_BROKEN_PIPE``), returning whatever data was
     received so callers can decide how to handle disconnects.
 
+    The chunk reader is supplied by the caller rather than reaching for
+    ``win32file`` here. Both endpoints now read through
+    :func:`cmd_mox.ipc._overlapped_io.read_overlapped_chunk`, so the reader is
+    what carries each end's deadline, shutdown event, and cancellation policy.
+
     Reading stops as soon as the accumulated message would exceed
     ``options.max_bytes``. The buffered prefix is discarded at that point, so an
     oversized message is never fully retained in memory.
+
+    Parameters
+    ----------
+    read_chunk:
+        Reads one ``(status, data)`` chunk of the requested size.
+    error:
+        The Win32 error type *read_chunk* raises, used to recognise a peer
+        disconnect.
+    options:
+        Bounds for the read, defaulting to :class:`PipeReadOptions`.
 
     Returns
     -------
@@ -586,11 +580,10 @@ def read_pipe_message(
         If the peer sends more than ``options.max_bytes`` bytes.
     """
     options = options or PipeReadOptions()
-    read_chunk = options.read_chunk or functools.partial(win32file.ReadFile, handle)
     chunks: list[bytes] = []
     received = 0
     while True:
-        result = _read_pipe_chunk(read_chunk, options.chunk_size, pywintypes=pywintypes)
+        result = _read_pipe_chunk(read_chunk, options.chunk_size, error=error)
         if result is None:
             break
         status, data = result
@@ -604,14 +597,6 @@ def read_pipe_message(
         if not _continue_reading(status):
             break
     return b"".join(chunks)
-
-
-def write_pipe_payload(
-    handle: object, payload: bytes, *, win32file: Win32FileProtocol
-) -> None:
-    """Write *payload* to a named pipe *handle* and flush immediately."""
-    win32file.WriteFile(handle, payload)
-    win32file.FlushFileBuffers(handle)
 
 
 __all__ = sorted([
@@ -632,15 +617,11 @@ __all__ = sorted([
     "PipeMessageTooLargeError",
     "PipeReadOptions",
     "PyWinErrorProtocol",
-    "PyWinTypesProtocol",
     "WINDOWS_PIPE_PREFIX",
-    "Win32FileProtocol",
     "derive_pipe_name",
     "pywintypes",
     "read_pipe_message",
-    "win32api",
     "win32event",
     "win32file",
     "win32pipe",
-    "write_pipe_payload",
 ])

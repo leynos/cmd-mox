@@ -16,7 +16,7 @@ if typ.TYPE_CHECKING:
 import pytest
 
 from cmd_mox.ipc import deadline
-from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
+from cmd_mox.ipc._overlapped_io import OverlappedCancelled
 from cmd_mox.ipc.windows import ERROR_IO_PENDING
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
@@ -173,7 +173,7 @@ def test_read_chunk_accepts_a_completion_only_inside_the_budget(
         assert status == 0, "an in-budget read reported a pending status"
         assert not file_fake.cancelled, "an in-budget read was cancelled"
     else:
-        with pytest.raises(PipeReadCancelled) as excinfo:
+        with pytest.raises(OverlappedCancelled) as excinfo:
             state._read_chunk(handle, started + 5.0, 8)
         assert excinfo.value.timed_out is True, "the late read was not a timeout"
         assert file_fake.cancelled == [handle], "the late read was not cancelled"
@@ -203,14 +203,16 @@ def test_synchronous_read_accepts_a_completion_only_inside_the_budget(
     clock = _FakeClock(started)
     state._clock = clock
 
-    real_start = state._start_overlapped_read
+    real_read = state._backend.read_file
 
-    def start_read(_handle: object, _buffer: cabc.Buffer, _overlapped: object) -> int:
+    def read_file(
+        handle: object, buffer: cabc.Buffer, overlapped: object
+    ) -> tuple[int, cabc.Buffer]:
         """Complete the read synchronously at the parameterized moment."""
         clock.now = started + finish_offset
-        return real_start(_handle, _buffer, _overlapped)
+        return real_read(handle, buffer, overlapped)
 
-    monkeypatch.setattr(state, "_start_overlapped_read", start_read)
+    monkeypatch.setattr(state._backend, "read_file", read_file)
     handle = object()
 
     if completes:
@@ -218,7 +220,7 @@ def test_synchronous_read_accepts_a_completion_only_inside_the_budget(
         assert data == b"hi", "an in-budget synchronous read lost its bytes"
         assert status == 0, "an in-budget synchronous read reported a status"
     else:
-        with pytest.raises(PipeReadCancelled) as excinfo:
+        with pytest.raises(OverlappedCancelled) as excinfo:
             state._read_chunk(handle, started + 5.0, 8)
         assert excinfo.value.timed_out is True, "the late sync read was not a timeout"
 
@@ -274,7 +276,7 @@ def test_read_setup_expiry_refuses_to_issue_the_read(
 
     monkeypatch.setattr(state._backend, "create_overlapped", create_late)
 
-    with pytest.raises(PipeReadCancelled) as excinfo:
+    with pytest.raises(OverlappedCancelled) as excinfo:
         state._read_chunk(object(), started + 5.0, 8)
 
     assert excinfo.value.timed_out is True, "setup expiry was not a timeout"

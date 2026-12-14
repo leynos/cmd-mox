@@ -14,7 +14,8 @@ import time
 import pytest
 
 from cmd_mox.ipc import _observability, named_pipe
-from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
+from cmd_mox.ipc._named_pipe_reply import ReplyTimeoutError
+from cmd_mox.ipc._overlapped_io import OverlappedCancelled
 from cmd_mox.ipc._server_core import _RequestResult
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
@@ -57,7 +58,7 @@ def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None
 
     def fail_delivery(*_args: object) -> bool:
         """Simulate reply delivery exhausting the shared budget."""
-        raise TimeoutError
+        raise ReplyTimeoutError(stopped=False)
 
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
 
@@ -68,7 +69,6 @@ def test_dispatch_request_forwards_the_request_and_reply(
     """The pipeline and delivery receive the request's exact identities."""
     state = build_state()
     handle = object()
-    deadline = 42.0
     raw = b"raw"
     pipeline_calls: list[tuple[object, object, object]] = []
 
@@ -78,24 +78,22 @@ def test_dispatch_request_forwards_the_request_and_reply(
         return _request_result(b"reply")
 
     monkeypatch.setattr(named_pipe, "_request_pipeline", pipeline)
-    delivery_calls: list[tuple[object, object, object]] = []
+    delivery_calls: list[tuple[object, object]] = []
 
-    def deliver(
-        delivered_handle: object, payload: object, delivered_deadline: object
-    ) -> bool:
+    def deliver(delivered_handle: object, payload: object) -> bool:
         """Record the delivery and confirm it."""
-        delivery_calls.append((delivered_handle, payload, delivered_deadline))
+        delivery_calls.append((delivered_handle, payload))
         return True
 
     monkeypatch.setattr(state, "_deliver_reply", deliver)
 
-    assert state._dispatch_request(handle, raw, deadline) is None, "delivery failed"
+    assert state._dispatch_request(handle, raw) is None, "delivery failed"
 
     [(outer, request, transport)] = pipeline_calls
     assert outer is state.outer, "the pipeline received another server"
     assert request is raw, "the pipeline received other request bytes"
     assert transport == "named_pipe", "the pipeline transport label changed"
-    assert delivery_calls == [(handle, b"reply", deadline)], (
+    assert delivery_calls == [(handle, b"reply")], (
         "the reply was delivered on another operation"
     )
 
@@ -119,7 +117,7 @@ def test_dispatch_request_skips_a_missing_request(
         lambda *_args: pytest.fail("a missing request was answered"),
     )
 
-    assert state._dispatch_request(object(), None, 42.0) is None
+    assert state._dispatch_request(object(), None) is None
     assert pipeline_calls == [], "a missing request reached the pipeline"
 
 
@@ -140,7 +138,7 @@ def test_dispatch_request_skips_delivery_without_a_response(
     )
 
     # The delivery stub fails the test if an empty response is delivered.
-    assert state._dispatch_request(object(), b"raw", 42.0) is None
+    assert state._dispatch_request(object(), b"raw") is None
 
 
 def test_dispatch_request_reports_an_unconfirmed_delivery(
@@ -155,7 +153,7 @@ def test_dispatch_request_reports_an_unconfirmed_delivery(
     )
     monkeypatch.setattr(state, "_deliver_reply", lambda *_args: False)
 
-    assert state._dispatch_request(object(), b"raw", 42.0) == "PipeError", (
+    assert state._dispatch_request(object(), b"raw") == "PipeError", (
         "the unconfirmed delivery category changed"
     )
 
@@ -166,38 +164,33 @@ def test_dispatch_request_delivers_an_empty_response(
     """An empty response is still a response and must be delivered."""
     state = build_state()
     handle = object()
-    deadline = 42.0
     monkeypatch.setattr(
         named_pipe,
         "_request_pipeline",
         lambda *_args: _request_result(b""),
     )
-    deliveries: list[tuple[object, object, object]] = []
+    deliveries: list[tuple[object, object]] = []
 
-    def deliver(
-        delivered_handle: object, payload: object, delivered_deadline: object
-    ) -> bool:
+    def deliver(delivered_handle: object, payload: object) -> bool:
         """Record the delivery of the empty response."""
-        deliveries.append((delivered_handle, payload, delivered_deadline))
+        deliveries.append((delivered_handle, payload))
         return True
 
     monkeypatch.setattr(state, "_deliver_reply", deliver)
 
-    assert state._dispatch_request(handle, b"raw", deadline) is None
+    assert state._dispatch_request(handle, b"raw") is None
 
-    assert deliveries == [(handle, b"", deadline)], (
-        "an empty response was treated as no response"
-    )
+    assert deliveries == [(handle, b"")], "an empty response was treated as no response"
 
 
 def test_deliver_reply_injects_the_transport_collaborators(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Reply delivery receives the backend, the wait/cancel seams, and clock."""
+    """Reply delivery receives the backend, stop handle, wait seam, and clock."""
     state = build_state()
     handle = object()
-    deadline = 42.0
     records: list[tuple[object, ...]] = []
+    computed: list[tuple[float, object]] = []
 
     class RecordingDelivery:
         """Stand-in for :class:`ReplyDelivery` that records its wiring."""
@@ -206,12 +199,12 @@ def test_deliver_reply_injects_the_transport_collaborators(
             self,
             backend: object,
             *,
+            stop_handle: object,
             wait: object,
-            cancel: object,
             clock: object,
         ) -> None:
             """Record the collaborators the transport injected."""
-            records.append(("init", backend, wait, cancel, clock))
+            records.append(("init", backend, stop_handle, wait, clock))
 
         def deliver(self, target: object, payload: object, budget: object) -> bool:
             """Record the delivery and confirm it."""
@@ -220,16 +213,26 @@ def test_deliver_reply_injects_the_transport_collaborators(
 
     monkeypatch.setattr(named_pipe, "ReplyDelivery", RecordingDelivery)
 
-    assert state._deliver_reply(handle, b"payload", deadline) is True
+    def compute(timeout: float, *, clock: object = None) -> float:
+        """Record the reply budget the transport derived."""
+        computed.append((timeout, clock))
+        return 77.0
+
+    monkeypatch.setattr(named_pipe, "compute_deadline", compute)
+
+    assert state._deliver_reply(handle, b"payload") is True
 
     init = records[0]
     assert init[0] == "init", "the delivery was not constructed"
     assert init[1] is state._backend, "the delivery used another backend"
-    assert init[2] == state._wait_for_overlapped, "the delivery used another wait"
-    assert init[3] == state._cancel_overlapped, "the delivery used another cancel"
+    assert init[2] == state._win32_stop_handle, "the delivery lost the stop handle"
+    assert init[3] == state._wait_for_overlapped, "the delivery used another wait"
     assert init[4] is state._clock, "the delivery used another clock"
-    assert records[1] == ("deliver", handle, b"payload", deadline), (
-        "the delivery received another operation"
+    assert records[1] == ("deliver", handle, b"payload", 77.0), (
+        "the delivery did not use the fresh reply budget"
+    )
+    assert computed == [(named_pipe.REPLY_TIMEOUT_SECONDS, state._clock)], (
+        "the reply budget did not start from the reply timeout"
     )
 
 
@@ -238,14 +241,13 @@ def test_reply_timeout_event_distinguishes_stop_from_deadline() -> None:
     state = build_state()
     started = time.perf_counter()
 
-    expired = state._reply_timeout_event(started)
+    expired = state._reply_timeout_event(ReplyTimeoutError(stopped=False), started)
 
     assert expired.outcome == "timeout", "an expired reply was misreported"
-    assert expired.error_category == "Timeout", "wrong reply timeout category"
+    assert expired.error_category == "ReplyTimeout", "wrong reply timeout category"
     assert expired.duration_ms is None, "a timeout must not report a duration"
 
-    state.stop_event.set()
-    stopped = state._reply_timeout_event(started)
+    stopped = state._reply_timeout_event(ReplyTimeoutError(stopped=True), started)
 
     assert stopped.outcome == "completed", "a shutdown was misreported"
     assert stopped.error_category == "ServerStopped", "wrong shutdown category"
@@ -258,13 +260,13 @@ def test_cancellation_event_distinguishes_timeout_from_shutdown() -> None:
     state = build_state()
     started = time.perf_counter()
 
-    timed_out = state._cancellation_event(PipeReadCancelled(timed_out=True), started)
+    timed_out = state._cancellation_event(OverlappedCancelled(timed_out=True), started)
 
     assert timed_out.outcome == "timeout", "a read timeout was misreported"
     assert timed_out.error_category == "ReadTimeout", "wrong read timeout category"
     assert timed_out.duration_ms is None, "a timeout must not report a duration"
 
-    stopped = state._cancellation_event(PipeReadCancelled(timed_out=False), started)
+    stopped = state._cancellation_event(OverlappedCancelled(timed_out=False), started)
 
     assert stopped.outcome == "completed", "a shutdown was misreported"
     assert stopped.error_category == "ServerStopped", "wrong shutdown category"
@@ -295,13 +297,11 @@ def test_serve_one_request_shares_one_deadline_with_dispatch(
         return b"raw"
 
     monkeypatch.setattr(state, "_read_request", read)
-    dispatches: list[tuple[object, object, object]] = []
+    dispatches: list[tuple[object, object]] = []
 
-    def dispatch(
-        dispatch_handle: object, raw: object, dispatch_deadline: object
-    ) -> str:
+    def dispatch(dispatch_handle: object, raw: object) -> str:
         """Record the dispatch and report an unconfirmed delivery."""
-        dispatches.append((dispatch_handle, raw, dispatch_deadline))
+        dispatches.append((dispatch_handle, raw))
         return "PipeError"
 
     monkeypatch.setattr(state, "_dispatch_request", dispatch)
@@ -311,7 +311,7 @@ def test_serve_one_request_shares_one_deadline_with_dispatch(
 
     assert computed == [2.5], "the deadline did not use the server timeout"
     assert reads == [(handle, deadline)], "the read used another deadline"
-    assert dispatches == [(handle, b"raw", deadline)], "dispatch lost the shared budget"
+    assert dispatches == [(handle, b"raw")], "dispatch lost the request"
     [completed] = _worker_events(events, "completed")
     assert completed.error_category == "PipeError", "the dispatch result was dropped"
     assert completed.duration_ms is not None, "the completion lost its duration"
@@ -332,7 +332,7 @@ def test_serve_one_request_reports_a_reply_timeout(
         state._serve_one_request(object(), time.perf_counter())
 
     [timed_out] = _worker_events(events, "timeout")
-    assert timed_out.error_category == "Timeout", "wrong reply timeout category"
+    assert timed_out.error_category == "ReplyTimeout", "wrong reply timeout category"
     assert caplog.records == [], "a reply timeout was logged as a failure"
 
 

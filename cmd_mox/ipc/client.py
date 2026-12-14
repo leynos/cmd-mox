@@ -7,13 +7,11 @@ import json
 import os
 import random
 import socket
-import threading
 import time
 import typing as typ
 from functools import partial
 from pathlib import Path
 
-from cmd_mox import _bounded_thread
 from cmd_mox import _path_utils as path_utils
 from cmd_mox._validators import validate_positive_finite_timeout
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
@@ -21,24 +19,26 @@ from cmd_mox.ipc.windows import (
     ERROR_FILE_NOT_FOUND,
     ERROR_PIPE_BUSY,
     PIPE_CHUNK_SIZE,
+    NamedPipeBackend,
     PipeReadOptions,
     derive_pipe_name,
-    pywintypes,
     read_pipe_message,
-    win32api,
-    win32file,
-    win32pipe,
-    write_pipe_payload,
 )
 
 from . import _client_events, _observability, _retry, wire
 from ._limits import MAX_MESSAGE_SIZE
+from ._overlapped_io import (
+    OverlappedCancelled,
+    PipeIoSession,
+    read_overlapped_chunk,
+    write_overlapped_message,
+)
 from ._retry import RetryConfig, _RetryStrategy
 from .constants import KIND_INVOCATION, KIND_PASSTHROUGH_RESULT
 from .deadline import (
+    TIMEOUT_MESSAGE,
     compute_deadline,
     remaining,
-    remaining_or_none,
     resolve_deadline,
     timeout_ms,
 )
@@ -49,13 +49,6 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from cmd_mox.domain import Invocation, PassthroughResult, Response
-
-# Upper bound on the wait for a cancelled I/O worker to unwind: generous enough
-# for a cancellation to complete, short enough that a wedged worker cannot hang
-# the caller indefinitely.
-IO_CANCEL_GRACE: typ.Final[float] = 1.0
-
-_SENTINEL: typ.Final[object] = object()
 
 
 def _calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float:
@@ -131,180 +124,23 @@ class _ConnectionContext:
         validate_positive_finite_timeout(self.timeout)
 
 
-def _pipe_handle_closer(handle: object) -> _bounded_thread.HandleCloser:
-    """Return a close-once guard for a named-pipe *handle*.
+def _create_backend() -> NamedPipeBackend:
+    """Return the Win32 backend the pipe transport runs on.
 
-    ``win32file`` and ``pywintypes.error`` are both bound here, while building
-    the guard; only ``CloseHandle`` itself is looked up when the handle is
-    closed. Callers therefore reach this helper only on a host where pywin32
-    is importable, which the Windows transport already guarantees.
-
-    Returns
-    -------
-    HandleCloser
-        Guard that closes *handle* at most once.
-    """
-    return _bounded_thread.HandleCloser(
-        handle,
-        win32file=win32file,
-        suppress=(pywintypes.error,),
-    )
-
-
-def _request_synchronous_io_cancel(thread: threading.Thread) -> None:
-    """Ask Windows to abort *thread*'s in-flight synchronous I/O."""
-    # Closing the pipe handle does not reliably wake a thread already blocked
-    # inside ReadFile; CancelSynchronousIo does. The pywin32 modules are read
-    # from module globals here so the helper honours test and host stand-ins.
-    _bounded_thread.request_synchronous_io_cancel(
-        thread, win32file=win32file, win32api=win32api, pywintypes=pywintypes
-    )
-
-
-def _cancel_and_await_worker(
-    thread: threading.Thread, cancel: cabc.Callable[[], None]
-) -> bool:
-    """Abort the worker's I/O and wait, bounded, for the worker to exit.
-
-    Returning before the worker has exited would leave a daemon thread owning
-    the pipe handle the caller believes it has released, so the wait is not
-    optional; it is merely bounded by :data:`IO_CANCEL_GRACE`.
+    Imported here rather than at module scope so the module stays importable
+    off Windows, where :mod:`cmd_mox.ipc._win32_named_pipe_backend` binds
+    ``None`` module stand-ins and the transport is never started. A test that
+    fakes the platform replaces this function, exactly as it replaces the
+    server's construction site.
 
     Returns
     -------
-    bool
-        Whether the worker exited before the grace period elapsed.
+    NamedPipeBackend
+        The real Win32 adapter over the guarded ``pywin32`` bindings.
     """
-    return _bounded_thread.cancel_and_await_worker(
-        thread,
-        cancel,
-        _bounded_thread.CancelPolicy(
-            grace=IO_CANCEL_GRACE,
-            request_cancel=_request_synchronous_io_cancel,
-        ),
-    )
+    from ._win32_named_pipe_backend import Win32NamedPipeBackend
 
-
-#: Longest single ``Thread.join`` wait the platform accepts.
-_MAX_JOIN_SECONDS: typ.Final[float] = threading.TIMEOUT_MAX
-
-
-def _join_with_timeout_and_cancel(
-    thread: threading.Thread, deadline: float, cancel: cabc.Callable[[], None]
-) -> None:
-    """Join the thread within *deadline*; cancel and raise if still alive.
-
-    The remainder is recomputed before every wait, so a join that returns late
-    cannot start another join past the deadline. Each wait is also capped at
-    ``threading.TIMEOUT_MAX``, the largest timeout ``Thread.join`` accepts.
-    The timeout is not reported until the cancelled worker has terminated, so
-    the caller never resumes while a daemon thread still owns the pipe handle.
-    A worker surviving the bounded grace is named in the raised message.
-
-    Raises
-    ------
-    TimeoutError
-        If *thread* is still running once *deadline* has passed.
-    """
-    joined = False
-    while (left := remaining_or_none(deadline)) is not None:
-        joined = True
-        thread.join(min(left, _MAX_JOIN_SECONDS))
-        if not thread.is_alive():
-            return
-    if not joined:
-        # A worker that exited before the deadline was already spent still
-        # deserves the zero-length reap that reports it as finished.
-        thread.join(0.0)
-    if not thread.is_alive():
-        return
-    msg = "IPC client operation timed out"
-    if not _cancel_and_await_worker(thread, cancel):
-        msg += "; the I/O worker did not exit after cancellation"
-    raise TimeoutError(msg)
-
-
-def _extract_outcome(outcome: dict[str, typ.Any]) -> object:
-    """Extract the result from the outcome dict, raising any stored error.
-
-    Returns
-    -------
-    object
-        The worker thread's return value, or ``None`` when it produced none.
-
-    Raises
-    ------
-    BaseException
-        The exception captured by the worker thread, re-raised on the caller's
-        thread.
-    """  # ruff: ignore[docstring-extraneous-exception] - the stored worker-thread exception is re-raised verbatim and stays caller-visible
-    if (error := outcome.get("error")) is not None:
-        raise error
-    value = outcome.get("value", _SENTINEL)
-    if value is _SENTINEL:
-        value = None
-    return value
-
-
-def _run_blocking_io[T](
-    func: cabc.Callable[[], T],
-    *,
-    deadline: float,
-    cancel: cabc.Callable[[], None],
-) -> T:
-    """Execute *func* on a worker thread until completion or timeout.
-
-    The shared deadline is checked before the worker starts. An expired
-    request therefore fails without creating a thread to cancel, and the
-    cancellation grace below only ever applies to a worker that exists.
-
-    The budget is re-read after the worker starts, because constructing and
-    starting the thread spends part of the same deadline. A budget that runs
-    out during startup still reaches the cancel-and-join path: that is the
-    only path which waits for the worker to release the pipe handle.
-
-    The worker re-checks the deadline before running *func*, because
-    scheduling can hold the thread until after the caller has given up. That
-    check narrows the window rather than closing it: a deadline that expires
-    between the check and the first I/O call still lets that call start, and
-    the cancel-and-join path bounds what follows. The check runs inside the
-    outcome guard, so a worker that finds the budget spent re-raises its
-    ``TimeoutError`` on the caller's thread instead of returning ``None``.
-
-    A worker's result is accepted only while the budget remains. The join
-    returns as soon as the worker exits, which can be after the post-start
-    re-read saw a spent deadline; accepting the value then would report I/O
-    that completed past the caller's deadline as a success. A worker that
-    raised is still reported with its own error, which is the more specific
-    diagnosis.
-
-    Returns
-    -------
-    T
-        The value returned by *func*.
-    """
-    remaining(deadline)
-    outcome: dict[str, typ.Any] = {"value": _SENTINEL}
-
-    def run_once_started() -> T:
-        """Run *func* only while the shared budget remains."""
-        remaining(deadline)
-        return func()
-
-    thread = threading.Thread(
-        target=_bounded_thread.stash_outcome(outcome, run_once_started),
-        name="cmd-mox-ipc-io",
-        daemon=True,
-    )
-    thread.start()
-
-    _join_with_timeout_and_cancel(thread, deadline, cancel)
-    if outcome.get("error") is None:
-        # The join returns as soon as the worker exits, so a worker that
-        # finished after the deadline would otherwise hand back a result the
-        # caller has already stopped waiting for.
-        remaining(deadline)
-    return typ.cast("T", _extract_outcome(outcome))
+    return Win32NamedPipeBackend()
 
 
 def _log_connect_retry(
@@ -447,7 +283,13 @@ def _should_retry_pipe_error(exc: object, attempt: int, max_retries: int) -> boo
     return attempt < max_retries - 1
 
 
+def _bounded_delay(delay: float, deadline: float | None) -> float:
+    """Clamp *delay* to whatever budget *deadline* leaves, if any."""
+    return delay if deadline is None else min(delay, remaining(deadline))
+
+
 def _wait_for_pipe_availability(
+    backend: NamedPipeBackend,
     pipe_name: str,
     delay: float,
     *,
@@ -464,45 +306,17 @@ def _wait_for_pipe_availability(
     TimeoutError
         The shared deadline expired before the pipe became available.
     """  # ruff: ignore[docstring-extraneous-exception] - the shared budget raises it, not this helper
-
-    def bounded_wait(seconds: float) -> float:
-        """Clamp *seconds* to the remaining shared budget."""
-        return seconds if deadline is None else min(seconds, remaining(deadline))
-
-    wait_ms = timeout_ms(bounded_wait(delay))
+    wait_ms = timeout_ms(_bounded_delay(delay, deadline))
     try:
-        win32pipe.WaitNamedPipe(pipe_name, wait_ms)
-    except pywintypes.error:
-        time.sleep(bounded_wait(delay))
-
-
-def _create_pipe_handle(pipe_name: str) -> object:
-    """Create and configure a handle for *pipe_name*.
-
-    Returns
-    -------
-    object
-        The opaque pywin32 handle, switched to message read mode.
-    """
-    handle = win32file.CreateFile(
-        pipe_name,
-        win32file.GENERIC_READ | win32file.GENERIC_WRITE,
-        0,
-        None,
-        win32file.OPEN_EXISTING,
-        0,
-        None,
-    )
-    win32pipe.SetNamedPipeHandleState(
-        handle,
-        getattr(win32pipe, "PIPE_READMODE_MESSAGE", 2),
-        None,
-        None,
-    )
-    return handle
+        backend.wait_named_pipe(pipe_name, wait_ms)
+    except backend.error:
+        # A wait that cannot be satisfied is only a hint; the retry loop has
+        # the final say and the sleep below keeps it from spinning.
+        time.sleep(_bounded_delay(delay, deadline))
 
 
 def _connect_pipe_with_retries(
+    backend: NamedPipeBackend,
     pipe_name: os.PathLike[str] | str,
     context: _ConnectionContext,
     *,
@@ -514,10 +328,22 @@ def _connect_pipe_with_retries(
     to one computed from the context timeout. The chosen deadline bounds every
     attempt, so retries can never extend the caller's budget.
 
+    Parameters
+    ----------
+    backend:
+        The Win32 port every open and wait goes through.
+    pipe_name:
+        The pipe to open, as a path-like or a string.
+    context:
+        Transport settings for this request.
+    deadline:
+        Absolute budget shared with the rest of the request, when the caller
+        has one.
+
     Returns
     -------
     object
-        The opaque pywin32 handle to the connected pipe.
+        The opened, message-mode pipe handle.
     """
     pipe_name_str = os.fspath(pipe_name)
     connect_deadline = resolve_deadline(
@@ -531,11 +357,12 @@ def _connect_pipe_with_retries(
     def open_handle(_attempt: int) -> object:
         """Open the pipe only while the shared connect budget remains."""
         remaining(connect_deadline)
-        return _create_pipe_handle(pipe_name_str)
+        return backend.open_pipe(pipe_name_str)
 
     def sleep(delay: float) -> None:
         """Wait for the pipe to become available, bounded by the connect deadline."""
         _wait_for_pipe_availability(
+            backend,
             pipe_name_str,
             delay,
             deadline=connect_deadline,
@@ -552,6 +379,45 @@ def _connect_pipe_with_retries(
     )
 
 
+def _read_pipe_reply(
+    backend: NamedPipeBackend,
+    handle: object,
+    deadline: float,
+) -> bytes:
+    """Read the reply from *handle* within *deadline*.
+
+    Returns
+    -------
+    bytes
+        Every byte of the server's reply.
+    """
+    session = PipeIoSession(backend=backend)
+
+    def read_chunk(chunk_size: int) -> tuple[int, bytes]:
+        """Read one chunk through the shared client-side overlapped helper."""
+        try:
+            return read_overlapped_chunk(
+                session,
+                handle,
+                chunk_size=chunk_size,
+                deadline=deadline,
+            )
+        except OverlappedCancelled as exc:
+            # The client has no shutdown event, so its only cancellation is
+            # the deadline; the helper's own signal is translated to the one
+            # message every client timeout reports.
+            raise TimeoutError(TIMEOUT_MESSAGE) from exc
+
+    return read_pipe_message(
+        read_chunk=read_chunk,
+        error=backend.error,
+        options=PipeReadOptions(
+            chunk_size=PIPE_CHUNK_SIZE,
+            max_bytes=MAX_MESSAGE_SIZE,
+        ),
+    )
+
+
 def _send_pipe_request(
     sock_path: Path,
     payload: bytes,
@@ -564,47 +430,41 @@ def _send_pipe_request(
     down the same budget. A caller that supplies no deadline grants the context
     timeout from now, measured after the payload was encoded.
 
-    A reply that expires may report its timeout up to the cancellation grace
-    later, because the overlapped worker is cancelled and drained before the
-    handle is released.
+    Both I/O phases run through the same overlapped helper the server uses, so
+    an expired request is cancelled and drained on the thread that issued it
+    rather than abandoned to a helper thread. That makes the timeout report
+    exact: there is no cancellation grace to wait out and no worker left
+    holding the handle.
 
     Returns
     -------
     bytes
         Every byte of the server's reply.
     """
+    backend = _create_backend()
     pipe_name = derive_pipe_name(sock_path)
     deadline = resolve_deadline(
         context.timeout, fallback=context.deadline, compute=compute_deadline
     )
     handle = _connect_pipe_with_retries(
+        backend,
         pipe_name,
         context,
         deadline=deadline,
     )
-    closer = _pipe_handle_closer(handle)
     try:
-        _run_blocking_io(
-            lambda: write_pipe_payload(
-                handle,
-                payload,
-                win32file=win32file,
-            ),
+        write_overlapped_message(
+            PipeIoSession(backend=backend),
+            handle,
+            payload,
             deadline=deadline,
-            cancel=closer.close,
         )
-        return _run_blocking_io(
-            lambda: read_pipe_message(
-                handle,
-                win32file=win32file,
-                pywintypes=pywintypes,
-                options=PipeReadOptions(chunk_size=PIPE_CHUNK_SIZE),
-            ),
-            deadline=deadline,
-            cancel=closer.close,
-        )
+        return _read_pipe_reply(backend, handle, deadline)
     finally:
-        closer.close()
+        # Closing is unconditional and last: the helper has already drained
+        # any cancelled operation by the time its error escapes, so the handle
+        # is safe to release on every path.
+        backend.close_handle(handle)
 
 
 def _build_request_envelope(kind: str, data: dict[str, typ.Any]) -> tuple[bytes, str]:
@@ -707,9 +567,9 @@ def invoke_server(
 
     Both transports share one absolute deadline across connecting, writing the
     request, and reading the reply, so retries and connection attempts cannot
-    extend the caller's budget. On Windows an expired request may take up to a
-    further second to cancel and drain its overlapped I/O before the timeout is
-    reported.
+    extend the caller's budget. On Windows an expired request cancels and
+    drains its overlapped I/O on the calling thread before the timeout is
+    reported, so the report is not delayed past the deadline.
 
     Parameters
     ----------
@@ -745,9 +605,9 @@ def report_passthrough_result(
     """Send passthrough execution results back to the IPC server.
 
     Both transports share one absolute deadline across connecting, writing the
-    report, and reading the acknowledgement. On Windows an expired report may
-    take up to a further second to cancel and drain its overlapped I/O before
-    the timeout is reported.
+    report, and reading the acknowledgement. On Windows an expired report
+    cancels and drains its overlapped I/O on the calling thread before the
+    timeout is reported.
 
     Parameters
     ----------

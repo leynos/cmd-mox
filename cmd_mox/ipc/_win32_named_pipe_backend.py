@@ -1,18 +1,19 @@
 """Win32 adapter for the named-pipe transport's :class:`NamedPipeBackend` port.
 
-The server transport reaches ``pywin32`` through
-:class:`Win32NamedPipeBackend` rather than through module globals of its own, so
-it runs unchanged against a fake adapter on any platform. The port also exposes
-``win32file`` and ``pywintypes`` views, because the shared ``read_pipe_message``
-and ``write_pipe_payload`` helpers in :mod:`cmd_mox.ipc.windows` perform
-synchronous I/O and match ``pywintypes.error`` themselves. The guarded module
-bindings live in :mod:`cmd_mox.ipc.windows`, which owns the single import guard
-for the whole package; this adapter only binds the ones it needs onto an
-instance.
+Both endpoints of a pipe exchange reach ``pywin32`` through
+:class:`Win32NamedPipeBackend` rather than through module globals of their own,
+so they run unchanged against a fake adapter on any platform. The port exposes
+no raw module view: every operation a caller needs - including opening the
+client end, waiting for a busy pipe, and issuing an overlapped write - is a
+named method here, so the adapter's whole Win32 dependency is auditable in one
+file. The guarded module bindings live in :mod:`cmd_mox.ipc.windows`, which
+owns the single import guard for the whole package; this adapter only binds
+the ones it needs onto an instance.
 """
 
 from __future__ import annotations
 
+import contextlib
 import typing as typ
 
 from .windows import (
@@ -20,8 +21,6 @@ from .windows import (
     NamedPipeCreateSpec,
     PipeFileOpenSpec,
     PyWinErrorProtocol,
-    PyWinTypesProtocol,
-    Win32FileProtocol,
     pywintypes,
     win32event,
     win32file,
@@ -54,8 +53,6 @@ class Win32NamedPipeBackend(NamedPipeBackend):
         self._win32file = win32file
         self._win32pipe = win32pipe
 
-        self.win32file: Win32FileProtocol = win32file
-        self.pywintypes: PyWinTypesProtocol = pywintypes
         self.error: type[PyWinErrorProtocol] = pywintypes.error
 
         self.INFINITE: int = self._win32event.INFINITE
@@ -313,6 +310,77 @@ class Win32NamedPipeBackend(NamedPipeBackend):
             spec.flags_and_attributes,
             spec.template_file,
         )
+
+    @typ.override
+    def open_pipe(self, name: str) -> object:
+        """Open a client end of *name* for duplex, message-mode, overlapped I/O.
+
+        The handle is opened with ``FILE_FLAG_OVERLAPPED`` because every
+        blocking call the transport makes is issued against an ``OVERLAPPED``
+        structure. A handle opened without it completes synchronously, so a
+        deadline could not cancel the operation and the read would block its
+        thread past every budget the transport maintains.
+
+        Mode setup is undone on failure: a handle left open when
+        ``SetNamedPipeHandleState`` fails would leak, because the caller only
+        receives a handle from a successful call and therefore never closes
+        the one this method abandoned.
+
+        Parameters
+        ----------
+        name:
+            Fully qualified pipe name, as produced by
+            :func:`~cmd_mox.ipc.windows.derive_pipe_name`.
+
+        Returns
+        -------
+        object
+            The opened, message-mode handle.
+
+        Raises
+        ------
+        pywintypes.error
+            If the open or the mode change fails. The handle is closed first
+            when only the mode change fails.
+        """  # ruff: ignore[docstring-extraneous-exception] - pywintypes.error is raised by the forwarded Win32 calls, not named in this body
+        handle = self._win32file.CreateFile(
+            name,
+            self._win32file.GENERIC_READ | self._win32file.GENERIC_WRITE,
+            0,
+            None,
+            self._win32file.OPEN_EXISTING,
+            self._win32file.FILE_FLAG_OVERLAPPED,
+            None,
+        )
+        try:
+            # ``getattr`` rather than attribute access: the constant is
+            # documented but absent from some pywin32 builds, and message mode
+            # is the documented value 2 in every build that omits it.
+            self._win32pipe.SetNamedPipeHandleState(
+                handle,
+                getattr(self._win32pipe, "PIPE_READMODE_MESSAGE", 2),
+                None,
+                None,
+            )
+        except self.error:
+            # Releasing the abandoned handle must not mask the mode failure.
+            with contextlib.suppress(self.error):
+                self._win32file.CloseHandle(handle)
+            raise
+        return handle
+
+    @typ.override
+    def wait_named_pipe(self, name: str, timeout_ms: int) -> None:
+        """Wait for *name* to have a free instance, bounded by *timeout_ms*.
+
+        Parameters
+        ----------
+        name:
+            Fully qualified pipe name to wait on.
+        timeout_ms:
+            Milliseconds to wait before reporting the pipe as still busy.
+        """
+        self._win32pipe.WaitNamedPipe(name, timeout_ms)
 
     @typ.override
     def close_handle(self, handle: object) -> None:

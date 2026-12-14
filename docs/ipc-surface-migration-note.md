@@ -156,8 +156,10 @@ The retry loop is an implementation detail of the client.
   `invoke_server`, and `report_passthrough_result`.
 - Retry defaults are unchanged: three attempts, a 0.05-second base backoff, and
   0.2 jitter.
-- `Win32FileProtocol`, `PyWinTypesProtocol`, and `PyWinErrorProtocol` keep
-  their public names and meaning.
+- `PyWinErrorProtocol` keeps its public name and meaning. `Win32FileProtocol`
+  and `PyWinTypesProtocol` are removed along with the raw pywin32 module views
+  on `NamedPipeBackend`; callers that used them must go through the port's own
+  methods (`read_file`, `write_file`, `open_pipe`, and so on) instead.
 - The private deadline module is now `cmd_mox.ipc.deadline`; the functions it
   exposes keep their names and behaviour.
 - Message kinds, wire payloads, server behaviour, and the record, replay, and

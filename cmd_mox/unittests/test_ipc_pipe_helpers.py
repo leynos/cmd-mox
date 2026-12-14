@@ -5,15 +5,12 @@ from __future__ import annotations
 import threading
 import types
 import typing as typ
-from pathlib import Path
 
 import hypothesis.strategies as st
 import pytest
 from hypothesis import given
 
-from cmd_mox.ipc import client
 from cmd_mox.ipc._server_core import _RequestResult
-from cmd_mox.ipc.client import RetryConfig, _ConnectionContext, _send_pipe_request
 from cmd_mox.ipc.named_pipe import _NamedPipeState
 from cmd_mox.ipc.windows import (
     ERROR_BROKEN_PIPE,
@@ -22,13 +19,11 @@ from cmd_mox.ipc.windows import (
     PIPE_CHUNK_SIZE,
     PipeMessageTooLargeError,
     PipeReadOptions,
-    Win32FileProtocol,
+    PyWinErrorProtocol,
     _read_pipe_chunk,
     read_pipe_message,
-    write_pipe_payload,
 )
 from cmd_mox.unittests._named_pipe_fakes import (
-    UNEXPECTED_WINERROR,
     FakeNamedPipeBackend,
     FakeWin32File,
     FakeWinError,
@@ -36,145 +31,6 @@ from cmd_mox.unittests._named_pipe_fakes import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-
-class _UnusedError(Exception):
-    """Placeholder ``pywintypes.error`` for readers that never raise."""
-
-
-class _FakeWin32File(Win32FileProtocol):
-    """Scripted pywin32 file double that records writes, flushes, and closes."""
-
-    def __init__(self, responses: list[object]) -> None:
-        """Store the scripted ``ReadFile`` responses and empty recordings."""
-        self.responses = list(responses)
-        self.writes: list[tuple[object, bytes]] = []
-        self.flushes: list[object] = []
-        self.closes: list[object] = []
-
-    def ReadFile(self, handle: object, chunk_size: int) -> tuple[int, bytes]:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
-        """Return the next scripted ReadFile response, raising it if it is an error."""
-        if not self.responses:
-            msg = "No response configured"
-            raise AssertionError(msg)
-        response = self.responses.pop(0)
-        if isinstance(response, Exception):
-            raise response
-        return response  # type: ignore[return-value, ty:invalid-return-type]
-
-    def WriteFile(self, handle: object, payload: bytes) -> None:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
-        """Record the handle and payload of each write."""
-        self.writes.append((handle, payload))
-
-    def FlushFileBuffers(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
-        """Record the handle of each flush."""
-        self.flushes.append(handle)
-
-    def CloseHandle(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
-        """Record the handle of each close."""
-        self.closes.append(handle)
-
-    @typ.override
-    def AllocateReadBuffer(self, size: int) -> bytearray:
-        """Allocate a zeroed buffer of *size* bytes.
-
-        Returns
-        -------
-        bytearray
-            A zeroed buffer standing in for a pywin32 read buffer.
-        """
-        return bytearray(size)
-
-    @typ.override
-    def GetOverlappedResult(
-        self,
-        handle: object,
-        overlapped: object,
-        wait: bool,
-    ) -> int:
-        """Fail because these tests drive only synchronous reads."""
-        msg = (
-            "overlapped completion is not scripted for "
-            f"{handle!r} {overlapped!r} {wait}"
-        )
-        raise AssertionError(msg)
-
-    @typ.override
-    def CancelIoEx(self, handle: object, overlapped: object) -> None:
-        """Fail because these tests drive only synchronous reads."""
-        msg = f"overlapped cancellation is not scripted for {handle!r} {overlapped!r}"
-        raise AssertionError(msg)
-
-
-def test_read_pipe_message_logs_unexpected_status(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Unexpected status codes should be logged and return partial data."""
-    caplog.set_level("WARNING")
-    win32file = _FakeWin32File([(999, b"partial")])
-
-    payload = read_pipe_message(
-        object(),
-        win32file=win32file,
-        pywintypes=types.SimpleNamespace(error=Exception),
-    )
-
-    assert payload == b"partial"
-    assert any("Unexpected ReadFile status" in rec.message for rec in caplog.records)
-
-
-def test_write_pipe_payload_propagates_flush_errors() -> None:
-    """A flush failure is recorded and reaches the caller unchanged."""
-    exc = FakeWinError(UNEXPECTED_WINERROR)
-    file_fake = FakeWin32File(flush_errors=[exc])
-    win32file = FakeNamedPipeBackend(win32file=file_fake).win32file
-    handle = object()
-
-    with pytest.raises(FakeWinError) as excinfo:
-        write_pipe_payload(handle, b"payload", win32file=win32file)
-
-    assert excinfo.value is exc, "the flush error was replaced"
-    assert file_fake.writes == [(handle, b"payload")], "the payload was not written"
-    assert file_fake.flushes == [handle], "the flush attempt was not recorded"
-
-
-def test_send_pipe_request_uses_shared_helpers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Client request path should delegate to shared pipe helpers."""
-    writes: list[tuple[object, bytes, object]] = []
-    handle = object()
-
-    def fake_write(h: object, payload: bytes, *, win32file: object) -> None:
-        """Record each write made by the client request path."""
-        writes.append((h, payload, win32file))
-
-    def fake_read(
-        h: object, *, win32file: object, pywintypes: object, options: object
-    ) -> bytes:
-        """Return a canned response in place of the shared pipe read."""
-        return b"response"
-
-    monkeypatch.setattr("cmd_mox.ipc.client.write_pipe_payload", fake_write)
-    monkeypatch.setattr("cmd_mox.ipc.client.read_pipe_message", fake_read)
-    monkeypatch.setattr(
-        "cmd_mox.ipc.client._connect_pipe_with_retries",
-        lambda *args, **kwargs: handle,
-    )
-    monkeypatch.setattr(
-        "cmd_mox.ipc.client.pywintypes", types.SimpleNamespace(error=Exception)
-    )
-
-    result = _send_pipe_request(
-        Path("socket"),
-        b"payload",
-        _ConnectionContext(timeout=1.0, retry_config=RetryConfig()),
-    )
-
-    assert result == b"response"
-    assert writes
-    assert writes[0][0] is handle
-    assert writes[0][1] == b"payload"
 
 
 def test_named_pipe_handler_uses_shared_helpers(
@@ -185,12 +41,12 @@ def test_named_pipe_handler_uses_shared_helpers(
     read_calls: list[object] = []
     handle = object()
 
-    def fake_read(handle_obj: object, **_kwargs: object) -> bytes:
-        """Record the handle read from and return a raw request payload."""
-        read_calls.append(handle_obj)
+    def fake_read(**_kwargs: object) -> bytes:
+        """Record the read and return a raw request payload."""
+        read_calls.append("read")
         return b"raw-request"
 
-    def fake_deliver(handle_obj: object, payload: bytes, _deadline: float) -> bool:
+    def fake_deliver(handle_obj: object, payload: bytes) -> bool:
         """Record the delivered reply and report a confirmed delivery."""
         delivered.append((handle_obj, payload))
         return True
@@ -222,7 +78,7 @@ def test_named_pipe_handler_uses_shared_helpers(
 
     state._handle_client(handle)
 
-    assert read_calls == [handle]
+    assert read_calls == ["read"]
     assert delivered == [(handle, b"processed")]
     assert file_fake.closed == [handle], "the client handle was not closed"
 
@@ -270,12 +126,11 @@ def test_read_pipe_message_accepts_messages_within_the_limit(
     """A message at or below the limit is returned in full."""
     responses: list[object] = [(ERROR_MORE_DATA, chunk) for chunk in chunks[:-1]]
     responses.append((0, chunks[-1]))
-    win32file = _FakeWin32File(responses)
+    read_chunk = _ScriptedChunkReader(responses)
 
     payload = read_pipe_message(
-        object(),
-        win32file=win32file,
-        pywintypes=types.SimpleNamespace(error=_UnusedError),
+        read_chunk=read_chunk,
+        error=_FakeWinError,
         options=PipeReadOptions(chunk_size=4, max_bytes=max_bytes),
     )
 
@@ -284,7 +139,7 @@ def test_read_pipe_message_accepts_messages_within_the_limit(
 
 def test_read_pipe_message_rejects_oversized_multi_chunk_message() -> None:
     """A multi-chunk message beyond the limit is refused, not buffered."""
-    win32file = _FakeWin32File([
+    read_chunk = _ScriptedChunkReader([
         (ERROR_MORE_DATA, b"abcd"),
         (ERROR_MORE_DATA, b"efgh"),
         (0, b"ijkl"),
@@ -292,25 +147,54 @@ def test_read_pipe_message_rejects_oversized_multi_chunk_message() -> None:
 
     with pytest.raises(PipeMessageTooLargeError) as excinfo:
         read_pipe_message(
-            object(),
-            win32file=win32file,
-            pywintypes=types.SimpleNamespace(error=_UnusedError),
+            read_chunk=read_chunk,
+            error=_FakeWinError,
             options=PipeReadOptions(chunk_size=4, max_bytes=8),
         )
 
     assert excinfo.value.received == 12, "byte count not reported"
     assert excinfo.value.limit == 8, "limit not reported"
-    assert not win32file.responses, "reader stopped before the final chunk"
+    assert not read_chunk.responses, "reader stopped before the final chunk"
     assert "abcd" not in str(excinfo.value), "message data leaked into the error"
 
 
-class _FakeWinError(Exception):
+class _FakeWinError(PyWinErrorProtocol):
     """Minimal ``pywintypes.error`` double carrying a Windows error code."""
 
     def __init__(self, winerror: int) -> None:
         """Store the Windows error code on the exception."""
         super().__init__(winerror)
         self.winerror = winerror
+
+
+class _ScriptedChunkReader:
+    """Chunk reader replaying scripted ``(status, data)`` outcomes in order."""
+
+    def __init__(self, responses: list[object]) -> None:
+        """Store the scripted outcomes that each read consumes in turn."""
+        self.responses = list(responses)
+
+    def __call__(self, _chunk_size: int) -> tuple[int, bytes]:
+        """Return the next scripted outcome, raising it when it is an error.
+
+        Returns
+        -------
+        tuple[int, bytes]
+            The scripted status and chunk.
+
+        Raises
+        ------
+        AssertionError
+            If the script is exhausted, so a reader that over-reads fails
+            loudly instead of looping forever.
+        """
+        if not self.responses:
+            msg = "no scripted read response remains"
+            raise AssertionError(msg)
+        response = self.responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return typ.cast("tuple[int, bytes]", response)
 
 
 def _scripted_read_chunk(
@@ -367,14 +251,11 @@ def _read_scripted_message(
 ) -> bytes:
     """Read a scripted message through the injected reader."""
     return read_pipe_message(
-        object(),
-        # The injected reader means this value is never dereferenced.
-        win32file=typ.cast("Win32FileProtocol", None),
-        pywintypes=types.SimpleNamespace(error=_FakeWinError),
+        read_chunk=_scripted_read_chunk(steps, broken_pipe_at=broken_pipe_at),
+        error=_FakeWinError,
         options=PipeReadOptions(
             chunk_size=chunk_size,
             max_bytes=max_bytes,
-            read_chunk=_scripted_read_chunk(steps, broken_pipe_at=broken_pipe_at),
         ),
     )
 
@@ -457,9 +338,7 @@ def test_read_pipe_chunk_reports_peer_disconnection() -> None:
         """Raise a broken-pipe error to simulate the peer disconnecting."""
         raise _FakeWinError(ERROR_BROKEN_PIPE)
 
-    result = _read_pipe_chunk(
-        reader, 4, pywintypes=types.SimpleNamespace(error=_FakeWinError)
-    )
+    result = _read_pipe_chunk(reader, 4, error=_FakeWinError)
 
     assert result is None, "a broken pipe should signal completion"
 
@@ -473,9 +352,7 @@ def test_read_pipe_chunk_propagates_unexpected_errors() -> None:
         raise _FakeWinError(unexpected)
 
     with pytest.raises(_FakeWinError) as excinfo:
-        _read_pipe_chunk(
-            reader, 4, pywintypes=types.SimpleNamespace(error=_FakeWinError)
-        )
+        _read_pipe_chunk(reader, 4, error=_FakeWinError)
 
     assert excinfo.value.winerror == unexpected, "wrong error propagated"
 
@@ -490,10 +367,9 @@ def test_read_pipe_message_uses_the_injected_reader() -> None:
         return 0, b"payload"
 
     payload = read_pipe_message(
-        object(),
-        win32file=_FakeWin32File([]),
-        pywintypes=types.SimpleNamespace(error=_UnusedError),
-        options=PipeReadOptions(chunk_size=17, read_chunk=reader),
+        read_chunk=reader,
+        error=_FakeWinError,
+        options=PipeReadOptions(chunk_size=17),
     )
 
     assert payload == b"payload", "injected reader was not used"
@@ -604,53 +480,3 @@ def test_pipe_read_options_take_chunk_size_before_max_bytes() -> None:
     assert (options.chunk_size, options.max_bytes) == (4, 8), (
         "the positional bounds were reordered"
     )
-
-
-def test_synchronous_io_cancel_is_skipped_without_pywin32() -> None:
-    """The cancellation request is inert when the Windows API is absent."""
-    worker = threading.Thread(target=lambda: None, daemon=True)
-    worker.start()
-    worker.join()
-
-    client._request_synchronous_io_cancel(worker)
-
-
-def test_synchronous_io_cancel_opens_and_closes_the_thread_handle(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """When exposed, ``CancelSynchronousIo`` runs against the worker's handle."""
-    handle = object()
-    cancelled: list[object] = []
-    closed: list[object] = []
-    opened: list[tuple[object, ...]] = []
-
-    monkeypatch.setattr(
-        client,
-        "win32api",
-        types.SimpleNamespace(
-            OpenThread=lambda *args: (opened.append(args), handle)[1]
-        ),
-    )
-    monkeypatch.setattr(
-        client,
-        "win32file",
-        types.SimpleNamespace(
-            CancelSynchronousIo=cancelled.append,
-            CloseHandle=closed.append,
-        ),
-    )
-    # A Windows host always has pywintypes alongside win32file; stub it too so
-    # the handle guard can resolve the error type it suppresses.
-    monkeypatch.setattr(
-        client, "pywintypes", types.SimpleNamespace(error=_FakeWinError)
-    )
-    worker = threading.Thread(target=lambda: None, daemon=True)
-    worker.start()
-    worker.join()
-
-    client._request_synchronous_io_cancel(worker)
-
-    assert cancelled == [handle], "the worker's I/O was not cancelled"
-    assert closed == [handle], "the thread handle was not closed"
-    assert len(opened) == 1, "the thread handle was not opened once"
-    assert opened[0][2] == worker.native_id, "wrong thread targeted"

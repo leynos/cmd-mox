@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import typing as typ
 
+import pytest
+
 from cmd_mox.ipc import _win32_named_pipe_backend as backend_module
 from cmd_mox.ipc._win32_named_pipe_backend import Win32NamedPipeBackend
 from cmd_mox.ipc.windows import NamedPipeCreateSpec, PipeFileOpenSpec
@@ -30,8 +32,6 @@ from cmd_mox.unittests._named_pipe_fakes import FakeOverlapped, FakeWinError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    import pytest
 
 #: Returned by every stub call so a test can recognise it as the forwarded value.
 _SENTINEL: typ.Final[object] = object()
@@ -262,10 +262,25 @@ def test_construction_binds_the_modules_and_constants(
         if isinstance(value, int) and name.isupper()
     }
     assert bound == expected, "the adapter's bound constants differ from the table"
-    assert backend.win32file is modules.win32file, "the file view was not exposed"
-    assert backend.pywintypes is modules.pywintypes, "the types view was not exposed"
     assert backend.error is FakeWinError, "the error type was not exposed"
     assert not modules.calls, "construction issued a Win32 call of its own"
+
+
+def test_the_port_exposes_no_raw_module_view(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No ``win32file`` or ``pywintypes`` view leaks through the backend.
+
+    A module-valued attribute would let a caller perform raw I/O - and match a
+    raw error type - outside the port, which is the bypass this seam exists to
+    prevent. Only the error type and the integer constants are published.
+    """
+    modules = _StubModules()
+
+    backend = modules.install(monkeypatch)
+
+    for name in ("win32file", "pywintypes", "win32pipe", "win32event"):
+        assert not hasattr(backend, name), f"the backend leaked its {name} view"
 
 
 def test_create_event_requests_a_manual_reset_unnamed_event(
@@ -481,6 +496,77 @@ def test_close_handle_forwards_the_handle(
     backend.close_handle(handle)
 
     assert modules.calls == [("win32file", "CloseHandle", (handle,))]
+
+
+def test_open_pipe_opens_overlapped_duplex_in_message_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The client open requests overlapped, duplex access and message mode.
+
+    ``FILE_FLAG_OVERLAPPED`` is the load-bearing flag: without it every later
+    overlapped call completes synchronously and no deadline can cancel it.
+    """
+    modules = _StubModules()
+    backend = modules.install(monkeypatch)
+
+    handle = backend.open_pipe(r"\\.\pipe\cmdmox-1")
+
+    assert handle is _SENTINEL, "the opened handle was not returned"
+    assert modules.calls == [
+        (
+            "win32file",
+            "CreateFile",
+            (
+                r"\\.\pipe\cmdmox-1",
+                0x8000_0000 | 0x4000_0000,
+                0,
+                None,
+                3,
+                0x4000_0000,
+                None,
+            ),
+        ),
+        ("win32pipe", "SetNamedPipeHandleState", (_SENTINEL, 2, None, None)),
+    ], "the client open did not request overlapped duplex message mode"
+
+
+def test_open_pipe_closes_the_handle_when_mode_setup_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed mode change releases the handle instead of leaking it."""
+    modules = _StubModules()
+    backend = modules.install(monkeypatch)
+    failure = FakeWinError(87)
+
+    def fail_mode(*_args: object) -> None:
+        """Reject the mode change the way an unusable pipe handle would."""
+        raise failure
+
+    monkeypatch.setattr(modules.win32pipe, "SetNamedPipeHandleState", fail_mode)
+
+    with pytest.raises(FakeWinError) as excinfo:
+        backend.open_pipe(r"\\.\pipe\cmdmox-1")
+
+    assert excinfo.value is failure, "the mode failure was replaced"
+    assert modules.calls[-1] == (
+        "win32file",
+        "CloseHandle",
+        (_SENTINEL,),
+    ), "the abandoned handle was not closed"
+
+
+def test_wait_named_pipe_forwards_the_name_and_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The availability wait forwards both arguments unchanged."""
+    modules = _StubModules()
+    backend = modules.install(monkeypatch)
+
+    backend.wait_named_pipe(r"\\.\pipe\cmdmox-1", 250)
+
+    assert modules.calls == [
+        ("win32pipe", "WaitNamedPipe", (r"\\.\pipe\cmdmox-1", 250))
+    ]
 
 
 def test_create_file_detects_a_transposed_field(

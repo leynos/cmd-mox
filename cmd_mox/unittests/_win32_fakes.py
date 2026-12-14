@@ -15,8 +15,7 @@ from __future__ import annotations
 import dataclasses as dc
 import typing as typ
 
-from cmd_mox.ipc import named_pipe
-from cmd_mox.ipc.windows import NamedPipeCreateSpec
+from cmd_mox.ipc.windows import ERROR_MORE_DATA, NamedPipeCreateSpec
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -359,7 +358,7 @@ class FakeWin32File:
         if script.error is not None:
             raise script.error
         if script.more:
-            raise FakeWinError(named_pipe.ERROR_MORE_DATA)
+            raise FakeWinError(ERROR_MORE_DATA)
         return copied
 
     def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
@@ -411,6 +410,8 @@ class FakeWin32Pipe:
         self.connect_calls: list[object] = []
         self.connect_overlapped: list[tuple[object, object]] = []
         self.disconnected: list[object] = []
+        self.wait_calls: list[tuple[str, int]] = []
+        self.mode_calls: list[tuple[object, ...]] = []
         self.trace: list[IoCall] = trace if trace is not None else []
 
     def CreateNamedPipe(self, *args: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
@@ -450,6 +451,29 @@ class FakeWin32Pipe:
         self.trace.append(IoCall("disconnect", handle))
         if self._disconnect_error is not None:
             raise self._disconnect_error
+
+    def SetNamedPipeHandleState(self, *args: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+        """Record the mode change the client applies to a new handle.
+
+        Parameters
+        ----------
+        args:
+            The handle, read mode, collect mode, and maximum collection count,
+            exactly as ``win32pipe`` receives them.
+        """
+        self.mode_calls.append(args)
+
+    def WaitNamedPipe(self, name: str, timeout_ms: int) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+        """Record the availability wait a retrying client issues.
+
+        Parameters
+        ----------
+        name:
+            The pipe name the client waited on.
+        timeout_ms:
+            Milliseconds the client was willing to wait.
+        """
+        self.wait_calls.append((name, timeout_ms))
 
 
 class FakeWin32Event:
