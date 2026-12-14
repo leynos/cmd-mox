@@ -243,7 +243,31 @@ for production.
 
 ## Outcomes & retrospective
 
-To be completed during implementation.
+All three milestones are implemented and their gates pass. Both transports now
+report a connection through one vocabulary in
+`cmd_mox/ipc/_connection_events.py`, and that vocabulary is retained in counter
+keys, so the issue's headline defect — a Unix connection failure losing its
+category — is fixed. The stdin capture is a distinct `StdinCaptureEvent`, and
+the public IPC classes and the three guides document the verified behaviour.
+
+Lessons worth carrying forward:
+
+- The 800-line file ceiling forced a clean seam: extracting the named-pipe
+  serving policy to `_named_pipe_serving.py` left `named_pipe.py` with only its
+  accept loop, admission, and I/O primitives, and made the read/pipeline/reply
+  staging readable in one place.
+- Two deterministic gates caught writing that would otherwise have reached
+  review: the duplication gate flagged the near-identical per-transport
+  wrappers (fixed with one `connection_reporter` factory) and the two capture
+  filters (fixed with one `_of_type` helper); CodeScene's delta gate flagged
+  the reply test module's cohesion (fixed by inlining a single-use helper).
+- A docstring is a claim to verify. The plan's premise that a named-pipe read
+  keeps a fixed 30-second limit was false on `main` — #409 had already removed
+  it — and the first docstring draft repeated it. Reading the read path caught
+  it before review.
+- The freethreaded 3.15 build on this host makes a parallel full-suite run
+  unreliable for timing-sensitive tests; per-file reruns and a serial run
+  separate genuine regressions from host contention.
 
 ## Conformance basis
 
