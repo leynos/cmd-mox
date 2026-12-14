@@ -258,8 +258,9 @@ class IPCEvent:
 #:
 #: The capture module owns the same set as ``cmd_mox._stdin_capture._Strategy``.
 #: The two are declared separately because the capture module must stay
-#: importable without the IPC package, and ``test_stdin_capture_event`` asserts
-#: the two sets are identical so they cannot drift.
+#: importable without the IPC package, and the
+#: ``test_stdin_strategy_matches_the_capture_module`` test asserts the two sets
+#: are identical so they cannot drift.
 type StdinStrategy = typ.Literal["win32", "regular", "poll", "fallback"]
 
 
