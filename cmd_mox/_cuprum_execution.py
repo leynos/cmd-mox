@@ -41,6 +41,12 @@ if typ.TYPE_CHECKING:
 
     from cuprum.sh import ExecutionContext, SafeCmd
 
+# Cached outcome of the first Cuprum import attempt: True when available, False
+# when it failed, None before ``warm`` has run. Caching stops ``run_command``
+# from retrying a slow failing import and charging its cost a second time to
+# the shim's IPC budget.
+_CUPRUM_STATE: bool | None = None
+
 
 @dc.dataclass(frozen=True, slots=True)
 class LaunchRequest:
@@ -223,7 +229,9 @@ def warm() -> float:
     Returns
     -------
     float
-        Seconds spent importing Cuprum, or ``0.0`` when it is unavailable.
+        Seconds spent attempting the import, whether it succeeded or failed. The
+        shim extends its deadline by this much, so even a slow failed import is
+        not charged against the caller's IPC budget.
 
     Notes
     -----
@@ -231,19 +239,26 @@ def warm() -> float:
     must never raise. Any import failure — a missing module, a broken native
     extension raising ``ImportError``, or an ``OSError`` during a partial
     install — is treated as "unavailable"; the passthrough then uses the
-    standard-library fallback rather than surfacing a traceback.
+    standard-library fallback rather than surfacing a traceback. The outcome is
+    cached so ``run_command`` does not retry (and re-charge) a failing import.
     """
+    global _CUPRUM_STATE
     # Deferred: a mocked interaction must never pay this cost.
     import time
+
+    if _CUPRUM_STATE is not None:
+        return 0.0
 
     start = time.perf_counter()
     try:
         import cuprum
     except Exception:  # ruff: ignore[blind-except] - a passthrough must not traceback on any import failure
-        return 0.0
+        _CUPRUM_STATE = False
+        return time.perf_counter() - start
     # Reference the module so the import is not reported as dead; the point is
     # the side effect of loading it, not any attribute.
     _ = cuprum.__name__
+    _CUPRUM_STATE = True
     return time.perf_counter() - start
 
 
@@ -265,6 +280,8 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     CommandOutcome
         Decoded output and the child's exit status.
     """
+    if _CUPRUM_STATE is False:
+        return _run_without_cuprum(request)
     try:
         from cuprum import StdinInput
     except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback

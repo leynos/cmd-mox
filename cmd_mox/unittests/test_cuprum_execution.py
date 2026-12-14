@@ -118,26 +118,31 @@ def test_run_command_translates_stdin_bytes_on_windows() -> None:
     assert outcome.stdout == repr(b"a\r\nb")
 
 
-def test_warm_never_raises_on_import_failure(tmp_path: Path) -> None:
-    """``warm`` treats any import failure as unavailable, never a traceback.
+def test_warm_returns_elapsed_time_on_slow_import_failure(tmp_path: Path) -> None:
+    """``warm`` never raises and returns the time a failing import consumed.
 
-    The shim calls ``warm`` outside ``execute_command``'s handler, so a broken
-    Cuprum install (an ``ImportError`` from a native extension, an ``OSError``
-    from a partial install) must degrade to the fallback rather than escaping.
-    This puts a ``cuprum`` package whose ``__init__`` raises ``ImportError``
-    first on ``sys.path`` and runs ``warm`` in a child interpreter.
+    The shim extends its IPC deadline by ``warm``'s return value. If a slow
+    failing import returned 0.0, its cost would be charged to the caller's
+    budget and a later successful child could not be reported. A broken
+    ``cuprum`` whose ``__init__`` sleeps then raises must therefore still return
+    the elapsed time and cache "unavailable" so it is not retried.
     """
     broken = tmp_path / "cuprum"
     broken.mkdir()
     (broken / "__init__.py").write_text(
-        "msg = 'broken native extension'\nraise ImportError(msg)\n"
+        "import time\n"
+        "time.sleep(0.2)\n"
+        "msg = 'broken native extension'\n"
+        "raise ImportError(msg)\n"
     )
     code = (
         "import sys\n"
         "sys.path.insert(0, BROKEN)\n"
-        "from cmd_mox._cuprum_execution import warm\n"
-        "elapsed = warm()\n"
-        "sys.exit(0 if elapsed == 0.0 else 4)\n"
+        "from cmd_mox import _cuprum_execution as m\n"
+        "first = m.warm()\n"
+        "second = m.warm()\n"
+        "ok = first >= 0.15 and second == 0.0 and m._CUPRUM_STATE is False\n"
+        "sys.exit(0 if ok else 4)\n"
     )
     script = tmp_path / "probe.py"
     script.write_text(code.replace("BROKEN", repr(str(tmp_path))))

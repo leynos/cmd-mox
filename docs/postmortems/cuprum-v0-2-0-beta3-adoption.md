@@ -175,15 +175,15 @@ beta2→beta3 growth to.
 ### What that means through the real shim
 
 Through the full CmdMox shim (start the shim, IPC round trip, run the child,
-report the result), measured with twenty calls per mode on the same busy host:
+report the result), measured with ten calls per mode on the same busy host:
 
 | Call                               | median | min    |
 | ---------------------------------- | ------ | ------ |
 | Mocked call (never imports Cuprum) | 150 ms | 121 ms |
 | Passthrough call (imports Cuprum)  | 547 ms | 394 ms |
 
-_Table 3: Full CmdMox shim round trip, mocked versus passthrough (twenty calls
-per mode; the median and minimum summarize the samples below)._
+_Table 3: Full CmdMox shim round trip, mocked versus passthrough (ten calls per
+mode; the median and minimum summarize the samples below)._
 
 The per-call samples behind Table 3, in milliseconds:
 
@@ -192,15 +192,24 @@ mocked (stub):      154 132 121 160 149 151 148 155 147 150
 passthrough (spy):  551 528 394 623 604 555 540 691 542 500
 ```
 
-The mock-versus-passthrough gap is roughly the Cuprum import, paid once per
-passthrough invocation because the shim is a one-shot process. Both figures are
-indicative: this host is shared and contended, successive runs of the same shim
-varied by hundreds of milliseconds (a later run measured the mocked path at
-~630 ms median under heavy load), so the absolute numbers move with load. The
-stable, load-independent finding is the import cost measured directly in Table
-1, where the same interpreter pays ~300 ms to import Cuprum regardless of the
-shim. A controlled, quiet-host benchmark of the shim round trip remains
-unmeasured.
+The mocked-versus-passthrough gap is roughly the Cuprum import, paid once per
+passthrough invocation because the shim is a one-shot process.
+
+**A clean before-and-after passthrough comparison is not available.** The
+"before" launch is the standard-library fallback, which the adapter selects
+only when Cuprum cannot be imported in the shim. That condition cannot be
+forced for a normal installed shim without changing the shim's interpreter or
+its site-packages, so a same-shim before/after run would not measure the real
+pre-adoption path. Attempts to force it by shadowing `cuprum` on `PYTHONPATH`
+were defeated by the interpreter's own site-packages and produced figures no
+better than noise. Earlier baseline runs of the shim (before adoption, on the
+same host) ranged 60–212 ms but were not captured with a comparable harness.
+The defensible, load-independent number remains the direct import cost in Table
+1, where the same interpreter pays ~180–330 ms to import Cuprum regardless of
+the shim. A controlled, quiet-host before-and-after shim benchmark is left as
+future work rather than reported from contaminated measurements. 1, where the
+same interpreter pays ~300 ms to import Cuprum regardless of the shim. A
+controlled, quiet-host benchmark of the shim round trip remains unmeasured.
 
 ### Improvements, regressions, and what is demonstrated versus hypothesized
 
@@ -351,22 +360,24 @@ structure, so the shim's exit-code contract is visibly in one place.
 Counting production Python only, excluding the vendored guides, the lockfile
 and tests:
 
-- **Added:** `cmd_mox/_cuprum_execution.py`, 271 lines (it grew from ~155 when
+- **Added:** `cmd_mox/_cuprum_execution.py`, 299 lines (it grew from ~155 when
   the system-Python fallback, the stdin newline translation and the import-cost
   deadline helper were added in review).
-- **Removed:** 91 lines from `cmd_mox/command_runner.py`. The three dead
+- **Changed:** `cmd_mox/command_runner.py`, +38/−90 lines. The three dead
   `CommandRunner` methods (`run`, `_prepare_environment`, `_execute_command`)
   were deleted; the Skylos tier flagged them once `execute_command` stopped
   calling `_execute_command`, and issue #419 proposes the same removal
-  independently.
-- **Net production delta:** roughly +214 lines, most of it the documented
+  independently. The direct `subprocess` import stays, because
+  `execute_command` catches `subprocess.TimeoutExpired` for the fallback path.
+- **Net production delta:** roughly +247 lines, most of it the documented
   adapter, its fallback, and its type-checking imports.
 
 Dependencies and mechanisms:
 
 - **Introduced:** one runtime dependency, pinned exactly as `cuprum==0.2.0b3`.
-- **Eliminated:** the direct `subprocess` import in `command_runner.py`, and the
-  three uncalled `CommandRunner` methods.
+- **Eliminated:** the three uncalled `CommandRunner` methods. The direct
+  `subprocess` import remains in `command_runner.py`, used only to catch the
+  fallback's `TimeoutExpired`.
 - **Duplicated mechanisms:** none. The adapter is the only Cuprum launch, and
   `execute_command` is the only translation.
 
