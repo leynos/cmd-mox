@@ -1027,10 +1027,10 @@ Shim failures while reading stdin or writing and flushing response streams use
 the same seam with fixed operation, outcome, and error-category values, a
 duration, and a correlation identifier when available. Passthrough reporting
 already emits `ipc.client.request` events, while Unix server response-write
-failures emit `ipc.server.connection` events. These additions retain the
-never-log rules: event fields contain no exception messages or stream content.
-Events are sent to structured logging and counted in process; the seam has no
-external metrics or tracing collector.
+failures and both transports' connection outcomes emit `ipc.server.connection`
+events. These additions retain the never-log rules: event fields contain no
+exception messages or stream content. Events are sent to structured logging and
+counted in process; the seam has no external metrics or tracing collector.
 
 #### Named-pipe resource bounds (2026-08-28)
 
@@ -1071,13 +1071,21 @@ releasing the buffer, so no thread is left blocked in the kernel.
 `ConnectNamedPipe` is always passed an `OVERLAPPED` because a null one is
 documented to report completion incorrectly on an overlapped handle.
 
-Workers emit bounded events under the operation `ipc.named_pipe.worker` with
-`transport="named_pipe"` and outcomes `admitted`, `rejected`, `completed`,
-`timeout`, and `read_size_rejected`. Rejections and timeouts carry
+Workers emit a small lifecycle vocabulary under the operation
+`ipc.named_pipe.worker` with `transport="named_pipe"` and outcomes `admitted`,
+`rejected`, `completed`, and `read_size_rejected`. Rejections carry
 `error_category`, completions carry `duration_ms`, and read-size rejections
 carry `message_size`. No worker event carries a `correlation_id`: a worker
 never parses the envelope, so none is available, and the size rejection happens
 before parsing. The correlated record remains the `ipc.dispatch` event.
+
+A connection's own fate is not a worker event. The named-pipe worker reports a
+timeout, a peer close, and a dropped reply through the shared
+`ipc.server.connection` vocabulary in `cmd_mox/ipc/_connection_events.py`,
+exactly as the Unix transport does, so the same failure yields the same
+`(outcome, error_category)` pair on either platform. The worker vocabulary
+therefore describes only the worker's resource lifetime: it was admitted, it
+was refused, or it completed.
 
 When `IPCServer.start()` executes inside an active :class:
 `~cmd_mox.environment.EnvironmentManager`, the manager exports both the socket
@@ -1139,13 +1147,13 @@ acknowledgement. The close acknowledges the exchange, not consumption: a reply
 that fits the pipe buffer is completed by `WriteFile` before the client reads
 it, so a client that closes without reading is still reported as delivered,
 matching what a successful Unix flush guarantees. Unexpected data leaves the
-reply unconfirmed and is reported as `PipeError`; a timeout or shutdown cancels
-and drains the pending operation and is reported as a terminal `Timeout` worker
-event, or `ServerStopped` when a stop caused it. A budget spent during dispatch
-withholds the reply while leaving the handler's side effects committed. The
-Unix handler applies the same per-connection budget: the socket timeout is
-re-drawn before the reply write and again before the flush, and a spent budget
-takes the existing `response_dropped` path.
+reply unconfirmed and is reported as a `response_dropped` connection event; a
+timeout is a `response_dropped`/`timeout` connection event and a stop is
+reported on the worker lifecycle as a `ServerStopped` completion. A budget
+spent during dispatch withholds the reply while leaving the handler's side
+effects committed. The Unix handler applies the same per-connection budget: the
+socket timeout is re-drawn before the reply write and again before the flush,
+and a spent budget takes the `response_dropped` path.
 
 `accept_timeout` is the accept loop's poll interval on both transports. Unix
 passes it to `serve_forever` instead of assigning `server.timeout`, bounded to
@@ -1221,12 +1229,18 @@ It emits one `read_size_rejected` connection event carrying the observed
 without dispatch or a response, so the client sees EOF rather than a misleading
 error frame. No payload byte or exception message reaches the event or the log.
 
-Unix connection events use the fixed outcomes `receive_timeout`,
+Connection events use the shared, transport-neutral outcomes `receive_timeout`,
 `receive_closed`, `response_dropped`, `read_size_rejected`, and `rejected`,
-with bounded categories. Counter keys approve `MessageTooLargeError`,
-`ClientLimitReached`, and `ThreadStartFailed` alongside the existing backend
-and named-pipe vocabularies; `message_size` is logged but excluded from the key
-because an exact byte count has unbounded cardinality.
+with bounded categories `timeout`, `peer_closed`, `transport_error`,
+`MessageTooLargeError`, `ClientLimitReached`, `ThreadStartFailed`, and
+`ServerStopping`. Both transports map their own failures onto this one set, so
+a timeout, a peer close, and a dropped reply produce the same
+`(outcome, error_category)` pair on Unix and Windows; a cross-transport
+snapshot test pins that equivalence. Counter keys approve these categories
+alongside the backend and named-pipe lifecycle vocabularies; `message_size` is
+logged but excluded from the key because an exact byte count has unbounded
+cardinality. Because the connection categories are retained, a Unix timeout and
+a Unix peer close keep separate counters instead of collapsing into one.
 
 The deadline policy is unchanged and differs by transport. On POSIX, one
 accepted connection has a single non-renewing read deadline, and every receive

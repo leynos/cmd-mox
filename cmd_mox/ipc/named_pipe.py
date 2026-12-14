@@ -58,7 +58,52 @@ logger = logging.getLogger(__name__)
 
 
 class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
-    """Windows named-pipe variant of :class:`IPCServer`."""
+    """Serve CmdMox shim requests over a Windows named pipe.
+
+    This is the Windows counterpart of
+    :class:`~cmd_mox.ipc.server.IPCServer`. The pipe name is derived from
+    *socket_path*, so the same path names the same endpoint on either
+    transport. Constructing it on a non-Windows host raises immediately.
+
+    Parameters
+    ----------
+    socket_path:
+        Path the pipe name is derived from.
+    timeout:
+        Per-connection budget in seconds. The request read and the reply
+        delivery share it, so a client that reads slowly at either end cannot
+        renew it. A client has 30 s to finish a request read regardless, and an
+        end-to-end exchange has no bound beyond that read limit plus one reply
+        delivery.
+    accept_timeout:
+        Accept loop poll interval in seconds, or ``None`` to derive it as a
+        tenth of ``timeout`` capped at 0.1 s. On Windows ``stop()`` signals the
+        accept wait directly, so the interval does not delay shutdown.
+    handlers:
+        Optional invocation and passthrough callbacks. See
+        :class:`~cmd_mox.ipc.server.IPCServer`.
+
+    Raises
+    ------
+    RuntimeError
+        If the host is not Windows.
+    TypeError
+        If a timeout is not a number.
+    ValueError
+        If a timeout is outside its documented range.
+
+    Notes
+    -----
+    A request may not exceed 8 MiB and at most 64 clients are served at once.
+    ``stop()`` wakes the accept loop and active reads with a stop event rather
+    than waiting out the poll interval, but it still has no hard total bound
+    while a handler runs past its budget.
+
+    Examples
+    --------
+    ``with NamedPipeServer(Path("/tmp/cmox")) as server: ...``
+    ``NamedPipeServer(path, timeout=10.0, handlers=IPCHandlers(handler=echo))``
+    """
 
     _pipe_name: str
 
@@ -119,7 +164,38 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
 
 
 class CallbackNamedPipeServer(_CallbackServerBase["_NamedPipeState"], NamedPipeServer):
-    """Callback-based helper mirroring :class:`CallbackIPCServer`."""
+    """Serve shim requests over a named pipe, answering with callbacks.
+
+    This is :class:`NamedPipeServer` with the two handler callbacks hoisted into
+    the constructor, mirroring
+    :class:`~cmd_mox.ipc.server.CallbackIPCServer` on Windows.
+
+    Parameters
+    ----------
+    socket_path:
+        Path the pipe name is derived from.
+    handler:
+        Called with each validated :class:`~cmd_mox.domain.Invocation`.
+    passthrough_handler:
+        Called with each :class:`~cmd_mox.domain.PassthroughResult`.
+    timeout:
+        Per-connection budget in seconds. See :class:`NamedPipeServer`.
+    accept_timeout:
+        Accept loop poll interval in seconds, or ``None`` to derive it.
+
+    Raises
+    ------
+    RuntimeError
+        If the host is not Windows.
+    TypeError
+        If a timeout is not a number.
+    ValueError
+        If a timeout is outside its documented range.
+
+    Examples
+    --------
+    ``CallbackNamedPipeServer(path, handle_invocation, handle_passthrough)``
+    """
 
 
 class _NamedPipeState:

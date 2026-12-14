@@ -470,7 +470,23 @@ shared by reading the request and delivering the reply, and `accept_timeout` is
 the accept loop's polling interval rather than a limit on clients; on Unix it
 bounds how quickly an idle `stop()` is noticed. (0.3.0-beta2 replaces
 `TimeoutConfig` with scalar `timeout` and `accept_timeout` keywords; see the
-[IPC surface migration note](ipc-surface-migration-note.md).)
+[IPC surface migration note](ipc-surface-migration-note.md).) The budget is
+still not a single end-to-end deadline: a named-pipe request read has its own
+fixed 30-second limit, `accept_timeout` is the accept loop's poll interval, and
+`stop()` has no hard total bound while a handler runs past its budget.
+
+Observability is unified across the two transports. A connection outcome is a
+single `ipc.server.connection` event with the transport-neutral categories
+`timeout`, `peer_closed`, and `transport_error` in place of the previous
+per-transport exception and Win32 names, and those categories now appear in
+counter keys. The named-pipe worker keeps only its own lifecycle outcomes
+(`admitted`, `rejected`, `completed`, `read_size_rejected`), and the shim's
+stdin capture is a distinct `StdinCaptureEvent` rather than an `IPCEvent`. Any
+tooling that matched the old category strings (`TimeoutError`, `BrokenPipe`,
+`ReadTimeout`, `ServerStopped` on a connection event) should match the shared
+categories and, for a worker's own lifetime, the worker outcomes. Instance
+timeout and deadline semantics themselves are unchanged; their pending
+unification is tracked in issue #409.
 
 ## 14. Replace `create_shim_symlinks` with `create_shims`
 

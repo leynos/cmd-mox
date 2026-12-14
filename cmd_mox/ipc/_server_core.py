@@ -181,7 +181,27 @@ class _ServerLifecycle[BackendT](abc.ABC):
 
 @dc.dataclass(slots=True)
 class IPCHandlers:
-    """Optional callbacks customising :class:`BaseIPCServer` behaviour."""
+    """Optional callbacks that customise an IPC server's request handling.
+
+    Both callbacks are optional. With neither set, an invocation is answered
+    with its command name and a passthrough result with no handler raises, so a
+    bare server is still usable for smoke tests.
+
+    Parameters
+    ----------
+    handler:
+        Called with each validated :class:`~cmd_mox.domain.Invocation` to
+        produce its :class:`~cmd_mox.domain.Response`. A failure inside it is
+        turned into an error response and recorded as a handler error, not
+        re-raised to the transport.
+    passthrough_handler:
+        Called with each :class:`~cmd_mox.domain.PassthroughResult`.
+
+    Examples
+    --------
+    ``handlers = IPCHandlers(handler=lambda inv: Response(stdout=inv.command))``
+    ``IPCHandlers(passthrough_handler=record_and_ack)``
+    """
 
     handler: cabc.Callable[[Invocation], Response] | None = None
     passthrough_handler: cabc.Callable[[PassthroughResult], Response] | None = None

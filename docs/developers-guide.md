@@ -1205,26 +1205,30 @@ dispatch:
   configured handler still raises
   `RuntimeError("Unhandled passthrough result for {id}")`, so its category is
   `RuntimeError`.
-- Unix connection failures and refusals emit a bounded
+- Both transports report a connection through one shared,
+  transport-neutral vocabulary. `cmd_mox/ipc/_connection_events.py` emits an
   `ipc.server.connection` event with one of five outcomes: `receive_timeout`,
-  `receive_closed`, `response_dropped`, `read_size_rejected`, or `rejected`.
-  `read_size_rejected` reports a request over the 8 MiB budget, which is
-  refused before dispatch and answered with no response frame; `rejected`
-  reports either a 65th concurrent client (`ClientLimitReached`) or a worker
-  that could not start (`ThreadStartFailed`). Its `error_category` is one of
-  `ConnectionClosed`, `ConnectionError`, `OSError`, `TimeoutError`,
-  `MessageTooLargeError`, `ClientLimitReached`, or `ThreadStartFailed`;
-  exception messages are not included. The event carries a nonnegative
-  `duration_ms` only for a connection that had started being served; the two
-  admission refusals, capacity exhaustion and worker-start failure, have no
-  start time, so `duration_ms` is absent from the event and its log record.
-  `correlation_id` is included only when a validated request identifier is
-  available, and `message_size` only for a size rejection, which is logged but
-  never keyed. Connection counters vary only along the fixed `operation`,
-  `transport`, and `outcome` dimensions plus an approved `error_category`, so a
-  capacity refusal and a worker-start failure keep separate counters while
-  correlation identifiers and payload data never increase the number of counter
-  keys.
+  `receive_closed`, `response_dropped`, `read_size_rejected`, or `rejected`. Its
+  `error_category` is one of `timeout` (the connection budget expired),
+  `peer_closed` (the peer disconnected), `transport_error` (any other transport
+  failure), `MessageTooLargeError`, `ClientLimitReached`, `ThreadStartFailed`,
+  or `ServerStopping`. The Unix transport and the named-pipe transport map
+  their own failures onto this one set, so a timeout on either platform is the
+  same `(outcome, error_category)` pair. `read_size_rejected` reports a request
+  over the 8 MiB budget, refused before dispatch and answered with no response
+  frame; `rejected` reports a 65th concurrent client (`ClientLimitReached`), a
+  worker that could not start (`ThreadStartFailed`), or a client admitted after
+  shutdown began (`ServerStopping`). Exception messages are never included. The
+  event carries a nonnegative `duration_ms` only for a connection that had
+  started being served; the admission refusals have no start time, so
+  `duration_ms` is absent from the event and its log record. `correlation_id`
+  is included only when a validated request identifier is available, and
+  `message_size` only for a size rejection, which is logged but never keyed.
+  Connection counters vary only along the fixed `operation`, `transport`, and
+  `outcome` dimensions plus an approved `error_category`, and the connection
+  categories are retained in the counter key, so a Unix timeout and a Unix peer
+  close keep separate counters rather than collapsing into one. Correlation
+  identifiers and payload data never increase the number of counter keys.
 
 The private deadline helpers accept an optional monotonic clock callable and use
 `time.monotonic` when runtime callers omit it. The Unix request handler binds
@@ -1358,10 +1362,14 @@ begins and shared by the request read and the reply delivery, so a slow reader
 cannot renew its budget mid-exchange. The Unix handler updates the socket
 timeout from that deadline before each receive and re-draws it immediately
 before the reply write and again before the flush; a spent reply budget takes
-the existing `response_dropped` path with the correlation identifier rather
+the `response_dropped`/`timeout` path with the correlation identifier rather
 than attempting a second error reply. The named-pipe worker anchors the same
-kind of deadline from `outer.timeout` when it starts serving; the independent
-30-second client read limit is gone.
+kind of deadline from `outer.timeout` when it starts serving. Two boundaries
+remain independent of that shared budget: a named-pipe request read has a fixed
+30-second limit of its own, and `accept_timeout` is the accept loop's poll
+interval rather than part of the connection budget. Neither transport imposes
+an end-to-end deadline over the whole exchange; the pieces are the request-read
+limit and one reply delivery.
 
 Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
 from the connection handler: `_NamedPipeState._deliver_reply` builds a
@@ -1377,13 +1385,23 @@ a reply that fits the pipe buffer is completed by `WriteFile` before the client
 reads it, so a client that closes without reading is still reported as
 delivered. That is the guarantee a successful Unix flush gives too, and it is
 the strongest one the protocol carries. Data instead of a close leaves the
-reply unconfirmed and is reported as `PipeError`. A timeout or shutdown cancels
-and drains the pending operation before the buffer, overlapped structure and
-event are released, and is reported as a terminal `Timeout` worker event, or
-`ServerStopped` when a stop caused it. A failure of the wait itself drains the
-operation too, so no pending I/O outlives the buffer it was given. A reply is
-written as a single message even past `PIPE_CHUNK_SIZE`, because a client stops
-reading at the first status that is not `ERROR_MORE_DATA`.
+reply unconfirmed and is reported as a `response_dropped`/`transport_error`
+connection event, matching the Unix path. A timeout or shutdown cancels and
+drains the pending operation before the buffer, overlapped structure and event
+are released: a budget expiry is a `response_dropped`/`timeout` connection
+event, while a stop is reported only on the worker's own lifecycle as a
+`ServerStopped` completion. A failure of the wait itself drains the operation
+too, so no pending I/O outlives the buffer it was given. A reply is written as
+a single message even past `PIPE_CHUNK_SIZE`, because a client stops reading at
+the first status that is not `ERROR_MORE_DATA`.
+
+The named-pipe worker's own events are a smaller vocabulary than the connection
+one. A worker emits `admitted`, `rejected`, `read_size_rejected`, or exactly
+one terminal `completed`; a timeout, a peer close, and a dropped reply are
+reported through the shared `ipc.server.connection` vocabulary instead, so they
+are directly comparable with the Unix transport. The worker event thus
+describes a worker's resource lifetime (it was admitted, refused, or completed)
+and never a connection's fate.
 
 `accept_timeout` is the accept loop's poll interval on both transports.
 `_BaseIPCServer` validates it with `validate_accept_timeout()`, which delegates
@@ -1481,28 +1499,29 @@ reports. The assertion on a forwarded exit code of `3` in
 future launcher change ever scrubs the status, that test fails on Windows.
 
 The shim emits bounded IPC observability events when stdin capture completes,
-times out, or fails, and when writing or flushing a response stream fails.
-These use the existing dependency-free observability seam and record fixed
-operation, outcome, and error-category values, elapsed duration, and a
-correlation identifier when one is available. The `ipc.shim.stdin_read` event
-also records the closed-set capture strategy (`poll`, `regular`, `win32`, or
-`fallback`), whether a reader worker was still alive when the capture ended,
-and how many abandoned workers remained registered. The strategy is reported at
-selection time, so a timed-out or failed capture still says which strategy was
-bounding it. Only the strategy joins the counter key; worker state stays in the
-structured record because its cardinality is not bounded. These events do not
-include exception messages or stream contents. If the deadline expires after
-stdin capture but before initial dispatch, the shim emits one
-`ipc.shim.ipc_request` event with outcome `deadline_expired` and does not
-dispatch the invocation. Its elapsed duration measures the dispatch budget
-check. If the original deadline expires while the real command runs, the shim
-emits an `ipc.shim.passthrough_report` event with outcome `deadline_expired`
-and does not dispatch a report. Its elapsed duration includes the real
-command's runtime. Failures after either dispatch are covered by
-`ipc.client.request` events, without a duplicate shim event. Unix server
-response writes use `ipc.server.connection` events. The seam writes structured
-logging records and keeps in-process counters; it does not export to an
-external collector.
+times out, or fails, and when writing or flushing a response stream fails. The
+stdin boundary is a separate event type. `ipc.shim.stdin_read` is an
+`StdinCaptureEvent`, not an `IPCEvent`, because it records dimensions no IPC
+emitter produces: the closed-set capture strategy (`poll`, `regular`, `win32`,
+or `fallback`), whether a reader worker was still alive when the capture ended,
+and how many abandoned workers remained registered. `IPCEvent` carries the
+operation, outcome, error-category, elapsed duration, and correlation
+identifier that the IPC and response-stream events share, and no longer carries
+the stdin-only fields. The strategy is reported at selection time, so a
+timed-out or failed capture still says which strategy was bounding it. Only the
+strategy joins the counter key; worker state stays in the structured record
+because its cardinality is not bounded. These events do not include exception
+messages or stream contents. If the deadline expires after stdin capture but
+before initial dispatch, the shim emits one `ipc.shim.ipc_request` event with
+outcome `deadline_expired` and does not dispatch the invocation. Its elapsed
+duration measures the dispatch budget check. If the original deadline expires
+while the real command runs, the shim emits an `ipc.shim.passthrough_report`
+event with outcome `deadline_expired` and does not dispatch a report. Its
+elapsed duration includes the real command's runtime. Failures after either
+dispatch are covered by `ipc.client.request` events, without a duplicate shim
+event. Server connection outcomes, on both transports, use
+`ipc.server.connection` events. The seam writes structured logging records and
+keeps in-process counters; it does not export to an external collector.
 
 `CommandDouble.matches` must reject an `Invocation` whose `command` differs from
 `CommandDouble.name`. It performs that command-name check before expectation

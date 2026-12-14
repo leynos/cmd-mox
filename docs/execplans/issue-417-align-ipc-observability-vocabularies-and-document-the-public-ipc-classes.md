@@ -128,8 +128,17 @@ for production.
       registry is split by event kind so `capture_ipc_events()` keeps IPC tests
       precisely typed. Two guard tests pin the union and the strategy-set
       equality with `_stdin_capture._Strategy`.
-- [ ] `EP-M3` NumPy docstrings for the listed public classes and helpers, three
-      prose documents updated, Ruff `D`/`DOC` and `make interrogate` clean.
+- [x] (2026-12-14) `EP-M3` complete. NumPy docstrings with Parameters,
+      Attributes, Raises, Notes, and Examples cover `IPCServer`,
+      `CallbackIPCServer`, `NamedPipeServer`, `CallbackNamedPipeServer`,
+      `IPCHandlers`, `RetryConfig`, `_RetryStrategy` (including the
+      `should_retry` signature), `_calculate_retry_delay`, and
+      `_retry_with_backoff`. `docs/developers-guide.md`,
+      `docs/python-native-command-mocking-design.md`, and
+      `docs/v0-3-0-migration-guide.md` carry the shared connection vocabulary,
+      the reduced worker vocabulary, the separate stdin event, and the current
+      timeout boundaries, with issue #409 named as the pending unification.
+      `make interrogate` reports 100% and Ruff `D`/`DOC` pass inside `make lint`.
 - [ ] Draft PR opened with issue and Lody session references.
 - [ ] CodeRabbit reviews cleared at each milestone.
 - [ ] PR merged once at equilibrium.
@@ -167,13 +176,25 @@ for production.
   `git stash` of this branch's changes. Impact: record it as an environment
   artefact, not a regression; `tests/test_ipc_behaviour.py`'s bounded-timeout
   case is likewise flaky under a saturated four-worker run and passes alone.
+- Observation: a four-worker `pytest -n 4` run on this freethreaded build
+  intermittently fails eight timing-sensitive tests: the two documentation
+  examples (30 s nested-pytest timeout), `test_ipc_behaviour`'s bounded
+  shim-startup cases (`elapsed < 1.5`), `test_ipc_client_join_unit`, the
+  Hypothesis deadline in `test_atomic_write`, the matcher-strategy property
+  (documented as flaky), and the plugin `--help` text test (a stray
+  `/tmp/pyproject.toml`). Evidence: each passes alone on this branch and the
+  plugin/matcher cases also fail on a pristine `main`; the others pass alone in
+  under 25 s. Impact: treat a green single-worker run and the per-file reruns as
+  the signal; the failures are host contention, not regressions, and the
+  repository's CI runners are not freethreaded.
+
 - Observation: the `capture_events()` buffer is shared by IPC and stdin
   emitters, so widening its element type to `ObservabilityEvent` forced a union
   narrowing at roughly eighty call sites. Evidence: `ty` reported 111
   diagnostics. Impact: the capture registry is now keyed by event type, with
   `capture_ipc_events()` for IPC-only tests and `stdin_capture_events()` for
-  capture-only assertions. IPC suites keep a `list[IPCEvent]` and the union only
-  appears where a test genuinely observes both.
+  capture-only assertions. IPC suites keep a `list[IPCEvent]` and the union
+  only appears where a test genuinely observes both.
 - Observation: ty does not narrow a custom `TypeIs`-style predicate built on a
   plain function when it is named `is_ipc_event` returning `bool`, and PEP 695
   generic defaults on a context-manager function do not parse. Evidence: the
