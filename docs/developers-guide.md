@@ -415,8 +415,9 @@ behaves:
   argument count, or the expectation is a mismatch.
 - The expression is evaluated with `bool()`, so a comparator may return any
   object with an honest truth value.
-- A comparator that raises is treated as a non-match during matching. The
-  exception is not propagated out of `matches()`.
+- A comparator that raises an `Exception` subclass is treated as a non-match
+  during matching. That exception is not propagated out of `matches()`;
+  `SystemExit` and `KeyboardInterrupt` are not caught at that boundary.
 - During verification, an exception is reported as
   `arg[i]=... predicate <repr> raised <Error>: <message>`, so the failure
   reason names the exception class and message.
@@ -983,12 +984,14 @@ Discovery and targets:
   `cmd_mox/unittests/` is not linted for length.
 
 Documentation examples are not a separate test tree. Fenced blocks in the three
-gated documents are executed by the documentation example gate, so an example
-is tested by placing it in one of those documents with the right marker rather
-than by copying it into a test module. The gate covers only those documents, so
-prose in this guide is not executed. See the
-[documentation example gate](#documentation-example-gate) section for the
-markers and the limits.
+gated documents are checked by the documentation example gate: `tested-example`
+fences are executed in a child interpreter and `fixture-example` fences are
+loaded, while `shell-example` and `illustrative-example` fences are published
+but not run. An example is therefore tested by placing it in one of those
+documents with the right marker rather than by copying it into a test module.
+The gate covers only those documents, so prose in this guide is not executed.
+See the [documentation example gate](#documentation-example-gate) section for
+the markers and the limits.
 
 ## Property-based testing
 
@@ -1216,28 +1219,34 @@ deprecated alias for `create_shims()`.
 
 `cmd_mox/shim.py` is the code every shim entry runs, in this order:
 
-1. The module puts the package root on `sys.path` before importing the rest of
-   the package, so execution through a symlink in the temporary shim directory
-   still imports the installed package.
-2. The `if __name__ == "__main__"` guard calls `_run_as_script()`, which calls
-   `main()`.
-3. `main()` calls `bootstrap_shim_path()` to remove the package directory and
-   any `__editable__` markers from `sys.path`, so a shim cannot shadow the
-   standard library's `platform` module.
-4. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
+1. The module performs its own standard-library imports first, including
+   `uuid`, before any bootstrap runs.
+2. It puts the package root on `sys.path`, so execution through a symlink in
+   the temporary shim directory still imports the installed package.
+3. In script mode the `if __name__ == "__main__"` guard loads
+   `bootstrap_shim_path` from `_shim_bootstrap.py` without importing the
+   package, and calls it before the package imports; an imported shim module
+   imports it directly instead. `main()` calls it again, and it is idempotent,
+   so the duplicate call does not mutate `sys.path` twice.
+4. `bootstrap_shim_path()` removes the package directory and any
+   `__editable__` markers from `sys.path` and reloads the standard-library
+   `platform`, so the package's own `platform.py` does not shadow the standard
+   library for the package imports that follow. It runs after the module's
+   top-level standard-library imports, so it does not govern those.
+5. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
    otherwise takes the executable name the shim was invoked under.
-5. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
+6. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
    monotonic deadline.
-6. `_create_invocation()` captures standard input under that deadline and
+7. `_create_invocation()` captures standard input under that deadline and
    copies the environment into an `Invocation`.
-7. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
+8. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
    the reply sends the invocation through `_handle_passthrough()` and
    `_run_real_command()`, and `report_passthrough_result()` returns the result.
-8. `_write_response()` writes `stdout` and `stderr`, applies the response
-   environment, and raises `SystemExit` with the response's status.
-9. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin worker
-   outlived its deadline does it flush the streams and call `os._exit()` with
-   the same status.
+9. `_write_response()` applies the response environment, then writes `stdout`
+   and `stderr`, then raises `SystemExit` with the response's status.
+10. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
+    worker outlived its deadline does it flush the streams and call `os._exit()`
+    with the same status.
 
 The process-exit boundary is the distinction that matters for new code. A shim
 entered in-process keeps the caller's streams and never calls `os._exit()`;
@@ -1250,9 +1259,10 @@ Coverage is split by role. `cmd_mox/unittests/test_shim_generation.py`,
 `test_shim_health.py`, and `test_shim_paths.py` hold generation,
 classification, and path layout. `test_shim.py`, `test_shim_execution.py`,
 `test_shim_dispatch_deadline.py`, and `test_shim_stdin.py` hold in-process
-execution. `tests/test_shim_startup.py` and `tests/test_shim_timeout.py` hold
-whole-process startup, and `tests/test_shim_stdin_timeout.py` starts the
-generated launcher as a child process.
+execution. `tests/test_shim_startup.py` and `tests/test_shim_timeout.py` drive
+`shim.main()` in-process, with `test_shim_startup.py` also spawning a shim as a
+child process for its stdlib-shadowing case. `tests/test_shim_stdin_timeout.py`
+starts the generated launcher as a child process.
 
 ## Shim path filtering
 
@@ -1473,10 +1483,12 @@ observability. Do not move payload dictionaries, `pywin32` constants, or socket
 operations across that boundary.
 
 Each transport has distinct deadline behaviour. On Unix the remaining budget is
-applied before each blocking socket operation; on Windows one deadline is
-computed after encoding and shared by the connect, write, and read. The shared
-arithmetic lives in `cmd_mox/ipc/deadline.py`. For the rest of the contract,
-see:
+applied before each blocking socket operation. On Windows the client reuses the
+deadline the caller supplied; it computes one after encoding only when no
+deadline was supplied. The shim supplies its deadline from before stdin
+capture, so a Windows request, report, and passthrough share that original
+budget. The shared arithmetic lives in `cmd_mox/ipc/deadline.py`. For the rest
+of the contract, see:
 
 - [IPC deadlines and stdin reads](#ipc-deadlines-and-stdin-reads) for the
   shared budget and the stdin capture strategies;
