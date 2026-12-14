@@ -93,6 +93,34 @@ def test_connect_pipe_with_retries_raises_after_non_retryable_error(
     assert len(file_fake.create_file_calls) == 1, "a non-retryable error was retried"
 
 
+def _reply_reads(reply: bytes) -> list[ScriptedRead]:
+    """Script *reply* as chunked reads the size-bounded reader will accept.
+
+    A reply longer than one read buffer must arrive through continuation reads
+    (``ERROR_MORE_DATA``), exactly as a real pipe delivers it, so the decoder
+    sees every byte rather than a single truncated chunk.
+
+    Parameters
+    ----------
+    reply:
+        The reply bytes the server would send.
+
+    Returns
+    -------
+    list[ScriptedRead]
+        One continuation read per full chunk, then a terminal read.
+    """
+    chunk = windows.PIPE_CHUNK_SIZE
+    if len(reply) <= chunk:
+        return [ScriptedRead(data=reply, status=0)]
+    reads = [
+        ScriptedRead(data=reply[offset : offset + chunk], more=True)
+        for offset in range(0, len(reply) - chunk, chunk)
+    ]
+    reads.append(ScriptedRead(data=reply[len(reads) * chunk :], status=0))
+    return reads
+
+
 @pytest.mark.parametrize(
     ("reply", "error_type", "match"),
     [
@@ -142,7 +170,7 @@ def test_unexpected_pipe_reply_raises_bounded_client_error(
     file_fake = FakeWin32File(
         create_file_result=handle,
         writes=[ScriptedWrite()],
-        reads=[ScriptedRead(data=reply, status=0)],
+        reads=_reply_reads(reply),
     )
     install_backend(monkeypatch, build_fake_backend(win32file=file_fake))
     monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "pipe")

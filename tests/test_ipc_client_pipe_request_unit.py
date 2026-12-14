@@ -18,6 +18,7 @@ from cmd_mox.ipc import client, windows
 from cmd_mox.ipc.client import RetryConfig, _ConnectionContext
 from cmd_mox.ipc.windows import ERROR_IO_PENDING
 from cmd_mox.unittests._named_pipe_fakes import (
+    FakeNamedPipeBackend,
     FakeWin32File,
     FakeWinError,
     ScriptedRead,
@@ -33,19 +34,26 @@ from tests.helpers.ipc_windows import (
 _TIMEOUT_MESSAGE = "IPC client operation timed out"
 
 
-class _FakeClock:
-    """Monotonic clock whose reading the test advances explicitly."""
+def _bind_stalled_clock(
+    monkeypatch: pytest.MonkeyPatch, backend: FakeNamedPipeBackend
+) -> None:
+    """Make a stalled wait deterministic against the host clock.
 
-    def __init__(self, now: float = 0.0) -> None:
-        """Start the clock at *now*."""
-        self.now = now
+    The client's deadline, the shared helper's session clock, and
+    ``remaining_or_none`` all read ``time.monotonic``, so patching that one
+    source drives them onto a common timeline. Each wait advances the clock by
+    the milliseconds it asked for and reports a timeout, so the deadline is
+    spent by successive waits rather than by real elapsed time.
+    """
+    now = [1000.0]
+    monkeypatch.setattr("time.monotonic", lambda: now[0])
 
-    def remaining(self, deadline: float) -> float:
-        """Report the budget left, raising once it is spent."""
-        left = deadline - self.now
-        if left <= 0:
-            raise TimeoutError(_TIMEOUT_MESSAGE)
-        return left
+    def stalled_wait(_handles: object, wait_ms: int) -> int:
+        """Advance the shared clock by the wait, then report a timeout."""
+        now[0] += wait_ms / 1000
+        return backend.WAIT_TIMEOUT
+
+    monkeypatch.setattr(backend, "wait", stalled_wait, raising=False)
 
 
 def _context(
@@ -126,17 +134,7 @@ def test_send_pipe_request_times_out_and_closes_when_the_read_stalls(
     backend = build_fake_backend(win32file=file_fake)
     install_backend(monkeypatch, backend)
 
-    clock = _FakeClock()
-    base = client.compute_deadline
-
-    def budget_aware_wait(_handles: object, wait_ms: int) -> int:
-        """Advance the clock by the wait, then report a timeout."""
-        clock.now += wait_ms / 1000
-        return backend.WAIT_TIMEOUT
-
-    monkeypatch.setattr(backend, "wait", budget_aware_wait)
-    monkeypatch.setattr(client, "compute_deadline", lambda timeout, **_k: base(timeout))
-    monkeypatch.setattr(client, "remaining", clock.remaining)
+    _bind_stalled_clock(monkeypatch, backend)
 
     with pytest.raises(TimeoutError) as excinfo:
         client._send_pipe_request(
@@ -169,17 +167,7 @@ def test_send_pipe_request_times_out_when_the_write_stalls(
     backend = build_fake_backend(win32file=file_fake)
     install_backend(monkeypatch, backend)
 
-    clock = _FakeClock()
-    base = client.compute_deadline
-
-    def budget_aware_wait(_handles: object, wait_ms: int) -> int:
-        """Advance the clock by the wait, then report a timeout."""
-        clock.now += wait_ms / 1000
-        return backend.WAIT_TIMEOUT
-
-    monkeypatch.setattr(backend, "wait", budget_aware_wait)
-    monkeypatch.setattr(client, "compute_deadline", lambda timeout, **_k: base(timeout))
-    monkeypatch.setattr(client, "remaining", clock.remaining)
+    _bind_stalled_clock(monkeypatch, backend)
 
     with pytest.raises(TimeoutError) as excinfo:
         client._send_pipe_request(

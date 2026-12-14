@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses as dc
 import json
 import os
@@ -467,8 +468,10 @@ def _send_pipe_request(
     finally:
         # Closing is unconditional and last: the helper has already drained
         # any cancelled operation by the time its error escapes, so the handle
-        # is safe to release on every path.
-        backend.close_handle(handle)
+        # is safe to release on every path. A close that fails must not mask
+        # the request error already propagating.
+        with contextlib.suppress(backend.error):
+            backend.close_handle(handle)
 
 
 def _build_request_envelope(kind: str, data: dict[str, typ.Any]) -> tuple[bytes, str]:
@@ -573,7 +576,8 @@ def invoke_server(
     request, and reading the reply, so retries and connection attempts cannot
     extend the caller's budget. On Windows an expired request cancels and
     drains its overlapped I/O on the calling thread before the timeout is
-    reported, so the report is not delayed past the deadline.
+    reported; the report lands once that drain returns, so it can trail the
+    deadline by the (unbounded) drain time.
 
     Parameters
     ----------
@@ -611,7 +615,8 @@ def report_passthrough_result(
     Both transports share one absolute deadline across connecting, writing the
     report, and reading the acknowledgement. On Windows an expired report
     cancels and drains its overlapped I/O on the calling thread before the
-    timeout is reported.
+    timeout is reported; the report lands once that drain returns, so it can
+    trail the deadline by the (unbounded) drain time.
 
     Parameters
     ----------

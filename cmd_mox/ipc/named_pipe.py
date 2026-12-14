@@ -61,10 +61,12 @@ if typ.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 #: Budget for delivering one reply, measured from the moment the handler
-#: returns. It equals the per-connection read budget so a client sees one
-#: timeout's worth of patience at each phase; the shutdown event is the other
-#: way a reply stops waiting, so a client that has stopped reading can never
-#: hold a worker slot past this bound.
+#: returns. It is deliberately separate from the request read's per-connection
+#: budget (``outer.timeout``): the read is bounded by that budget, but delivery
+#: is bounded by this fixed one, so a slow handler cannot withhold a reply from
+#: a client that is still reading. The shutdown event is the other way a reply
+#: stops waiting, so a client that has stopped reading can never hold a worker
+#: slot past this bound.
 REPLY_TIMEOUT_SECONDS: typ.Final[float] = 5.0
 
 

@@ -117,7 +117,9 @@ def test_dispatch_request_skips_a_missing_request(
         lambda *_args: pytest.fail("a missing request was answered"),
     )
 
-    assert state._dispatch_request(object(), None) is None
+    assert state._dispatch_request(object(), None) is None, (
+        "a missing request was answered"
+    )
     assert pipeline_calls == [], "a missing request reached the pipeline"
 
 
@@ -138,7 +140,9 @@ def test_dispatch_request_skips_delivery_without_a_response(
     )
 
     # The delivery stub fails the test if an empty response is delivered.
-    assert state._dispatch_request(object(), b"raw") is None
+    assert state._dispatch_request(object(), b"raw") is None, (
+        "a response was not delivered"
+    )
 
 
 def test_dispatch_request_reports_an_unconfirmed_delivery(
@@ -178,7 +182,9 @@ def test_dispatch_request_delivers_an_empty_response(
 
     monkeypatch.setattr(state, "_deliver_reply", deliver)
 
-    assert state._dispatch_request(handle, b"raw") is None
+    assert state._dispatch_request(handle, b"raw") is None, (
+        "an empty response was treated as no response"
+    )
 
     assert deliveries == [(handle, b"")], "an empty response was treated as no response"
 

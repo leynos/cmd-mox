@@ -78,8 +78,8 @@ def test_named_pipe_handler_uses_shared_helpers(
 
     state._handle_client(handle)
 
-    assert read_calls == ["read"]
-    assert delivered == [(handle, b"processed")]
+    assert read_calls == ["read"], "the handler did not read one request"
+    assert delivered == [(handle, b"processed")], "the reply was not delivered"
     assert file_fake.closed == [handle], "the client handle was not closed"
 
 

@@ -83,13 +83,7 @@ class PipeIoSession:
         return require_budget(deadline, clock=self._resolved_clock())
 
     def _resolved_clock(self) -> _Clock:
-        """Return this session's clock, defaulting to ``time.monotonic``.
-
-        Returns
-        -------
-        collections.abc.Callable[[], float]
-            The clock that reads the current time.
-        """
+        """Return this session's clock, defaulting to ``time.monotonic``."""
         return _monotonic(self.clock)
 
 
@@ -296,7 +290,9 @@ def run_overlapped(
         session.require_budget(deadline)
         return backend.get_overlapped_result(handle, overlapped)
     finally:
-        backend.close_handle(event)
+        # Closing must not mask a failure already propagating from the body.
+        with contextlib.suppress(backend.error):
+            backend.close_handle(event)
 
 
 def read_overlapped_chunk(
