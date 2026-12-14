@@ -202,23 +202,34 @@ CPython 3.13 virtual environments: the base commit `20bd30f` (standard-library
 `subprocess.run` launch) and the adoption head (Cuprum launch). The two were
 run alternately, ninety samples each (six runs of fifteen calls per mode):
 
-| Checkout                          | median | min    | max    |
-| --------------------------------- | ------ | ------ | ------ |
-| Base `20bd30f` (`subprocess.run`) | 131 ms | 105 ms | 246 ms |
-| Head (Cuprum)                     | 308 ms | 252 ms | 449 ms |
+| Checkout                          | median   | min      | max      |
+| --------------------------------- | -------- | -------- | -------- |
+| Base `20bd30f` (`subprocess.run`) | 130.6 ms | 104.7 ms | 246.1 ms |
+| Head (Cuprum)                     | 308.4 ms | 252.2 ms | 449.0 ms |
 
 _Table 4: Passthrough shim round trip before and after adoption, same harness
-and host (ninety samples per mode)._
+and host (ninety samples per mode: six runs of fifteen)._
 
-The ~177 ms median increase is the Cuprum import, paid once per passthrough
-invocation. Representative raw samples (milliseconds), one run of fifteen per
-mode:
+The ~178 ms median increase is the Cuprum import, paid once per passthrough
+invocation. All ninety raw samples per mode follow, one line per run
+(milliseconds):
 
 ```text
-base: 136.5 101.3 108.9 112.1 116.4 108.0 113.6 112.9 104.0 124.4 123.5 133.2 105.2 119.5 120.4
-head: 272.4 306.5 297.6 303.9 302.6 309.8 296.9 367.6 297.5 315.1 301.5 321.2 443.1 448.0 408.9
+base run1: 115.4 149.2 116.0 122.5 124.9 177.7 132.3 154.9 143.7 202.9 188.2 182.6 139.7 233.3 216.6
+base run2: 118.1 109.7 149.4 130.7 132.8 121.3 141.0 142.8 137.4 130.2 133.7 141.5 145.4 110.2 104.7
+base run3: 110.4 129.6 133.0 122.2 124.9 112.3 150.3 109.7 119.4 110.4 112.9 116.7 109.5 106.2 109.1
+base run4: 141.6 123.1 132.5 148.6 120.4 192.4 141.6 180.2 144.1 246.1 130.6 130.9 126.9 106.9 112.1
+base run5: 112.6 119.6 113.7 111.1 129.7 114.8 126.6 134.4 112.6 131.3 108.8 123.3 130.8 140.2 148.6
+base run6: 132.2 116.1 170.6 114.5 116.2 115.1 141.0 127.3 143.7 196.4 136.8 137.8 138.1 192.8 126.2
+head run1: 449.0 307.8 363.1 324.7 284.0 272.3 318.7 275.2 252.2 284.6 286.3 278.6 388.6 357.7 323.0
+head run2: 265.5 259.1 264.8 280.3 314.8 335.9 274.6 322.1 321.2 424.9 290.5 305.9 334.3 333.9 411.2
+head run3: 296.3 256.4 299.4 357.0 276.0 290.0 325.5 281.8 271.3 275.9 291.5 279.3 256.7 276.6 338.3
+head run4: 281.0 314.3 346.1 306.0 292.1 360.8 325.3 338.1 358.7 409.8 419.4 305.1 309.8 293.1 274.1
+head run5: 301.3 331.0 331.3 377.8 322.3 325.6 336.4 322.1 297.2 302.8 280.4 297.7 285.3 290.0 308.9
+head run6: 342.5 448.1 283.8 364.6 344.1 306.7 291.6 325.7 402.3 336.4 337.3 282.8 365.1 346.3 265.5
 ```
 
+The Table 4 statistics are computed from exactly these ninety values per mode.
 Both figures are indicative on this shared, contended host; the head's maxima
 show the contention. The comparable, load-independent confirmation is the
 direct import cost in Table 1, where the same interpreter pays ~180–330 ms to

@@ -237,13 +237,26 @@ Around thirty launch sites across the two test trees fall into three groups:
   Replacing them with Cuprum would create the circular verification the issue
   warns against: Cuprum and CmdMox would merely confirm one another's
   assumptions. Classification: **Retained**.
-- **Test support** that runs a prepared command path (`tests/helpers/`, the BDD
-  steps, the parallel suite). These are CmdMox's own harness, and the helper in
-  `tests/steps/command_execution.py` already centralizes the launcher.
-  Migrating it is the subject of
+- **Test support** that runs a prepared command path. These are CmdMox's own
+  harness, and the sites differ in how they launch, so they are listed
+  separately:
+  - `tests/steps/command_execution.py` `_run` launches a resolved shim with
+    `capture_output`, `text=True`, `check=`, `env=`, no explicit timeout, and
+    `shell=False`; the `run_pipeline`-style steps in the same tree use
+    `shell=True` on purpose to exercise real shell pipelines, which the issue
+    excludes. `tests/helpers/controller.py`
+    `execute_command_with_details` adds `RUN_TIMEOUT_SECONDS` (30 s) and
+    Windows batch-argument escaping.
+  - `tests/helpers/data/parallel_suite.py` `_record` launches a shim with
+    `capture_output`, `text=True`, `check=True` and no timeout, and its purpose
+    is per-worker xdist isolation, not passthrough.
+  - `tests/helpers/documentation_examples.py` runs generated examples in a
+    child interpreter with a 120 s timeout and `stdin=DEVNULL`.
+  Migrating these is the subject of
   [issue #440](https://github.com/leynos/cmd-mox/issues/440), which this
   adoption coordinates with but does not subsume. Classification: **Retained**,
-  deferred to that issue so the two changes stay reviewable apart.
+  deferred to that issue (and, for the `shell=True` pipeline steps, excluded by
+  the issue) so the two changes stay reviewable apart.
 - **Docstring and publication checks** that run generated modules. Retained for
   the same reason as the examples: they test the reader's own launcher.
 
@@ -272,7 +285,20 @@ covers:
 - a passthrough spy whose real command runs through the Cuprum adapter while
   CmdMox records the invocation;
 - a real passthrough that must report its result under a tight
-  `CMOX_IPC_TIMEOUT`, proving the import cost is excluded from the IPC budget.
+  `CMOX_IPC_TIMEOUT`, proving the import cost is excluded from the IPC budget;
+- two overlapping real passthrough shims on a shared barrier with distinct
+  `CMOX_IPC_TIMEOUT` values, both of which must complete and be recorded,
+  showing each carries its own budget rather than serializing on one.
+
+The independent-deadline property has one limit: the passthrough _child_
+execution timeout is a fixed 30 seconds (from `CommandRunner.timeout`), not
+per-call, so a real child that outright times out while an overlapping peer
+succeeds would need a 30-second wall-clock wait. The coordinator's per-request
+independent timing is therefore covered at the unit level
+(`cmd_mox/unittests/test_controller_passthrough.py` with injected clocks), and
+the real-process test above covers the per-shim IPC budgets. Combining both in
+one real-process run is left unmeasured rather than staged with a 30-second
+sleep.
 
 These tests are independent of the shim's own launch path: they use Cuprum to
 call into CmdMox, which is the opposite direction from the adapter and does not

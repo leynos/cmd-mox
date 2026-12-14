@@ -142,28 +142,39 @@ def test_real_passthrough_reports_under_tight_ipc_budget(
 def test_overlapping_passthrough_calls_keep_independent_deadlines(
     cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Overlapping real passthrough calls are timed independently.
+    """Overlapping real passthrough calls carry distinct, independent budgets.
 
-    Two shims run concurrently; a fast one and a slow one. Both must complete
-    and be recorded, which shows each call carried its own deadline rather than
-    sharing or serialising one budget.
+    Two shims start on a shared barrier with different ``CMOX_IPC_TIMEOUT``
+    values and a child that sleeps past the whole overlap window. Both must
+    succeed and be recorded: each shim used its own IPC deadline, so the tight
+    shim's budget was neither shared with nor starved by the other. The child
+    execution timeout is a fixed 30 s (not per-call), so a real child that
+    outright times out while its peer succeeds is covered at the coordinator
+    level with injected clocks rather than by a 30 s wall-clock wait here.
     """
     import subprocess
     import threading
 
     from cmd_mox.unittests._env_helpers import shim_path
 
-    fast = cmd_mox.spy("fastcmd").passthrough()
-    slow = cmd_mox.spy("slowcmd").passthrough()
-    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}fastcmd", sys.executable)
-    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}slowcmd", sys.executable)
+    tight = cmd_mox.spy("tightcmd").passthrough()
+    loose = cmd_mox.spy("loosecmd").passthrough()
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}tightcmd", sys.executable)
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}loosecmd", sys.executable)
     cmd_mox.replay()
-    fast_shim = shim_path(cmd_mox.environment, "fastcmd")
-    slow_shim = shim_path(cmd_mox.environment, "slowcmd")
+    tight_shim = shim_path(cmd_mox.environment, "tightcmd")
+    loose_shim = shim_path(cmd_mox.environment, "loosecmd")
     results: dict[str, subprocess.CompletedProcess[str]] = {}
+    barrier = threading.Barrier(2)
+    # Distinct IPC budgets: the tight shim keeps 2 s, the loose one 30 s. The
+    # child sleeps 0.4 s, well inside both, so success proves both ran rather
+    # than one aborting, while the differing budgets prove they are per-process.
+    budgets = {"tight": "2.0", "loose": "30.0"}
+    code = "import time; time.sleep(0.4); import sys; sys.stdout.write('ok')"
 
-    def run(name: str, shim: object, code: str) -> None:
-        """Run one shim in a thread and record its completed process."""
+    def run(name: str, shim: object) -> None:
+        """Start on the barrier, then run one shim with its own IPC budget."""
+        barrier.wait(timeout=30)
         results[name] = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
             [str(shim), "-c", code],
             input="",
@@ -171,20 +182,12 @@ def test_overlapping_passthrough_calls_keep_independent_deadlines(
             text=True,
             check=False,
             timeout=60,
+            env={**os.environ, "CMOX_IPC_TIMEOUT": budgets[name]},
         )
 
     threads = [
-        threading.Thread(
-            target=run, args=("fast", fast_shim, "import sys; sys.stdout.write('f')")
-        ),
-        threading.Thread(
-            target=run,
-            args=(
-                "slow",
-                slow_shim,
-                "import time; time.sleep(0.2); import sys; sys.stdout.write('s')",
-            ),
-        ),
+        threading.Thread(target=run, args=("tight", tight_shim)),
+        threading.Thread(target=run, args=("loose", loose_shim)),
     ]
     for thread in threads:
         thread.start()
@@ -192,9 +195,9 @@ def test_overlapping_passthrough_calls_keep_independent_deadlines(
         thread.join(timeout=60)
         assert not thread.is_alive(), "an overlapping passthrough call hung"
 
-    assert results["fast"].returncode == 0, results["fast"].stderr
-    assert results["slow"].returncode == 0, results["slow"].stderr
-    assert results["fast"].stdout == "f", "the fast call's output was wrong"
-    assert results["slow"].stdout == "s", "the slow call's output was wrong"
-    assert fast.call_count == 1, "the fast overlapping call was not recorded"
-    assert slow.call_count == 1, "the slow overlapping call was not recorded"
+    assert results["tight"].returncode == 0, results["tight"].stderr
+    assert results["loose"].returncode == 0, results["loose"].stderr
+    assert results["tight"].stdout == "ok", "the tight call's output was wrong"
+    assert results["loose"].stdout == "ok", "the loose call's output was wrong"
+    assert tight.call_count == 1, "the tight overlapping call was not recorded"
+    assert loose.call_count == 1, "the loose overlapping call was not recorded"

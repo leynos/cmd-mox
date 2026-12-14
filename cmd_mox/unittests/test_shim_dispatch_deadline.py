@@ -107,3 +107,55 @@ def test_passthrough_deadline_excludes_cuprum_import_cost(
     assert deadlines == [pytest.approx(101.3)], (
         "the deadline was not extended by the Cuprum import cost"
     )
+
+
+def test_passthrough_deadline_extends_for_a_slow_failed_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A slow failing Cuprum import still extends the deadline, so reporting runs.
+
+    ``warm`` returns the elapsed time even when the import fails, and caches the
+    failure so the launch falls back. The shim must extend its deadline by that
+    time and still report the fallback child's result inside the budget.
+    """
+    from cmd_mox.ipc import PassthroughRequest, Response
+
+    invocation = Invocation(
+        command="cmd", args=[], stdin="", env={}, invocation_id="abc"
+    )
+    directive = PassthroughRequest(
+        invocation_id="abc", lookup_path="/bin", extra_env={}, timeout=2.0
+    )
+    reported: list[float | None] = []
+
+    monkeypatch.setattr(shim.time, "monotonic", lambda: 100.0)
+
+    monkeypatch.setattr(
+        shim,
+        "invoke_server",
+        lambda _inv, timeout, *, deadline=None: Response(passthrough=directive),
+    )
+    # A child that succeeds through the fallback path.
+    monkeypatch.setattr(
+        shim, "_run_real_command", lambda *_args: Response(stdout="ok", exit_code=0)
+    )
+    # A failing import that still consumed 0.4s: warm returns the elapsed time
+    # and records unavailability.
+    monkeypatch.setattr("cmd_mox._cuprum_execution.warm", lambda: 0.4, raising=False)
+    monkeypatch.setattr("cmd_mox._cuprum_execution._CUPRUM_STATE", False, raising=False)
+
+    def fake_report(
+        _result: object, timeout: float, *, deadline: float | None = None
+    ) -> Response:
+        """Record the extended deadline the report received."""
+        del timeout
+        reported.append(deadline)
+        return Response(stdout="ok", exit_code=0)
+
+    monkeypatch.setattr(shim, "report_passthrough_result", fake_report)
+
+    _execute_invocation(invocation, timeout=1.0, deadline=101.0)
+
+    assert reported == [pytest.approx(101.4)], (
+        "a slow failed import did not extend the deadline"
+    )
