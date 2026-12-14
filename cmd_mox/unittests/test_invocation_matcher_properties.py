@@ -240,7 +240,7 @@ def _make_mutant(
     collections.abc.Callable
         A ``find_match``-shaped function with one seeded defect.
     """
-    matcher = InvocationMatcher(strict=strict)
+    matcher = InvocationMatcher(strict_matching=strict)
 
     def find_match(
         invocation: Invocation,
@@ -342,7 +342,7 @@ def test_mutation_mutant_is_rejected() -> None:
             make_recorded_invocation(RecordedInvocationSpec(sequence=1)),
         ],
     )
-    honest = InvocationMatcher(strict=scenario.strict)
+    honest = InvocationMatcher(strict_matching=scenario.strict)
 
     def mutating_find_match(
         invocation: Invocation,
@@ -380,8 +380,8 @@ def test_strict_compatibility_implies_fuzzy_compatibility(
     scenario: ReplayScenario,
 ) -> None:
     """Anything a strict matcher accepts a fuzzy matcher accepts too."""
-    strict = InvocationMatcher(strict=True)
-    fuzzy = InvocationMatcher(strict=False)
+    strict = InvocationMatcher(strict_matching=True)
+    fuzzy = InvocationMatcher(strict_matching=False)
 
     for recording in scenario.recordings:
         if strict.matches(scenario.invocation, recording):
@@ -411,7 +411,7 @@ def test_adding_unconstrained_live_env_keys_never_removes_a_strict_match(
     extra: cabc.Mapping[str, str],
 ) -> None:
     """A wider live environment keeps every strict match it had."""
-    strict = InvocationMatcher(strict=True)
+    strict = InvocationMatcher(strict_matching=True)
     widened_env = {**scenario.invocation.env, **_absent_extra_keys(scenario, extra)}
     widened = dc.replace(scenario.invocation, env=widened_env)
 
@@ -426,7 +426,7 @@ def test_find_match_mutates_no_recordings(
     scenario: ReplayScenario,
 ) -> None:
     """Selection is a pure query over its candidates."""
-    matcher = InvocationMatcher(strict=scenario.strict)
+    matcher = InvocationMatcher(strict_matching=scenario.strict)
     recordings = list(scenario.recordings)
     candidates = [
         (index, recording)

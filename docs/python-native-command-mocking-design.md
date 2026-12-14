@@ -3154,7 +3154,7 @@ entries during replay using a best-fit selection approach:
 ```mermaid
 classDiagram
     class InvocationMatcher {
-        - bool strict
+        - bool strict_matching
         + matches(invocation: Invocation, recording: RecordedInvocation) bool
         + find_match(invocation: Invocation, candidates: Iterable~tuple~) int | None
         - _stdin_matches(invocation: Invocation, recording: RecordedInvocation) bool
@@ -3162,6 +3162,14 @@ classDiagram
         - _env_match_stats(invocation: Invocation, recording: RecordedInvocation) tuple
     }
 ```
+
+The constructor takes one boolean, `strict_matching`, the same name
+`ReplaySession` uses. The earlier `strict` keyword remains as a deprecated
+alias that emits a `DeprecationWarning`; supplying both names raises
+`TypeError` rather than silently picking one. The fluent
+`CommandDouble.replay(strict=...)` keyword keeps its documented spelling and
+forwards to `ReplaySession(strict_matching=...)`, so the rename stops at the
+fluent boundary.
 
 Matching modes:
 

@@ -510,7 +510,7 @@ def check_find_match(
     untouched_consumed = set(consumed)
     expected = oracle_find_match(scenario)
     if find_match is None:
-        matcher = InvocationMatcher(strict=scenario.strict)
+        matcher = InvocationMatcher(strict_matching=scenario.strict)
         actual = matcher.find_match(
             scenario.invocation,
             _unconsumed_candidates(recordings, consumed),

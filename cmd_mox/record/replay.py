@@ -62,7 +62,7 @@ class ReplaySession:
         self._fixture: FixtureFile | None = None
         self._consumed: set[int] = set()
         self._lock = threading.Lock()
-        self._matcher = InvocationMatcher(strict=strict_matching)
+        self._matcher = InvocationMatcher(strict_matching=strict_matching)
 
     # -- Properties -----------------------------------------------------------
 

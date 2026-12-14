@@ -424,6 +424,10 @@ class CommandDouble:
             Fixture JSON file to load.
         strict : bool
             Whether replay matching includes stdin and environment values.
+            The fluent name stays ``strict`` because the user's guide
+            documents it; it is forwarded to ``ReplaySession`` as
+            ``strict_matching``, the name that layer and ``InvocationMatcher``
+            share.
 
         Returns
         -------
@@ -454,6 +458,8 @@ class CommandDouble:
 
         from .record.replay import ReplaySession as _ReplaySession
 
+        # The fluent ``strict`` keyword is the documented spelling; from here
+        # down every layer calls the same flag ``strict_matching``.
         replay_session = _ReplaySession(
             fixture_path=_Path(fixture_path),
             strict_matching=strict,

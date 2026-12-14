@@ -19,6 +19,7 @@ advanced-use export must filter consumed recordings themselves.
 from __future__ import annotations
 
 import typing as typ
+import warnings
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -36,15 +37,49 @@ class InvocationMatcher:
 
     Parameters
     ----------
-    strict : bool
-        When ``True``, all matching criteria must be satisfied
-        (command, args, stdin, and env_subset).
-        When ``False``, only command and args are required.
+    strict_matching : bool, optional
+        When ``True`` (the default), all matching criteria must be satisfied
+        (command, args, stdin, and env_subset).  When ``False``, only command
+        and args are required.  ``None`` means the argument was omitted and
+        selects the strict default, which lets the constructor tell an
+        omitted argument from an explicit ``True``.  This is the same flag
+        ``ReplaySession`` exposes, so one name spans the replay layers.
+    strict : bool, optional
+        Deprecated alias for *strict_matching*, kept for callers written
+        against the previous keyword.  Supplying it emits a
+        ``DeprecationWarning``.  Pass at most one of the two names.
+
+    Raises
+    ------
+    TypeError
+        If both *strict_matching* and the deprecated *strict* keyword are
+        supplied, because the intended mode is then ambiguous.
     """
 
-    def __init__(self, *, strict: bool) -> None:
+    def __init__(
+        self,
+        *,
+        strict_matching: bool | None = None,
+        strict: bool | None = None,
+    ) -> None:
         """Store whether every matching criterion must be satisfied."""
-        self._strict = strict
+        if strict_matching is not None and strict is not None:
+            # Refuse the ambiguous call rather than silently letting one name
+            # win; the caller almost certainly meant to pass only one.
+            msg = (
+                "InvocationMatcher() received both 'strict_matching' and the "
+                "deprecated 'strict'; pass only 'strict_matching'"
+            )
+            raise TypeError(msg)
+        if strict is not None:
+            warnings.warn(
+                "InvocationMatcher(strict=...) is deprecated; "
+                "use strict_matching=... instead",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            strict_matching = strict
+        self._strict_matching = True if strict_matching is None else strict_matching
 
     def matches(
         self,
@@ -72,7 +107,7 @@ class InvocationMatcher:
         if invocation.args != recording.args:
             return False
 
-        if not self._strict:
+        if not self._strict_matching:
             return True
 
         # Strict mode: stdin and env_subset must also match.

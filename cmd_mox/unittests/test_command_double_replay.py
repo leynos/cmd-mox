@@ -10,8 +10,9 @@ import pytest
 
 from cmd_mox.controller import CmdMox
 from cmd_mox.ipc import Invocation
+from cmd_mox.record.fixture import RecordedInvocation
 from cmd_mox.record.replay import ReplaySession
-from tests.helpers.fixtures import write_minimal_replay_fixture
+from tests.helpers.fixtures import write_minimal_replay_fixture, write_replay_fixture
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -48,6 +49,47 @@ class TestReplayFluentAPI:
         session = spy.replay_session
         assert session is not None
         assert session.strict_matching is expected
+
+    @pytest.mark.parametrize(
+        "case",
+        [(True, False), (False, True)],
+        ids=["strict", "fuzzy"],
+    )
+    def test_replay_strict_keyword_reaches_the_matcher(
+        self, tmp_path: Path, case: tuple[bool, bool]
+    ) -> None:
+        """The fluent ``strict`` keyword governs selection through the session.
+
+        A live call whose environment diverges from the recording is rejected
+        by strict matching and accepted by fuzzy matching, so this pins the
+        ``strict`` -> ``strict_matching`` mapping behaviourally rather than by
+        reading a private matcher.
+        """
+        strict, expects_match = case
+        mox = CmdMox()
+        fixture_path = write_replay_fixture(
+            tmp_path,
+            [
+                RecordedInvocation(
+                    sequence=0,
+                    command="git",
+                    args=["status"],
+                    stdin="",
+                    env_subset={"REQUIRED": "present"},
+                    stdout="ok\n",
+                    stderr="",
+                    exit_code=0,
+                    timestamp="2026-01-15T10:30:00+00:00",
+                    duration_ms=0,
+                )
+            ],
+        )
+        spy = mox.spy("git").replay(fixture_path, strict=strict)
+        session = spy.replay_session
+        assert session is not None
+
+        live = Invocation(command="git", args=["status"], stdin="", env={})
+        assert (session.match(live) is not None) is expects_match
 
     def test_replay_does_not_accept_allow_unmatched(self, tmp_path: Path) -> None:
         """§9.8.3: partial fixtures use ReplaySession(..., allow_unmatched=True).

@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Rename `InvocationMatcher`'s `strict` keyword to `strict_matching`, so one
+  name spans `ReplaySession`, the matcher, and the internal wiring; `strict`
+  stays as a deprecated alias that emits a `DeprecationWarning`, and supplying
+  both names raises `TypeError`. The fluent `CommandDouble.replay(strict=...)`
+  keyword keeps its documented spelling ([#431]).
+
 ### Removed
 
 - **Breaking:** remove `StubCommand`, `MockCommand`, and `SpyCommand` from both
@@ -17,6 +25,7 @@
 _If you are upgrading: please see the
 [0.3.0 migration guide](docs/v0-3-0-migration-guide.md)._
 
+<!-- markdownlint-disable-next-line MD024 -->
 ### Changed
 
 - **Breaking:** require Python 3.12 or newer ([#149])
@@ -182,6 +191,7 @@ _Initial release._
 [#361]: https://github.com/leynos/cmd-mox/pull/361
 [#392]: https://github.com/leynos/cmd-mox/pull/392
 [#404]: https://github.com/leynos/cmd-mox/issues/404
+[#431]: https://github.com/leynos/cmd-mox/issues/431
 [#444]: https://github.com/leynos/cmd-mox/pull/444
 [#445]: https://github.com/leynos/cmd-mox/pull/445
 [#452]: https://github.com/leynos/cmd-mox/pull/452

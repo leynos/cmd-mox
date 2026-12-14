@@ -1025,13 +1025,17 @@ caller supplies. `find_match(invocation, candidates)` returns the supplied
 original index of the best candidate, or `None` when no candidate is
 compatible. This candidate-pair signature intentionally replaces the earlier
 `(invocation, recordings, consumed)` shape for direct callers of the exported
-matcher; `ReplaySession.match()` remains the supported replay surface.
-`ReplaySession.match()` owns consumption. Under its lock it filters out
-recorded indices already in `_consumed`, passes the remaining candidates in
-fixture order, and marks the returned original index as consumed before
-building the response. The matcher therefore never reads or mutates consumption
-state, and the session keeps fixture-list indices for response lookup and
-verification.
+matcher; `ReplaySession.match()` remains the supported replay surface. The
+constructor's mode flag is `strict_matching`, the same name `ReplaySession`
+uses, and the two layers are wired with it. The former `strict` keyword is a
+deprecated alias that warns; passing both names raises `TypeError`.
+`CommandDouble.replay()` keeps its documented `strict` keyword and maps it to
+`strict_matching` at the session boundary. `ReplaySession.match()` owns
+consumption. Under its lock it filters out recorded indices already in
+`_consumed`, passes the remaining candidates in fixture order, and marks the
+returned original index as consumed before building the response. The matcher
+therefore never reads or mutates consumption state, and the session keeps
+fixture-list indices for response lookup and verification.
 
 The ranking key is `(stdin_match, matching_env_pairs, env_subset_size)`, then
 the lower `sequence` value, then the first candidate encountered. Because the
