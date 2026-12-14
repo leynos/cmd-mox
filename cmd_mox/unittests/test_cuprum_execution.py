@@ -254,6 +254,42 @@ def test_run_command_raises_timeout_error() -> None:
     assert getattr(excinfo.value, "timeout", None) == pytest.approx(0.3)
 
 
+def test_fallback_timeout_maps_to_124_with_a_real_child(tmp_path: Path) -> None:
+    """A real fallback child that overruns its deadline maps to 124.
+
+    This times out an actual sleeping child through the standard-library
+    fallback (Cuprum shadowed), not an injected ``TimeoutExpired``, and checks
+    that ``execute_command`` reports the required 124 and message.
+    """
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "cuprum.py").write_text("raise ModuleNotFoundError('x', name='cuprum')\n")
+    template = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "sys.path.insert(0, SHADOW)\n"
+        "from cmd_mox.command_runner import execute_command\n"
+        "from cmd_mox.ipc import Invocation\n"
+        "inv = Invocation(command='sleepy', "
+        "args=['-c', 'import time; time.sleep(10)'], stdin='', env={})\n"
+        "resp = execute_command(Path(sys.executable), inv, {'PATH': '/usr/bin'}, "
+        "timeout=0.3)\n"
+        "ok = resp.exit_code == 124 and 'timeout after 0.3 seconds' in resp.stderr\n"
+        "sys.exit(0 if ok else 5)\n"
+    )
+    script = tmp_path / "fbt.py"
+    script.write_text(template.replace("SHADOW", repr(str(shadow))))
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
 def _byte_invalid_under(encoding: str) -> bytes:
     """Return a single byte that *encoding* rejects under strict errors.
 

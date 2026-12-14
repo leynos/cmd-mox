@@ -137,3 +137,64 @@ def test_real_passthrough_reports_under_tight_ipc_budget(
     assert spy.call_count == 1, (
         "the passthrough result was not reported within the IPC budget"
     )
+
+
+def test_overlapping_passthrough_calls_keep_independent_deadlines(
+    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Overlapping real passthrough calls are timed independently.
+
+    Two shims run concurrently; a fast one and a slow one. Both must complete
+    and be recorded, which shows each call carried its own deadline rather than
+    sharing or serialising one budget.
+    """
+    import subprocess
+    import threading
+
+    from cmd_mox.unittests._env_helpers import shim_path
+
+    fast = cmd_mox.spy("fastcmd").passthrough()
+    slow = cmd_mox.spy("slowcmd").passthrough()
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}fastcmd", sys.executable)
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}slowcmd", sys.executable)
+    cmd_mox.replay()
+    fast_shim = shim_path(cmd_mox.environment, "fastcmd")
+    slow_shim = shim_path(cmd_mox.environment, "slowcmd")
+    results: dict[str, subprocess.CompletedProcess[str]] = {}
+
+    def run(name: str, shim: object, code: str) -> None:
+        """Run one shim in a thread and record its completed process."""
+        results[name] = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
+            [str(shim), "-c", code],
+            input="",
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    threads = [
+        threading.Thread(
+            target=run, args=("fast", fast_shim, "import sys; sys.stdout.write('f')")
+        ),
+        threading.Thread(
+            target=run,
+            args=(
+                "slow",
+                slow_shim,
+                "import time; time.sleep(0.2); import sys; sys.stdout.write('s')",
+            ),
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+        assert not thread.is_alive(), "an overlapping passthrough call hung"
+
+    assert results["fast"].returncode == 0, results["fast"].stderr
+    assert results["slow"].returncode == 0, results["slow"].stderr
+    assert results["fast"].stdout == "f", "the fast call's output was wrong"
+    assert results["slow"].stdout == "s", "the slow call's output was wrong"
+    assert fast.call_count == 1, "the fast overlapping call was not recorded"
+    assert slow.call_count == 1, "the slow overlapping call was not recorded"
