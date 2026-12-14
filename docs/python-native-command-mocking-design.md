@@ -2270,12 +2270,19 @@ Spies now support a `passthrough()` mode that executes the real command instead
 of a canned response. When a passthrough spy is invoked the controller
 constructs a `PassthroughRequest` containing the original `PATH`, expectation
 environment overrides, and a unique invocation identifier. The shim resolves
-and executes the real command using helper utilities shared with the
-`CommandRunner`, then reports the captured result via a `PassthroughResult`
-message. The controller merges this outcome into the invocation journal and spy
-history before replying to the shim. This split keeps the server thread
-lightweight while ensuring passthrough invocations faithfully reproduce the
-real command's behaviour.
+the real command, then executes it through Cuprum
+(`cmd_mox/_cuprum_execution.py`) and reports the captured result via a
+`PassthroughResult` message. Cuprum is imported lazily on this path only, so
+mocked calls never pay its import cost; the shim extends its anchored IPC
+deadline by the import duration so that cost is not charged to the caller's
+budget. When Cuprum is not importable — for example under a system Python
+outside the virtual environment — an equivalent standard-library launch runs
+the command instead, preserving the passthrough contract. The controller merges
+the outcome into the invocation journal and spy history before replying to the
+shim. This split keeps the server thread lightweight while ensuring passthrough
+invocations faithfully reproduce the real command's behaviour. See
+[the Cuprum adoption assessment](cuprum-adoption-assessment.md) for the site
+classification and retained mechanisms.
 
 To simplify post-replay assertions, spies expose `assert_called`,
 `assert_not_called`, and `assert_called_with` methods modelled after

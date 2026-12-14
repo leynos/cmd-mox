@@ -31,9 +31,12 @@ from __future__ import annotations
 
 import dataclasses as dc
 import locale
+import logging
 import os
 import subprocess
 import typing as typ
+
+logger = logging.getLogger(__name__)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -262,6 +265,25 @@ def warm() -> float:
     return time.perf_counter() - start
 
 
+def _fallback(request: LaunchRequest) -> CommandOutcome:
+    """Record that the standard-library fallback ran, then run it.
+
+    Emits one bounded log line so an operator can see that passthrough used the
+    fallback (Cuprum unavailable) rather than Cuprum. The command name is not
+    logged: the adapter does not hold it, and the executable path stays out of
+    the record to avoid leaking arguments or paths.
+
+    Returns
+    -------
+    CommandOutcome
+        The fallback launch's captured outcome.
+    """
+    logger.warning(
+        "cuprum unavailable; running passthrough command via standard-library fallback"
+    )
+    return _run_without_cuprum(request)
+
+
 def run_command(request: LaunchRequest) -> CommandOutcome:
     """Run one real command and return its captured outcome.
 
@@ -281,11 +303,11 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
         Decoded output and the child's exit status.
     """
     if _CUPRUM_STATE is False:
-        return _run_without_cuprum(request)
+        return _fallback(request)
     try:
         from cuprum import StdinInput
     except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
-        return _run_without_cuprum(request)
+        return _fallback(request)
 
     result = _build_command(request).run_sync(
         stdin=StdinInput(text=_encode_stdin(request.stdin)),

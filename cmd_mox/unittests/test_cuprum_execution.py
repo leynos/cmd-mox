@@ -204,14 +204,52 @@ def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> No
     assert result.stdout == "fallback", "the fallback did not run the child"
 
 
-def test_run_command_applies_exact_environment() -> None:
-    """The child sees exactly the supplied environment, with nothing inherited."""
+def test_fallback_emits_one_bounded_log_record(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Taking the standard-library fallback leaves one bounded log record.
+
+    The fallback is an operational path an operator may need to see. It logs one
+    ``WARNING`` naming the condition but not the executable path or arguments.
+    """
+    from cmd_mox import _cuprum_execution
+
+    monkeypatch.setattr(_cuprum_execution, "_CUPRUM_STATE", False)
+    caplog.set_level("WARNING", logger=_cuprum_execution.__name__)
+
+    _cuprum_execution.run_command(
+        LaunchRequest(
+            executable=Path(sys.executable),
+            arguments=["-c", "import sys; sys.stdout.write('ok')"],
+            stdin="",
+            env=_PATH,
+            timeout=30,
+        )
+    )
+
+    records = [r for r in caplog.records if r.name == _cuprum_execution.__name__]
+    assert len(records) == 1, "the fallback did not log exactly one record"
+    assert records[0].levelname == "WARNING", "the fallback logged at the wrong level"
+    assert "fallback" in records[0].getMessage(), "the fallback record is unclear"
+
+
+def test_run_command_applies_exact_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The child sees exactly the supplied environment, with nothing inherited.
+
+    A sentinel set in the *parent* process must not leak into the child, which
+    is what distinguishes ``EnvMode.REPLACE`` from ``OVERLAY``: under OVERLAY
+    the parent environment would be inherited and the sentinel would appear.
+    """
+    monkeypatch.setenv("CMOX_TEST_SENTINEL", "leaked")
     outcome = _run(
-        "import os; print(os.getenv('ONLY_THIS'), os.getenv('PATH'))",
+        "import os; print(os.getenv('ONLY_THIS'), os.getenv('PATH'), "
+        "os.getenv('CMOX_TEST_SENTINEL'))",
         env={"ONLY_THIS": "yes", "PATH": "/usr/bin"},
     )
 
-    assert outcome.stdout == "yes /usr/bin\n"
+    assert outcome.stdout == "yes /usr/bin None\n", (
+        "the parent environment leaked into the child (not REPLACE)"
+    )
 
 
 def test_run_command_raises_file_not_found(tmp_path: Path) -> None:

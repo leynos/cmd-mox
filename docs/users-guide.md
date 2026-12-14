@@ -926,13 +926,20 @@ Keep `CMOX_REAL_COMMAND_<name>` for tests. Elsewhere, letting the shim resolve
 the command from the original `PATH` avoids masking a misconfigured system.
 
 The real command runs through [Cuprum](https://github.com/leynos/cuprum), which
-CmdMox pins as a runtime dependency. The observable behaviour is unchanged:
-exit status `127` for a missing program, `126` for one that cannot run, `124`
-and a `"<cmd>: timeout after <n> seconds"` message for a timeout, text capture
-of stdout and stderr, and the child keeps the calling process's session and
-terminal. Cuprum is imported only when a passthrough actually runs, so tests
-that only use doubles pay nothing for it. The vendored
-[Cuprum users' guide](cuprum-users-guide.md) documents the underlying API.
+CmdMox pins as a runtime dependency. The passthrough result is unchanged: exit
+status `127` for a missing program, `126` for one that cannot run, `124` and a
+`"<cmd>: timeout after <n> seconds"` message for a timeout, text capture of
+stdout and stderr, and the child keeps the calling process's session and
+terminal. Two things do change:
+
+- **Latency.** Cuprum's import costs roughly 150–350 ms, paid once per
+  passthrough call in the short-lived shim. A test that only uses doubles never
+  imports Cuprum and pays nothing for it; only a real passthrough call does.
+- **Fallback.** If the shim runs under an interpreter that cannot import
+  Cuprum — for example a system Python outside the virtual environment — the
+  real command still runs, through an equivalent standard-library launch, so
+  passthrough keeps working. The [Cuprum users' guide](cuprum-users-guide.md)
+  documents the underlying API.
 
 ## Record and replay fixtures
 
