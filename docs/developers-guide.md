@@ -930,8 +930,10 @@ that the committed snapshots are verified rather than rewritten.
 
 ## Where tests go
 
-Four locations hold tests, and each has a distinct role. `pytest` discovers all
-of them from `testpaths` in `pyproject.toml`.
+Four locations hold tests, and each has a distinct role. `testpaths` in
+`pyproject.toml` names `cmd_mox/unittests/`, `tests/`, and `examples/`
+directly; the `features/` scenarios are collected through the bound
+`tests/test_*_bdd.py` modules rather than as a tree of their own.
 
 | Area                           | Responsibility                                                                                                          | Command     |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------- |
