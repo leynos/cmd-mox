@@ -59,3 +59,51 @@ def test_invocation_deadline_expiry_emits_bounded_event(
     assert (
         counts_after.get(event.key(), 0) == counters_before.get(event.key(), 0) + 1
     ), "Expiry must increment exactly one bounded event counter"
+
+
+def test_passthrough_deadline_excludes_cuprum_import_cost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Cuprum import is not charged against the caller's IPC budget."""
+    from cmd_mox.ipc import PassthroughRequest, Response
+
+    invocation = Invocation(
+        command="cmd", args=[], stdin="", env={}, invocation_id="abc"
+    )
+    directive = PassthroughRequest(
+        invocation_id="abc", lookup_path="/bin", extra_env={}, timeout=2.0
+    )
+    deadlines: list[float | None] = []
+
+    monkeypatch.setattr(shim.time, "monotonic", lambda: 100.0)
+
+    def fake_invoke(
+        _inv: Invocation, timeout: float, *, deadline: float | None = None
+    ) -> Response:
+        """Return the passthrough directive without consuming budget."""
+        del timeout, deadline
+        return Response(passthrough=directive)
+
+    monkeypatch.setattr(shim, "invoke_server", fake_invoke)
+    monkeypatch.setattr(shim, "_run_real_command", lambda *_args: Response(exit_code=0))
+    # Pretend the import took 0.3s; the deadline must grow by exactly that.
+    monkeypatch.setattr("cmd_mox._cuprum_execution.warm", lambda: 0.3, raising=False)
+
+    def fake_report(
+        _result: object,
+        timeout: float,
+        *,
+        deadline: float | None = None,
+    ) -> Response:
+        """Record the deadline the report received."""
+        del timeout
+        deadlines.append(deadline)
+        return Response(stdout="done", exit_code=0)
+
+    monkeypatch.setattr(shim, "report_passthrough_result", fake_report)
+
+    _execute_invocation(invocation, timeout=1.0, deadline=101.0)
+
+    assert deadlines == [pytest.approx(101.3)], (
+        "the deadline was not extended by the Cuprum import cost"
+    )
