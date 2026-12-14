@@ -60,6 +60,50 @@ def _run(
     )
 
 
+_DIFFERENTIAL_CASES = [
+    pytest.param(
+        "import sys; print('out'); print('err', file=sys.stderr)", "", id="ok"
+    ),
+    pytest.param("import sys; sys.exit(7)", "", id="nonzero-exit"),
+    pytest.param(
+        "import sys; sys.stdout.write(sys.stdin.read().upper())",
+        "mixed Case",
+        id="stdin",
+    ),
+    pytest.param(
+        "import sys; sys.stdout.buffer.write(b'a\\r\\nb\\rc\\n')", "", id="newlines"
+    ),
+    pytest.param(
+        "import sys; sys.stderr.write('warn'); sys.exit(3)", "", id="stderr-exit"
+    ),
+]
+
+
+@pytest.mark.parametrize(("code", "stdin"), _DIFFERENTIAL_CASES)
+def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
+    """The Cuprum and standard-library paths return an identical outcome.
+
+    This is the equivalence invariant the module documents: a caller cannot
+    tell which launch path ran. Both paths run the same real child on the same
+    input, and their ``CommandOutcome`` must match in stdout, stderr and exit
+    code.
+    """
+    request = LaunchRequest(
+        executable=Path(sys.executable),
+        arguments=["-c", code],
+        stdin=stdin,
+        env=_PATH,
+        timeout=30,
+    )
+
+    via_cuprum = run_command(request, cuprum_available=True)
+    via_fallback = run_command(request, cuprum_available=False)
+
+    assert via_cuprum == via_fallback, (
+        f"the launch paths disagree for {code!r}: {via_cuprum} != {via_fallback}"
+    )
+
+
 def test_run_command_captures_stdout_and_exit_code() -> None:
     """A successful launch returns decoded output and the exit status."""
     outcome = _run("import sys; print('out'); print('err', file=sys.stderr)")
