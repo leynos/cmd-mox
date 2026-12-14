@@ -21,6 +21,7 @@ adapter in :mod:`cmd_mox.unittests._named_pipe_fakes`.
 
 from __future__ import annotations
 
+import types
 import typing as typ
 
 import pytest
@@ -362,6 +363,29 @@ def test_cancel_io_names_the_handle_and_overlapped(
     backend.cancel_io(handle, overlapped)
 
     assert modules.calls == [("win32file", "CancelIoEx", (handle, overlapped))]
+
+
+def test_cancel_io_falls_back_to_cancel_io_without_cancel_io_ex(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pywin32 build lacking ``CancelIoEx`` still cancels the handle.
+
+    pywin32's ``win32file`` ships without ``CancelIoEx`` on some builds, so a
+    direct call raised ``AttributeError`` and left the operation pending. The
+    fallback cancels through ``CancelIo`` instead, which is present.
+    """
+    modules = _StubModules()
+    backend = modules.install(monkeypatch)
+    calls: list[object] = []
+    # A module shape that models a pywin32 build without ``CancelIoEx``.
+    monkeypatch.setattr(
+        backend, "_win32file", types.SimpleNamespace(CancelIo=calls.append)
+    )
+    handle = object()
+
+    backend.cancel_io(handle, object())
+
+    assert calls == [handle], "the fallback did not cancel through CancelIo"
 
 
 def test_create_named_pipe_unpacks_the_spec_in_call_order(

@@ -99,7 +99,7 @@ class _BackendTrace:
         return self._originals["close_handle"](handle)
 
 
-def _raise_wait_failure(_event: object, _wait_ms: int) -> int:
+def _raise_wait_failure(_handles: object, _wait_ms: int) -> int:
     """Fail a wait without a result code."""
     msg = "wait failed"
     raise OSError(msg)
@@ -159,12 +159,12 @@ def test_read_chunk_accepts_a_completion_only_inside_the_budget(
     clock = _FakeClock(started)
     state._clock = clock
 
-    def wait_for_overlapped(_event: object, _wait_ms: int) -> int:
+    def wait_for_overlapped(_handles: object, _wait_ms: int) -> int:
         """Finish the read at the parameterized moment."""
         clock.now = started + finish_offset
         return FakeWin32Event.WAIT_OBJECT_0
 
-    monkeypatch.setattr(state, "_wait_for_overlapped", wait_for_overlapped)
+    monkeypatch.setattr(state._backend, "wait", wait_for_overlapped)
     handle = object()
 
     if completes:
@@ -242,7 +242,7 @@ def test_read_wait_failure_cancels_and_drains_before_releasing_the_event(
     state = build_state()
     trace = _BackendTrace(state._backend)
     trace.install(monkeypatch)
-    monkeypatch.setattr(state, "_wait_for_overlapped", _raise_wait_failure)
+    monkeypatch.setattr(state._backend, "wait", _raise_wait_failure)
     handle = object()
 
     with pytest.raises(OSError, match="wait failed"):

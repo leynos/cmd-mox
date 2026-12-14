@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS
+Status: IN PROGRESS (PR #533, draft)
 
 Branch:
 `issue-411-route-the-named-pipe-client-and-server-through-one-win32-backend-and-cancellation-model`
@@ -87,7 +87,14 @@ pin a worker past the reply deadline or a shutdown.
 - [x] Rewrote the client and named-pipe tests against `FakeNamedPipeBackend`;
       removed the obsolete blocking/join test modules.
 - [x] Updated the developer guide, design document, and migration note.
-- [ ] Full gates, CodeRabbit review, PR, merge.
+- [x] PR #533 opened as draft; session linked on the issue.
+- [x] Fixed two real Windows defects CI surfaced: the `PipeIoSession` wait
+      seam received a pre-built handle list while the server's wrapper wrapped
+      it again (nested list), and `win32file.CancelIoEx` does not exist in
+      pywin32 (only `CancelIo`), a latent bug the client migration promoted to
+      a hard failure by cancelling on the calling thread. The wait seam is now
+      list-taking end to end, and `cancel_io` falls back to `CancelIo`.
+- [ ] Re-run CI, CodeRabbit review, mark ready, merge.
 
 ## Surprises & discoveries
 
@@ -96,6 +103,13 @@ pin a worker past the reply deadline or a shutdown.
   plugin-help test when `TMPDIR` resolves under `/tmp`. Running the gates with
   `TMPDIR` outside `/tmp` and `NO_COLOR=1` avoids it; this is environmental and
   unrelated to the change.
+- CI's Windows smoke run surfaced two defects the POSIX host cannot see. The
+  first: the shared helper built the handle list `[event, stop]` and passed it
+  to the injected wait, but the server's `_wait_for_overlapped` still took a
+  single event and wrapped it again, so `WaitForMultipleObjects` got a nested
+  list. The second: pywin32's `win32file` exposes `CancelIo`, not `CancelIoEx`,
+  a latent bug that only warned while cancellation ran on a daemon thread but
+  became fatal once the client cancels on its own thread. Both are fixed here.
 
 ## Decision log
 

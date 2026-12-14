@@ -200,11 +200,10 @@ def test_deliver_reply_injects_the_transport_collaborators(
             backend: object,
             *,
             stop_handle: object,
-            wait: object,
             clock: object,
         ) -> None:
             """Record the collaborators the transport injected."""
-            records.append(("init", backend, stop_handle, wait, clock))
+            records.append(("init", backend, stop_handle, clock))
 
         def deliver(self, target: object, payload: object, budget: object) -> bool:
             """Record the delivery and confirm it."""
@@ -226,8 +225,7 @@ def test_deliver_reply_injects_the_transport_collaborators(
     assert init[0] == "init", "the delivery was not constructed"
     assert init[1] is state._backend, "the delivery used another backend"
     assert init[2] == state._win32_stop_handle, "the delivery lost the stop handle"
-    assert init[3] == state._wait_for_overlapped, "the delivery used another wait"
-    assert init[4] is state._clock, "the delivery used another clock"
+    assert init[3] is state._clock, "the delivery used another clock"
     assert records[1] == ("deliver", handle, b"payload", 77.0), (
         "the delivery did not use the fresh reply budget"
     )

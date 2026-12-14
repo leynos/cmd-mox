@@ -12,9 +12,6 @@ import typing as typ
 
 import pytest
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
 from cmd_mox.ipc import _observability
 from cmd_mox.ipc._overlapped_io import OverlappedCancelled
 from cmd_mox.ipc.windows import ERROR_IO_PENDING, ERROR_MORE_DATA
@@ -106,11 +103,11 @@ def test_read_chunk_runs_the_shared_overlapped_lifecycle(  # ruff: ignore[too-ma
     assert (handle, overlapped, True) in file_fake.overlapped_results, (
         "the completed read was not drained"
     )
-    [(watched, _stop)] = [handles for handles, _all, _ms in event_fake.waits]
-    watched_handles = typ.cast("cabc.Sequence[object]", watched)
+    [(watched_handles, _all, _ms)] = event_fake.waits
     assert operation_event == watched_handles[0], (
         "the wait did not watch the read's event"
     )
+    assert len(watched_handles) == 2, "the wait did not include the shutdown event"
     assert operation_event in file_fake.closed, "the overlapped event leaked"
 
 
@@ -170,10 +167,9 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(  # ruff: ignore[too-many
     assert file_fake.overlapped_results == [(handle, overlapped, True)], (
         "the cancelled read was not drained before release"
     )
-    [(watched, stop_handle)] = [handles for handles, _all, _ms in event_fake.waits]
-    assert watched == [operation_event, stop_handle], (
-        "the wait did not watch the read's event and the shutdown event"
-    )
+    [(watched_handles, _all, _ms)] = event_fake.waits
+    watched_event, stop_handle = watched_handles
+    assert watched_event == operation_event, "the wait did not watch the read's event"
     assert operation_event is not stop_handle, "the wait watched one handle twice"
     assert file_fake.closed == [operation_event], "the overlapped event leaked"
 

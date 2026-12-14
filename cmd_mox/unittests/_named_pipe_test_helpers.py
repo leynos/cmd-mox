@@ -101,14 +101,14 @@ def _clocked_wait(
     """
     clock = _FakeClock(time.monotonic())
     state._clock = clock
-    original = state._wait_for_overlapped
+    original = state._backend.wait
 
-    def wait_for_overlapped(event: object, wait_ms: int) -> int:
+    def backend_wait(handles: cabc.Sequence[object], wait_ms: int) -> int:
         """Report the scripted result, advancing the clock on a timeout."""
-        result = original(event, wait_ms)
+        result = original(handles, wait_ms)
         if result == state._backend.WAIT_TIMEOUT:
             clock.now += wait_ms / 1000
         return result
 
-    monkeypatch.setattr(state, "_wait_for_overlapped", wait_for_overlapped)
+    monkeypatch.setattr(state._backend, "wait", backend_wait)
     return clock

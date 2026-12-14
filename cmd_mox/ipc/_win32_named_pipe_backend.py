@@ -164,6 +164,13 @@ class Win32NamedPipeBackend(NamedPipeBackend):
     def cancel_io(self, handle: object, overlapped: object) -> None:
         """Request cancellation of the operation *overlapped* describes.
 
+        ``CancelIoEx`` cancels the named operation and is preferred, but the
+        pywin32 ``win32file`` module ships without it on some builds (only
+        ``CancelIo`` is present). Falling back to ``CancelIo`` keeps
+        cancellation working there: it cancels every pending operation on the
+        handle, which is exactly this one, because the transport issues a single
+        overlapped operation per handle at a time.
+
         Parameters
         ----------
         handle:
@@ -171,7 +178,11 @@ class Win32NamedPipeBackend(NamedPipeBackend):
         overlapped:
             The overlapped structure identifying the operation to cancel.
         """
-        self._win32file.CancelIoEx(handle, overlapped)
+        cancel_ex = getattr(self._win32file, "CancelIoEx", None)
+        if cancel_ex is not None:
+            cancel_ex(handle, overlapped)
+            return
+        self._win32file.CancelIo(handle)
 
     @typ.override
     def create_named_pipe(self, spec: NamedPipeCreateSpec) -> object:

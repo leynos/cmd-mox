@@ -7,6 +7,7 @@ end rather than through the shared request pipeline alone.
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import threading
@@ -21,6 +22,7 @@ from cmd_mox.environment import (
     EnvironmentManager,
 )
 from cmd_mox.ipc import (
+    KIND_INVOCATION,
     Invocation,
     IPCHandlers,
     NamedPipeServer,
@@ -28,6 +30,7 @@ from cmd_mox.ipc import (
     Response,
     invoke_server,
     report_passthrough_result,
+    wire,
 )
 from cmd_mox.ipc.windows import derive_pipe_name
 from tests.helpers.ipc_dispatch import dispatch_events
@@ -333,6 +336,16 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
     entered = threading.Event()
     reply = "z" * (256 * 1024)
     released: list[str] = []
+    # A real request envelope, so the server parses it and dispatches to the
+    # handler. A bare JSON object would be rejected before dispatch and the
+    # handler would never run, defeating the point of the test.
+    request = json.dumps({
+        **wire.invocation_to_payload(
+            Invocation(command="cmd", args=[], stdin="", env={}, invocation_id="raw")
+        ),
+        "kind": KIND_INVOCATION,
+        "correlation_id": "raw-peer",
+    }).encode("utf-8")
 
     def handler(invocation: Invocation) -> Response:
         """Signal that the request was dispatched, then answer with a big reply."""
@@ -363,7 +376,7 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
             win32pipe.SetNamedPipeHandleState(
                 handle, win32pipe.PIPE_READMODE_MESSAGE, None, None
             )
-            win32file.WriteFile(handle, b'{"kind": "invocation"}')
+            win32file.WriteFile(handle, request)
             entered.wait(5.0)
         finally:
             win32file.CloseHandle(handle)

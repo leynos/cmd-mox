@@ -222,16 +222,6 @@ class _NamedPipeState:
         with contextlib.suppress(self._backend.error):
             self._backend.get_overlapped_result(handle, overlapped)
 
-    def _wait_for_overlapped(self, event: object, timeout_ms: int) -> int:
-        """Wait for *event* or shutdown, whichever comes first.
-
-        Returns
-        -------
-        int
-            The ``WaitForMultipleObjects`` result code.
-        """
-        return self._backend.wait([event, self._win32_stop_handle()], timeout_ms)
-
     def _try_connect_pipe(self, handle: object) -> tuple[bool, bool]:
         """Attempt to connect *handle* to the named pipe.
 
@@ -269,8 +259,9 @@ class _NamedPipeState:
             ``(keep_serving, connected)`` for the accept loop.
         """
         wait_ms = timeout_ms(self.accept_timeout)
+        handles = [event, self._win32_stop_handle()]
         while True:
-            result = self._wait_for_overlapped(event, wait_ms)
+            result = self._backend.wait(handles, wait_ms)
             if result == self._backend.WAIT_OBJECT_0:
                 break
             # Any other result is a stop or a failed wait; stop_event confirms.
@@ -607,7 +598,6 @@ class _NamedPipeState:
         delivery = ReplyDelivery(
             self._backend,
             stop_handle=self._win32_stop_handle,
-            wait=self._wait_for_overlapped,
             clock=self._clock,
         )
         return delivery.deliver(
@@ -731,7 +721,6 @@ class _NamedPipeState:
         return PipeIoSession(
             backend=self._backend,
             stop=self._win32_stop_handle(),
-            wait=self._wait_for_overlapped,
             clock=self._clock,
         )
 
