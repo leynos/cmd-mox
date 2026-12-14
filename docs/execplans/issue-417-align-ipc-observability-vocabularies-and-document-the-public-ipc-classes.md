@@ -149,10 +149,10 @@ for production.
       out a 45-90 minute `vsleep` as instructed. The PR stays a draft, which the
       `comenq-coderabbit` skill also treats as a reason not to dispatch a
       review, so no automatic review has run either.
-- [ ] PR merged once at equilibrium. The milestone CI at `615a86b` is green
+- [ ] PR merged once at equilibrium. CI is green on the final head `9855da8`
       (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, CodeScene);
-      the later documentation commits carry `[skip ci]` and were validated
-      locally.
+      the intervening documentation commits carry `[skip ci]` and were validated
+      locally, so this head carries the whole branch.
 
 ## Surprises & discoveries
 
