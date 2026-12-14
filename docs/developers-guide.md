@@ -1364,12 +1364,13 @@ timeout from that deadline before each receive and re-draws it immediately
 before the reply write and again before the flush; a spent reply budget takes
 the `response_dropped`/`timeout` path with the correlation identifier rather
 than attempting a second error reply. The named-pipe worker anchors the same
-kind of deadline from `outer.timeout` when it starts serving. Two boundaries
-remain independent of that shared budget: a named-pipe request read has a fixed
-30-second limit of its own, and `accept_timeout` is the accept loop's poll
-interval rather than part of the connection budget. Neither transport imposes
-an end-to-end deadline over the whole exchange; the pieces are the request-read
-limit and one reply delivery.
+kind of deadline from `outer.timeout` when it starts serving, so its request
+read and reply delivery draw on one budget; there is no separate fixed read
+limit. `accept_timeout` is the accept loop's poll interval rather than part of
+the connection budget. Neither transport imposes an end-to-end deadline over
+the whole exchange: the read and the one reply delivery are each bounded by
+what remains of the per-connection budget, and a handler that spends the budget
+still runs to completion before the reply is withheld.
 
 Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
 from the connection handler: `_NamedPipeState._deliver_reply` builds a

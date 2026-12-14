@@ -471,9 +471,10 @@ the accept loop's polling interval rather than a limit on clients; on Unix it
 bounds how quickly an idle `stop()` is noticed. (0.3.0-beta2 replaces
 `TimeoutConfig` with scalar `timeout` and `accept_timeout` keywords; see the
 [IPC surface migration note](ipc-surface-migration-note.md).) The budget is
-still not a single end-to-end deadline: a named-pipe request read has its own
-fixed 30-second limit, `accept_timeout` is the accept loop's poll interval, and
-`stop()` has no hard total bound while a handler runs past its budget.
+still not a single end-to-end deadline: the request read and the one reply
+delivery each draw on what remains of it, `accept_timeout` is the accept loop's
+poll interval, and `stop()` has no hard total bound while a handler runs past
+its budget.
 
 Observability is unified across the two transports. A connection outcome is a
 single `ipc.server.connection` event with the transport-neutral categories

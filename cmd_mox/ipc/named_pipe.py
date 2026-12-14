@@ -71,10 +71,10 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
         Path the pipe name is derived from.
     timeout:
         Per-connection budget in seconds. The request read and the reply
-        delivery share it, so a client that reads slowly at either end cannot
-        renew it. A client has 30 s to finish a request read regardless, and an
-        end-to-end exchange has no bound beyond that read limit plus one reply
-        delivery.
+        delivery draw on the same deadline, derived from this value when the
+        worker starts, so a client that reads slowly at either end cannot renew
+        it. There is no separate end-to-end deadline; the read and the one reply
+        delivery are each bounded by what remains of this budget.
     accept_timeout:
         Accept loop poll interval in seconds, or ``None`` to derive it as a
         tenth of ``timeout`` capped at 0.1 s. On Windows ``stop()`` signals the
