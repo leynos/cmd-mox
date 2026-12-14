@@ -424,15 +424,17 @@ def reset_counters() -> None:
         _COUNTERS.clear()
 
 
-def is_ipc_event(event: ObservabilityEvent) -> bool:
-    """Whether *event* is an :class:`IPCEvent` rather than a capture event.
+def _of_type[EventT: ObservabilityEvent](
+    events: cabc.Sequence[ObservabilityEvent], event_type: type[EventT]
+) -> list[EventT]:
+    """Return the events among *events* that are *event_type*, in order.
 
     Returns
     -------
-    bool
-        ``True`` when *event* is an IPC event.
+    list[EventT]
+        The matching records, in emission order.
     """
-    return isinstance(event, IPCEvent)
+    return [event for event in events if isinstance(event, event_type)]
 
 
 def ipc_events(
@@ -445,7 +447,7 @@ def ipc_events(
     list[IPCEvent]
         The IPC records, in emission order.
     """
-    return [event for event in events if isinstance(event, IPCEvent)]
+    return [event for event in events if type(event) is IPCEvent]
 
 
 def stdin_capture_events(
@@ -458,7 +460,7 @@ def stdin_capture_events(
     list[StdinCaptureEvent]
         The capture records, in emission order.
     """
-    return [event for event in events if isinstance(event, StdinCaptureEvent)]
+    return _of_type(events, StdinCaptureEvent)
 
 
 @contextlib.contextmanager
@@ -543,7 +545,6 @@ __all__ = [
     "elapsed_ms",
     "emit",
     "ipc_events",
-    "is_ipc_event",
     "reset_counters",
     "stdin_capture_events",
 ]

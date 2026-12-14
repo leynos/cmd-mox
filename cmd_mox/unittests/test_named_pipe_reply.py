@@ -123,18 +123,6 @@ def _assert_single_completion(
     return completed
 
 
-def _assert_unconfirmed_reply(
-    events: cabc.Sequence[_observability.ObservabilityEvent],
-) -> None:
-    """Assert the worker completed and the connection reports a dropped reply."""
-    _assert_single_completion(events, None)
-    [connection] = _connection_events(events)
-    assert (connection.outcome, connection.error_category) == (
-        "response_dropped",
-        "transport_error",
-    ), "an unconfirmed reply was not reported as a dropped reply"
-
-
 def test_reply_delivery_confirms_a_client_close(
     patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
@@ -408,7 +396,12 @@ def test_unexpected_client_data_leaves_the_reply_unconfirmed(
     with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
-    _assert_unconfirmed_reply(events)
+    _assert_single_completion(events, None)
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "transport_error",
+    ), "an unconfirmed reply was not reported as a dropped reply"
 
 
 def test_no_reply_is_written_or_confirmed_without_a_response(

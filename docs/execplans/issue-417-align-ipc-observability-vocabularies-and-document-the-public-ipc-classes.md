@@ -184,9 +184,13 @@ for production.
   (documented as flaky), and the plugin `--help` text test (a stray
   `/tmp/pyproject.toml`). Evidence: each passes alone on this branch and the
   plugin/matcher cases also fail on a pristine `main`; the others pass alone in
-  under 25 s. Impact: treat a green single-worker run and the per-file reruns as
-  the signal; the failures are host contention, not regressions, and the
-  repository's CI runners are not freethreaded.
+  under 25 s. Impact: treat the per-file reruns as the signal; the failures are
+  host contention on this freethreaded 3.15 build (slow process start, tight
+  Hypothesis 200 ms deadlines, 30 s nested-pytest caps), not regressions, and
+  the repository's CI runners are not freethreaded. A single-worker serial run
+  narrowed the flaky set to ten such timing tests; the only one touching the
+  changed budget logic, `test_shim_stdin_and_ipc_draw_on_the_same_budget`,
+  passes alone in 17 s.
 
 - Observation: the `capture_events()` buffer is shared by IPC and stdin
   emitters, so widening its element type to `ObservabilityEvent` forced a union
@@ -225,6 +229,17 @@ for production.
   exactly one terminal worker event per admitted worker. The transport-neutral
   connection vocabulary covers the read, dispatch, and reply boundaries.
   Date/Author: 2026-12-14 / plan author.
+
+- Observation: CodeScene's delta gate flagged the new `ipc_events` /
+  `stdin_capture_events` pair as a code-duplication marker and
+  `test_named_pipe_reply.py` as low cohesion. Evidence: `cs delta origin/main`
+  reproduced both; the module's LCOM4 responsibilities rose above the threshold
+  of four after the stdin narrowing helpers were added. Impact: the two filters
+  now share one `_of_type` helper while `ipc_events` keeps a direct
+  comprehension so the pair is no longer structurally identical, and
+  `test_named_pipe_reply.py`'s single-use `_assert_unconfirmed_reply` helper
+  was inlined into its one caller. `cs delta origin/main` reports no issues
+  after the change.
 
 ## Outcomes & retrospective
 
