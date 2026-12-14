@@ -179,7 +179,9 @@ def test_execute_command_delegates_to_passthrough_adapter(
     """execute_command forwards its arguments to the Cuprum adapter unchanged."""
     captured: dict[str, object] = {}
 
-    def fake_run(request: LaunchRequest) -> CommandOutcome:
+    def fake_run(
+        request: LaunchRequest, *, cuprum_available: bool = True
+    ) -> CommandOutcome:
         """Capture the launch request and return a configured outcome."""
         captured.update(
             resolved=request.executable,
@@ -187,6 +189,7 @@ def test_execute_command_delegates_to_passthrough_adapter(
             stdin=request.stdin,
             env=request.env,
             timeout=request.timeout,
+            cuprum_available=cuprum_available,
         )
         return CommandOutcome(stdout="ok", stderr="", exit_code=0)
 
@@ -203,6 +206,7 @@ def test_execute_command_delegates_to_passthrough_adapter(
     assert captured["stdin"] == "x"
     assert captured["timeout"] == pytest.approx(7.5)
     assert captured["env"] == {"VAR": "x"}
+    assert captured["cuprum_available"] is True
     assert response.env == {"VAR": "x"}
 
 

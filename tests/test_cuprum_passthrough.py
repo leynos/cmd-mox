@@ -151,7 +151,7 @@ def _run_fallback_shim(
         text=True,
         check=False,
         timeout=60,
-        env={**os.environ, "CMOX_IPC_TIMEOUT": "0.3", "PYTHONPATH": str(shadow)},
+        env={**os.environ, "CMOX_IPC_TIMEOUT": "0.5", "PYTHONPATH": str(shadow)},
     )
 
 
@@ -172,7 +172,7 @@ def test_real_passthrough_reports_with_a_slow_failing_import(
     shadow = tmp_path / "shadow"
     (shadow / "cuprum").mkdir(parents=True)
     (shadow / "cuprum" / "__init__.py").write_text(
-        "import time\ntime.sleep(0.4)\nraise ImportError('slow broken cuprum')\n"
+        "import time\ntime.sleep(0.8)\nraise ImportError('slow broken cuprum')\n"
     )
     spy = cmd_mox.spy("probe").passthrough()
     monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}probe", sys.executable)

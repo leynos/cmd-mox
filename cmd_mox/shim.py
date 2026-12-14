@@ -557,14 +557,15 @@ def _handle_passthrough(
         return response
 
     # Cuprum's import is charged inside the shim's anchored IPC budget unless it
-    # is excluded. Warm it here and extend the deadline by exactly the time it
-    # took, so a harness with a tight CMOX_IPC_TIMEOUT can still report the
-    # child's result. The import is a no-op when Cuprum is already loaded (or
-    # unavailable, where warm() returns 0.0 and the fallback runs).
-    if deadline is not None:
-        from cmd_mox import _cuprum_execution
+    # is excluded. Warm it here, extend the deadline by exactly the time it
+    # took, and pass its availability through so the launch decision is made
+    # once. This lets a harness with a tight CMOX_IPC_TIMEOUT still report the
+    # child's result, and keeps the fallback choice out of module state.
+    from cmd_mox import _cuprum_execution
 
-        deadline += _cuprum_execution.warm()
+    import_outcome = _cuprum_execution.warm()
+    if deadline is not None:
+        deadline += import_outcome.elapsed
 
     failure = _ShimEventContext(
         _SHIM_PASSTHROUGH_REPORT_OPERATION,
@@ -572,7 +573,9 @@ def _handle_passthrough(
         time.perf_counter(),
         invocation.invocation_id,
     )
-    result_response = _run_real_command(invocation, directive)
+    result_response = _run_real_command(
+        invocation, directive, cuprum_available=import_outcome.available
+    )
     passthrough_result = PassthroughResult(
         invocation_id=directive.invocation_id,
         stdout=result_response.stdout,
@@ -708,7 +711,10 @@ def _resolve_passthrough_target(
 
 
 def _run_real_command(
-    invocation: Invocation, directive: PassthroughRequest
+    invocation: Invocation,
+    directive: PassthroughRequest,
+    *,
+    cuprum_available: bool = True,
 ) -> Response:
     """Resolve and execute the real command as instructed by *directive*.
 
@@ -718,6 +724,10 @@ def _run_real_command(
         Invocation to pass to the real command.
     directive : PassthroughRequest
         Lookup path, environment, and timeout settings.
+    cuprum_available : bool, optional
+        Whether to launch through Cuprum, as decided by :meth:`warm` in
+        ``_handle_passthrough``. ``False`` selects the standard-library
+        fallback.
 
     Returns
     -------
@@ -733,7 +743,13 @@ def _run_real_command(
     if isinstance(resolved, Response):
         return resolved
 
-    return execute_command(resolved, invocation, env, timeout=directive.timeout)
+    return execute_command(
+        resolved,
+        invocation,
+        env,
+        timeout=directive.timeout,
+        cuprum_available=cuprum_available,
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover - manual entry

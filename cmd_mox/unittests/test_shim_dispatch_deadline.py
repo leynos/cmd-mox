@@ -85,9 +85,17 @@ def test_passthrough_deadline_excludes_cuprum_import_cost(
         return Response(passthrough=directive)
 
     monkeypatch.setattr(shim, "invoke_server", fake_invoke)
-    monkeypatch.setattr(shim, "_run_real_command", lambda *_args: Response(exit_code=0))
+    monkeypatch.setattr(
+        shim, "_run_real_command", lambda *_args, **_kw: Response(exit_code=0)
+    )
     # Pretend the import took 0.3s; the deadline must grow by exactly that.
-    monkeypatch.setattr("cmd_mox._cuprum_execution.warm", lambda: 0.3, raising=False)
+    from cmd_mox._cuprum_execution import ImportOutcome
+
+    monkeypatch.setattr(
+        "cmd_mox._cuprum_execution.warm",
+        lambda: ImportOutcome(available=True, elapsed=0.3),
+        raising=False,
+    )
 
     def fake_report(
         _result: object,
@@ -137,12 +145,19 @@ def test_passthrough_deadline_extends_for_a_slow_failed_import(
     )
     # A child that succeeds through the fallback path.
     monkeypatch.setattr(
-        shim, "_run_real_command", lambda *_args: Response(stdout="ok", exit_code=0)
+        shim,
+        "_run_real_command",
+        lambda *_args, **_kw: Response(stdout="ok", exit_code=0),
     )
     # A failing import that still consumed 0.4s: warm returns the elapsed time
     # and records unavailability.
-    monkeypatch.setattr("cmd_mox._cuprum_execution.warm", lambda: 0.4, raising=False)
-    monkeypatch.setattr("cmd_mox._cuprum_execution._CUPRUM_STATE", False, raising=False)
+    from cmd_mox._cuprum_execution import ImportOutcome
+
+    monkeypatch.setattr(
+        "cmd_mox._cuprum_execution.warm",
+        lambda: ImportOutcome(available=False, elapsed=0.4),
+        raising=False,
+    )
 
     def fake_report(
         _result: object, timeout: float, *, deadline: float | None = None

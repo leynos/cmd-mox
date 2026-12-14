@@ -118,14 +118,17 @@ def test_run_command_translates_stdin_bytes_on_windows() -> None:
     assert outcome.stdout == repr(b"a\r\nb")
 
 
-def test_warm_returns_elapsed_time_on_slow_import_failure(tmp_path: Path) -> None:
-    """``warm`` never raises and returns the time a failing import consumed.
+def test_warm_reports_unavailable_and_elapsed_on_slow_import_failure(
+    tmp_path: Path,
+) -> None:
+    """``warm`` never raises and reports unavailability with the elapsed time.
 
-    The shim extends its IPC deadline by ``warm``'s return value. If a slow
-    failing import returned 0.0, its cost would be charged to the caller's
+    The shim extends its IPC deadline by ``warm().elapsed``. If a slow failing
+    import reported zero elapsed, its cost would be charged to the caller's
     budget and a later successful child could not be reported. A broken
-    ``cuprum`` whose ``__init__`` sleeps then raises must therefore still return
-    the elapsed time and cache "unavailable" so it is not retried.
+    ``cuprum`` whose ``__init__`` sleeps then raises must therefore return
+    ``available=False`` with the elapsed time, so the shim both extends its
+    deadline and selects the fallback.
     """
     broken = tmp_path / "cuprum"
     broken.mkdir()
@@ -139,9 +142,8 @@ def test_warm_returns_elapsed_time_on_slow_import_failure(tmp_path: Path) -> Non
         "import sys\n"
         "sys.path.insert(0, BROKEN)\n"
         "from cmd_mox import _cuprum_execution as m\n"
-        "first = m.warm()\n"
-        "second = m.warm()\n"
-        "ok = first >= 0.15 and second == 0.0 and m._CUPRUM_STATE is False\n"
+        "outcome = m.warm()\n"
+        "ok = outcome.available is False and outcome.elapsed >= 0.15\n"
         "sys.exit(0 if ok else 4)\n"
     )
     script = tmp_path / "probe.py"
@@ -215,7 +217,7 @@ def test_fallback_emits_one_bounded_info_record(
     """
     from cmd_mox import _cuprum_execution
 
-    monkeypatch.setattr(_cuprum_execution, "_CUPRUM_STATE", False)
+    del monkeypatch  # no state to patch: availability is now an explicit argument
     caplog.set_level("INFO", logger=_cuprum_execution.__name__)
 
     _cuprum_execution.run_command(
@@ -225,7 +227,8 @@ def test_fallback_emits_one_bounded_info_record(
             stdin="",
             env=_PATH,
             timeout=30,
-        )
+        ),
+        cuprum_available=False,
     )
 
     records = [r for r in caplog.records if r.name == _cuprum_execution.__name__]

@@ -44,11 +44,24 @@ if typ.TYPE_CHECKING:
 
     from cuprum.sh import ExecutionContext, SafeCmd
 
-# Cached outcome of the first Cuprum import attempt: True when available, False
-# when it failed, None before ``warm`` has run. Caching stops ``run_command``
-# from retrying a slow failing import and charging its cost a second time to
-# the shim's IPC budget.
-_CUPRUM_STATE: bool | None = None
+
+@dc.dataclass(frozen=True, slots=True)
+class ImportOutcome:
+    """The result of warming Cuprum before a passthrough launch.
+
+    Attributes
+    ----------
+    available : bool
+        Whether Cuprum imported and the launch will use it. ``False`` means the
+        standard-library fallback will run.
+    elapsed : float
+        Seconds the import attempt consumed, whether it succeeded or failed. The
+        shim extends its IPC deadline by this much so the cost is not charged to
+        the caller's budget.
+    """
+
+    available: bool
+    elapsed: float
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -218,51 +231,43 @@ def _run_without_cuprum(request: LaunchRequest) -> CommandOutcome:
     )
 
 
-def warm() -> float:
-    """Import Cuprum now and return how many seconds the import took.
+def warm() -> ImportOutcome:
+    """Import Cuprum now, reporting whether it is available and the cost.
 
     Importing Cuprum costs hundreds of milliseconds. On the passthrough path
     that cost is otherwise charged inside the shim's anchored IPC deadline, so a
     tight ``CMOX_IPC_TIMEOUT`` can leave too little budget to report a
     successful child result. The shim calls this on the passthrough branch and
-    extends its deadline by the returned duration, so the import is not counted
-    against the caller's budget. Once warmed, ``import cuprum`` is a no-op, so
-    this is safe to call when Cuprum is already loaded.
+    extends its deadline by ``elapsed``, so the import is not counted against
+    the caller's budget. The returned ``available`` flag tells the shim which
+    launch path ``run_command`` will take, so this function owns the import
+    decision in one place rather than caching it in module state.
 
     Returns
     -------
-    float
-        Seconds spent attempting the import, whether it succeeded or failed. The
-        shim extends its deadline by this much, so even a slow failed import is
-        not charged against the caller's IPC budget.
+    ImportOutcome
+        Whether Cuprum is available, and the seconds the attempt consumed.
 
     Notes
     -----
     The shim calls this outside ``execute_command``'s exception handler, so it
     must never raise. Any import failure — a missing module, a broken native
     extension raising ``ImportError``, or an ``OSError`` during a partial
-    install — is treated as "unavailable"; the passthrough then uses the
-    standard-library fallback rather than surfacing a traceback. The outcome is
-    cached so ``run_command`` does not retry (and re-charge) a failing import.
+    install — is reported as ``available=False``; the passthrough then uses the
+    standard-library fallback rather than surfacing a traceback.
     """
-    global _CUPRUM_STATE
     # Deferred: a mocked interaction must never pay this cost.
     import time
-
-    if _CUPRUM_STATE is not None:
-        return 0.0
 
     start = time.perf_counter()
     try:
         import cuprum
     except Exception:  # ruff: ignore[blind-except] - a passthrough must not traceback on any import failure
-        _CUPRUM_STATE = False
-        return time.perf_counter() - start
+        return ImportOutcome(available=False, elapsed=time.perf_counter() - start)
     # Reference the module so the import is not reported as dead; the point is
     # the side effect of loading it, not any attribute.
     _ = cuprum.__name__
-    _CUPRUM_STATE = True
-    return time.perf_counter() - start
+    return ImportOutcome(available=True, elapsed=time.perf_counter() - start)
 
 
 def _fallback(request: LaunchRequest) -> CommandOutcome:
@@ -287,10 +292,12 @@ def _fallback(request: LaunchRequest) -> CommandOutcome:
     return _run_without_cuprum(request)
 
 
-def run_command(request: LaunchRequest) -> CommandOutcome:
+def run_command(
+    request: LaunchRequest, *, cuprum_available: bool = True
+) -> CommandOutcome:
     """Run one real command and return its captured outcome.
 
-    The launch runs through Cuprum when it is importable, and through the
+    The launch runs through Cuprum when it is available, and through the
     standard library otherwise, so a shim started under a system Python outside
     the virtual environment still runs the real command (see the module
     docstring).
@@ -299,13 +306,17 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     ----------
     request : LaunchRequest
         The executable, arguments, stdin, environment and deadline.
+    cuprum_available : bool
+        Whether to launch through Cuprum. The shim passes the ``available`` flag
+        from :func:`warm`, so the import decision is made once and threaded
+        explicitly rather than read from module state.
 
     Returns
     -------
     CommandOutcome
         Decoded output and the child's exit status.
     """
-    if _CUPRUM_STATE is False:
+    if not cuprum_available:
         return _fallback(request)
     try:
         from cuprum import StdinInput

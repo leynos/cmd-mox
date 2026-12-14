@@ -161,10 +161,18 @@ def test_execute_invocation_shares_deadline_with_passthrough(
         return intermediate
 
     monkeypatch.setattr(shim, "invoke_server", fake_invoke)
-    monkeypatch.setattr(shim, "_run_real_command", lambda *_args: Response(exit_code=0))
+    monkeypatch.setattr(
+        shim, "_run_real_command", lambda *_args, **_kw: Response(exit_code=0)
+    )
     # Cuprum's import cost is excluded from the caller's budget by extending the
     # deadline; pin the extension to a known value.
-    monkeypatch.setattr("cmd_mox._cuprum_execution.warm", lambda: 0.0, raising=False)
+    from cmd_mox._cuprum_execution import ImportOutcome
+
+    monkeypatch.setattr(
+        "cmd_mox._cuprum_execution.warm",
+        lambda: ImportOutcome(available=True, elapsed=0.0),
+        raising=False,
+    )
 
     def fake_report(
         _result: PassthroughResult,
@@ -247,7 +255,7 @@ def test_passthrough_deadline_expiry_emits_bounded_event(
     monkeypatch.setattr(shim.time, "perf_counter", lambda: now["value"])
     monkeypatch.setattr(shim.path_utils, "IS_WINDOWS", False)
 
-    def finish_command(*_args: object) -> Response:
+    def finish_command(*_args: object, **_kwargs: object) -> Response:
         """Return command output after the shared reporting deadline expires.
 
         Returns
@@ -357,7 +365,7 @@ def test_passthrough_report_failure_preserves_nonzero_exit_code(
     monkeypatch.setattr(
         shim,
         "_run_real_command",
-        lambda *_args: Response(
+        lambda *_args, **_kw: Response(
             stdout="command output", stderr="command error", exit_code=2
         ),
     )
@@ -410,7 +418,7 @@ def test_passthrough_report_failure_survives_stdout_write_failure(
     monkeypatch.setattr(
         shim,
         "_run_real_command",
-        lambda *_args: Response(stdout="command output", exit_code=2),
+        lambda *_args, **_kw: Response(stdout="command output", exit_code=2),
     )
 
     def raise_error(*_: object, **__: object) -> typ.NoReturn:

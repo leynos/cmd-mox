@@ -102,12 +102,13 @@ def prepare_environment(
     return {"PATH": original_path} | invocation_env | extra_env
 
 
-def execute_command(
+def execute_command(  # ruff: ignore[too-many-arguments] - keyword-only execution context; splitting would fragment the shim's translation boundary
     resolved_path: Path,
     invocation: Invocation,
     env: dict[str, str],
     *,
     timeout: float,
+    cuprum_available: bool = True,
 ) -> Response:
     """Execute *resolved_path* using *invocation* parameters.
 
@@ -115,6 +116,21 @@ def execute_command(
     command execution abstraction; :mod:`cmd_mox._cuprum_execution` performs
     that launch. This function keeps the translation to the shim's exit-code
     contract, because it owns the response the shim emits.
+
+    Parameters
+    ----------
+    resolved_path : pathlib.Path
+        Absolute executable path the shim resolved.
+    invocation : Invocation
+        Invocation supplying arguments and standard input.
+    env : dict[str, str]
+        Fully merged child environment.
+    timeout : float
+        Deadline in seconds for the launch.
+    cuprum_available : bool, optional
+        Whether to launch through Cuprum. The shim passes the flag it got from
+        ``_cuprum_execution.warm``; ``False`` runs the standard-library
+        fallback. Defaults to ``True`` for direct callers that have not warmed.
 
     Returns
     -------
@@ -134,7 +150,9 @@ def execute_command(
         timeout=timeout,
     )
     try:
-        outcome = _cuprum_execution.run_command(request)
+        outcome = _cuprum_execution.run_command(
+            request, cuprum_available=cuprum_available
+        )
     except (TimeoutError, subprocess.TimeoutExpired) as exc:
         # Both timeout types must map to 124. Cuprum raises its own
         # ``TimeoutExpired`` (a ``TimeoutError``); the system-Python fallback
