@@ -32,6 +32,8 @@ pytestmark = [
 ]
 
 if typ.TYPE_CHECKING:  # pragma: no cover - typing only
+    from pathlib import Path
+
     from cmd_mox.controller import CmdMox
 
 
@@ -136,6 +138,53 @@ def test_real_passthrough_reports_under_tight_ipc_budget(
     assert completed.stdout == "ok", "the real child's output was not delivered"
     assert spy.call_count == 1, (
         "the passthrough result was not reported within the IPC budget"
+    )
+
+
+def test_real_passthrough_reports_with_a_slow_failing_import(
+    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A slow failing Cuprum import still reports the fallback child's result.
+
+    A real shim runs under a tight ``CMOX_IPC_TIMEOUT`` with a ``cuprum``
+    package on ``PYTHONPATH`` that sleeps then raises ``ImportError``. The shim
+    must import it (spending the time), fall back to ``subprocess.run``, run the
+    child, and still report the result within the deadline extended by the
+    failed import's duration.
+    """
+    import subprocess
+
+    from cmd_mox.unittests._env_helpers import shim_path
+
+    shadow = tmp_path / "shadow"
+    (shadow / "cuprum").mkdir(parents=True)
+    (shadow / "cuprum" / "__init__.py").write_text(
+        "import time\ntime.sleep(0.4)\nraise ImportError('slow broken cuprum')\n"
+    )
+    spy = cmd_mox.spy("probe").passthrough()
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}probe", sys.executable)
+    cmd_mox.replay()
+    shim = shim_path(cmd_mox.environment, "probe")
+    env = {
+        **os.environ,
+        "CMOX_IPC_TIMEOUT": "0.3",
+        "PYTHONPATH": str(shadow),
+    }
+
+    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
+        [str(shim), "-c", "import sys; sys.stdout.write('ok')"],
+        input="",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env=env,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == "ok", "the fallback child's output was not delivered"
+    assert spy.call_count == 1, (
+        "the fallback result was not reported after a slow failed import"
     )
 
 
