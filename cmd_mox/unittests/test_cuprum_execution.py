@@ -223,8 +223,12 @@ def test_run_command_raises_file_not_found(tmp_path: Path) -> None:
         )
 
 
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows has no executable bit; a non-executable file raises OSError 193",
+)
 def test_run_command_raises_permission_error(tmp_path: Path) -> None:
-    """A non-executable file surfaces as ``PermissionError``."""
+    """A non-executable file surfaces as ``PermissionError`` on POSIX."""
     plain = tmp_path / "plain"
     plain.write_text("#!/bin/sh\nexit 0\n")
     plain.chmod(0o644)
