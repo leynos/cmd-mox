@@ -1197,11 +1197,18 @@ entry.
 
 The write itself has two shapes. On POSIX the entry is a symlink to
 `SHIM_PATH`, which is the resolved path of `cmd_mox/shim.py`. On Windows it is a
-`name.cmd` batch launcher that runs `SHIM_PATH` with the current interpreter;
-the launcher bytes are rebuilt from the current interpreter on each inspection
-and compared byte for byte. `create_shims()` is the only caller that treats an
-existing entry as replaceable. `create_shim_symlinks()` remains as a deprecated
-alias.
+`name.cmd` batch launcher that runs `SHIM_PATH` with the current interpreter,
+and the launcher bytes are rebuilt from the current interpreter on each
+inspection and compared byte for byte.
+
+The two entry points apply different replacement policies. `create_shims()` is
+the bulk creator: in the session-private directory it replaces an existing
+entry without classifying it, so a symlink or a matching launcher is
+overwritten in place, and on POSIX an existing regular file still raises
+`FileExistsError`. `ensure_shim()` instead reuses a healthy entry and rewrites
+only a repairable one, which on POSIX includes a dangling or foreign-targeted
+symlink; a foreign entry raises. `create_shim_symlinks()` remains as a
+deprecated alias for `create_shims()`.
 
 ### Execution
 
@@ -1381,26 +1388,27 @@ Unix server class lazily. `cmd_mox.ipc.windows` holds the package's single
 port. The Win32 adapter injects itself into the named-pipe state; the client
 does not use that port, and binds the `windows` helpers directly.
 
-For screen readers: The domain values sit at the bottom of the diagram. The
-wire codec imports the domain values. The client imports the wire codec. The
-shared server core imports both the domain values and the wire codec, and the
-Unix and named-pipe transports import the core; both transports inherit their
-base server from it. The Unix base resolver is imported by the Unix transport.
-The Windows module is imported by the client, by the named-pipe transport, and
-by the Win32 adapter. The Win32 adapter is constructed and injected into the
-named-pipe state by `NamedPipeServer._create_backend`.
+For screen readers: The diagram reads top to bottom as importer above imported.
+The wire codec imports the domain values. The client and the shared server core
+import the wire codec, and the core also imports the domain values. The Unix
+and named-pipe transports import the core and inherit their base server from
+it. The Unix transport imports the Unix base resolver. The client, the
+named-pipe transport, and the Win32 adapter import the Windows module. The
+named-pipe transport constructs and injects the Win32 adapter through
+`NamedPipeServer._create_backend`.
 
 ```mermaid
 flowchart TD
     accTitle: CmdMox IPC module layering
     accDescr {
-      Domain values sit below the wire codec. The wire codec sits below the
-      client and the shared server core. The shared server core sits below
-      the Unix and named-pipe transports, which both import it and inherit
-      their base server from it. The Unix base resolver is imported by the
-      Unix transport. The Windows module is imported by the client, the
-      named-pipe transport, and the Win32 adapter. The Win32 adapter is
-      constructed and injected into the named-pipe state.
+      Import edges point from importer to imported. The wire codec imports
+      the domain values. The client and the shared server core import the
+      wire codec, and the core also imports the domain values. The Unix and
+      named-pipe transports import the core and inherit their base server
+      from it. The Unix transport imports the Unix base resolver. The
+      client, the named-pipe transport, and the Win32 adapter import the
+      Windows module. The named-pipe transport constructs and injects the
+      Win32 adapter through _create_backend.
     }
     DOM["cmd_mox.domain<br/>Invocation, Response,<br/>PassthroughRequest, PassthroughResult"]
     WIRE["cmd_mox.ipc.wire<br/>JSON encode and strict decode"]
@@ -1412,17 +1420,17 @@ flowchart TD
     WIN["cmd_mox.ipc.windows<br/>pywin32 guard, pipe helpers,<br/>NamedPipeBackend"]
     BACKEND["cmd_mox.ipc._win32_named_pipe_backend<br/>Win32NamedPipeBackend"]
 
-    DOM -- imports --> WIRE
-    WIRE -- imports --> CLIENT
-    WIRE -- imports --> CORE
-    DOM -- imports --> CORE
-    CORE -- "imports; transports inherit their base server" --> SERVER
-    CORE -- "imports; transports inherit their base server" --> PIPE
-    UNIXBASE -- imports --> SERVER
-    WIN -- imports --> CLIENT
-    WIN -- imports --> PIPE
-    WIN -- imports --> BACKEND
-    BACKEND -. "constructed and injected by _create_backend" .-> PIPE
+    WIRE -- imports --> DOM
+    CLIENT -- imports --> WIRE
+    CORE -- imports --> WIRE
+    CORE -- imports --> DOM
+    SERVER -- "imports; inherits its base server" --> CORE
+    PIPE -- "imports; inherits its base server" --> CORE
+    SERVER -- imports --> UNIXBASE
+    CLIENT -- imports --> WIN
+    PIPE -- imports --> WIN
+    BACKEND -- imports --> WIN
+    PIPE -. "constructs and injects" .-> BACKEND
 ```
 
 _Figure: Domain, wire, client, and the two transports over the shared server
