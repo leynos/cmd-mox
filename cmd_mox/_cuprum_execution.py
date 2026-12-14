@@ -224,15 +224,26 @@ def warm() -> float:
     -------
     float
         Seconds spent importing Cuprum, or ``0.0`` when it is unavailable.
+
+    Notes
+    -----
+    The shim calls this outside ``execute_command``'s exception handler, so it
+    must never raise. Any import failure — a missing module, a broken native
+    extension raising ``ImportError``, or an ``OSError`` during a partial
+    install — is treated as "unavailable"; the passthrough then uses the
+    standard-library fallback rather than surfacing a traceback.
     """
     # Deferred: a mocked interaction must never pay this cost.
     import time
 
     start = time.perf_counter()
     try:
-        import cuprum  # ruff: ignore[unused-import] - warmed on the passthrough branch only
-    except ModuleNotFoundError:
+        import cuprum
+    except Exception:  # ruff: ignore[blind-except] - a passthrough must not traceback on any import failure
         return 0.0
+    # Reference the module so the import is not reported as dead; the point is
+    # the side effect of loading it, not any attribute.
+    _ = cuprum.__name__
     return time.perf_counter() - start
 
 
@@ -256,7 +267,7 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     """
     try:
         from cuprum import StdinInput
-    except ModuleNotFoundError:
+    except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
         return _run_without_cuprum(request)
 
     result = _build_command(request).run_sync(

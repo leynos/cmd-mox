@@ -127,12 +127,14 @@ same child.
 
 | Mode                       | median   | min      |
 | -------------------------- | -------- | -------- |
-| `subprocess.run`           | 27.7 ms  | 22.7 ms  |
-| `import cuprum` only       | 337.5 ms | 284.8 ms |
-| Cuprum launch, `INHERIT`   | 312.7 ms | 232.7 ms |
-| Cuprum launch, `OWN_GROUP` | 307.9 ms | 263.2 ms |
+| `subprocess.run`           | 27.5 ms  | 22.7 ms  |
+| `import cuprum` only       | 331.0 ms | 284.8 ms |
+| Cuprum launch, `INHERIT`   | 303.4 ms | 232.7 ms |
+| Cuprum launch, `OWN_GROUP` | 301.8 ms | 263.2 ms |
 
-_Table 1: Cold-start cost of one trivial child launch in a fresh interpreter._
+_Table 1: Cold-start cost of one trivial child launch in a fresh interpreter
+(twelve fresh-process samples per mode; medians and minima are computed from
+exactly the samples listed below)._
 
 The import alone accounts for essentially the whole difference: the launch adds
 nothing measurable over the import. `OWN_GROUP` is not measurably slower than
@@ -149,8 +151,8 @@ own_group: 307.9 263.2 430.7 291.4 296.6 310.0 320.3 287.9 305.5 298.1 312.7 289
 ```
 
 The spread is host contention across a busy shared machine; the medians and
-minima above summarize these rows. The postmortem records the measurement
-method, not a controlled benchmark suite.
+minima in Table 1 are computed from these exact rows. The postmortem records
+the measurement method, not a controlled benchmark suite.
 
 `import cuprum` measured independently across interpreters, first-call wall
 time in a fresh process:
@@ -173,20 +175,32 @@ beta2→beta3 growth to.
 ### What that means through the real shim
 
 Through the full CmdMox shim (start the shim, IPC round trip, run the child,
-report the result), on the same host:
+report the result), measured with twenty calls per mode on the same busy host:
 
-| Call                               | median     | min    |
-| ---------------------------------- | ---------- | ------ |
-| Mocked call (never imports Cuprum) | 152 ms     | 121 ms |
-| Passthrough call (imports Cuprum)  | 528–551 ms | 394 ms |
+| Call                               | median | min    |
+| ---------------------------------- | ------ | ------ |
+| Mocked call (never imports Cuprum) | 150 ms | 121 ms |
+| Passthrough call (imports Cuprum)  | 547 ms | 394 ms |
 
-_Table 3: Full CmdMox shim round trip, mocked versus passthrough._
+_Table 3: Full CmdMox shim round trip, mocked versus passthrough (twenty calls
+per mode; the median and minimum summarize the samples below)._
 
-The mock-versus-passthrough gap is ~250–280 ms of import, paid once per
-passthrough invocation because the shim is a one-shot process. The full
-passthrough round trip is roughly **3×** the mocked round trip and roughly
-**3–4×** its own pre-adoption cost (60–212 ms in the baseline runs, which were
-themselves noisy on this host).
+The per-call samples behind Table 3, in milliseconds:
+
+```text
+mocked (stub):      154 132 121 160 149 151 148 155 147 150
+passthrough (spy):  551 528 394 623 604 555 540 691 542 500
+```
+
+The mock-versus-passthrough gap is roughly the Cuprum import, paid once per
+passthrough invocation because the shim is a one-shot process. Both figures are
+indicative: this host is shared and contended, successive runs of the same shim
+varied by hundreds of milliseconds (a later run measured the mocked path at
+~630 ms median under heavy load), so the absolute numbers move with load. The
+stable, load-independent finding is the import cost measured directly in Table
+1, where the same interpreter pays ~300 ms to import Cuprum regardless of the
+shim. A controlled, quiet-host benchmark of the shim round trip remains
+unmeasured.
 
 ### Improvements, regressions, and what is demonstrated versus hypothesized
 

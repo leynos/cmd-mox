@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import typing as typ
 from pathlib import Path
 
@@ -134,7 +135,11 @@ def execute_command(
     )
     try:
         outcome = _cuprum_execution.run_command(request)
-    except TimeoutError as exc:
+    except (TimeoutError, subprocess.TimeoutExpired) as exc:
+        # Both timeout types must map to 124. Cuprum raises its own
+        # ``TimeoutExpired`` (a ``TimeoutError``); the system-Python fallback
+        # raises ``subprocess.TimeoutExpired``, which is *not* a ``TimeoutError``
+        # and would otherwise be caught as a generic failure and reported 126.
         # ``%g`` keeps sub-second timeouts legible (0.5 -> "0.5") while
         # sparing whole numbers a spurious ".0" suffix (5.0 -> "5").
         timeout = typ.cast("float", getattr(exc, "timeout", timeout))

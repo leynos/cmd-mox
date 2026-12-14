@@ -70,6 +70,7 @@ WINDOWS_SMOKE_ARGS = tests/test_windows_environment.py \
 	tests/test_named_pipe_server.py \
 	tests/test_shim_stdin_timeout.py \
 	cmd_mox/unittests/test_atomic_write.py \
+	cmd_mox/unittests/test_cuprum_execution.py \
 	--log-file=windows-ipc.log \
 	--log-file-level=DEBUG \
 	--log-file-format="%(asctime)s %(levelname)s [%(name)s] %(message)s"

@@ -98,3 +98,42 @@ def test_cuprum_observes_cmd_mox_passthrough(
     assert result.stdout == "real", "the real command's output was captured"
     assert spy.call_count == 1, "the spy recorded exactly one call"
     spy.assert_called_with("-c", "import sys; sys.stdout.write('real')")
+
+
+@pytest.mark.parametrize("ipc_timeout", ["0.3", "0.5"])
+def test_real_passthrough_reports_under_tight_ipc_budget(
+    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch, ipc_timeout: str
+) -> None:
+    """A real passthrough reports its result despite a tight IPC budget.
+
+    Cuprum's import (~300 ms) would otherwise be charged against the shim's
+    anchored ``CMOX_IPC_TIMEOUT`` and leave no budget to report a successful
+    child. This drives the real shim, real child and real IPC server, and
+    requires the invocation to be recorded (proving the result was reported)
+    even when the budget is smaller than the import cost.
+    """
+    import subprocess
+
+    from cmd_mox.unittests._env_helpers import shim_path
+
+    spy = cmd_mox.spy("probe").passthrough()
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}probe", sys.executable)
+    cmd_mox.replay()
+    shim = shim_path(cmd_mox.environment, "probe")
+    env = {**os.environ, "CMOX_IPC_TIMEOUT": ipc_timeout}
+
+    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
+        [str(shim), "-c", "import sys; sys.stdout.write('ok')"],
+        input="",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env=env,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout == "ok", "the real child's output was not delivered"
+    assert spy.call_count == 1, (
+        "the passthrough result was not reported within the IPC budget"
+    )

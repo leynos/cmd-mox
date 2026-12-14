@@ -101,6 +101,57 @@ def test_encode_stdin_matches_platform_linesep() -> None:
     assert translated == "a" + os.linesep + "b"
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows text-mode stdin translation")
+def test_run_command_translates_stdin_bytes_on_windows() -> None:
+    r"""On Windows the child receives CRLF on stdin, as `text=True` produced.
+
+    The prior ``subprocess.run(text=True)`` wrote ``\\n`` through a text writer
+    that translated it to ``os.linesep`` (``\\r\\n`` on Windows). Cuprum's
+    ``StdinInput`` encodes the string directly, so the adapter must translate;
+    this reads the raw bytes the child actually receives.
+    """
+    outcome = _run(
+        "import sys; sys.stdout.write(repr(sys.stdin.buffer.read()))",
+        stdin="a\nb",
+    )
+
+    assert outcome.stdout == repr(b"a\r\nb")
+
+
+def test_warm_never_raises_on_import_failure(tmp_path: Path) -> None:
+    """``warm`` treats any import failure as unavailable, never a traceback.
+
+    The shim calls ``warm`` outside ``execute_command``'s handler, so a broken
+    Cuprum install (an ``ImportError`` from a native extension, an ``OSError``
+    from a partial install) must degrade to the fallback rather than escaping.
+    This puts a ``cuprum`` package whose ``__init__`` raises ``ImportError``
+    first on ``sys.path`` and runs ``warm`` in a child interpreter.
+    """
+    broken = tmp_path / "cuprum"
+    broken.mkdir()
+    (broken / "__init__.py").write_text(
+        "msg = 'broken native extension'\nraise ImportError(msg)\n"
+    )
+    code = (
+        "import sys\n"
+        "sys.path.insert(0, BROKEN)\n"
+        "from cmd_mox._cuprum_execution import warm\n"
+        "elapsed = warm()\n"
+        "sys.exit(0 if elapsed == 0.0 else 4)\n"
+    )
+    script = tmp_path / "probe.py"
+    script.write_text(code.replace("BROKEN", repr(str(tmp_path))))
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
 def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> None:
     """A system Python without Cuprum still runs the real command.
 

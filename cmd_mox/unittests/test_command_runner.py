@@ -315,3 +315,29 @@ def test_execute_command_formats_timeout_from_exception(
 
     assert response.exit_code == 124
     assert response.stderr == f"sleepy: timeout after {expected} seconds"
+
+
+def test_execute_command_maps_fallback_timeout_to_124(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallback's ``subprocess.TimeoutExpired`` also maps to 124.
+
+    ``subprocess.TimeoutExpired`` is not a ``TimeoutError``, so without explicit
+    handling the standard-library fallback's timeout would surface as a generic
+    126 instead of the required 124 and timeout message.
+    """
+    import subprocess
+
+    def fake_run(*_args: object, **_kwargs: object) -> CommandOutcome:
+        """Raise the standard library's timeout, as the fallback does."""
+        raise subprocess.TimeoutExpired(cmd=["sleepy"], timeout=2.5)
+
+    _patch_passthrough(monkeypatch, fake_run)
+
+    invocation = Invocation(command="sleepy", args=[], stdin="", env={})
+    response = execute_command(
+        Path("/bin/true"), invocation, env={"PATH": "/test/bin"}, timeout=2.5
+    )
+
+    assert response.exit_code == 124
+    assert response.stderr == "sleepy: timeout after 2.5 seconds"
