@@ -444,7 +444,9 @@ To add one:
 4. Document it in `docs/users-guide.md` in both the
    [flexible arguments](users-guide.md#flexible-arguments-with-comparators)
    bullet list and the API reference's `Matchers (comparators)` list, with a
-   `tested-example` fence if it needs a worked example.
+   `tested-example` fence if it needs a worked example. The bullet list
+   introduces the built-ins with a count ("CmdMox ships six comparators"), so
+   update that number when adding one.
 5. Add unit tests to `tests/test_comparators.py` covering the match, the
    non-match, the `repr`, and any exception behaviour.
 
