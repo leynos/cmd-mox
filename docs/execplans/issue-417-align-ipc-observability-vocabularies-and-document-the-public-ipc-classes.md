@@ -142,9 +142,13 @@ for production.
 - [x] (2026-12-14) Draft PR
       [#531](https://github.com/leynos/cmd-mox/pull/531) opened with the issue and
       Lody session references; the session link is posted on issue #417.
-- [ ] CodeRabbit reviews cleared at each milestone. The shared review allowance
-      has been exhausted repeatedly, so each attempt waits out a 45-90 minute
-      backoff.
+- [ ] CodeRabbit reviews cleared at each milestone. The shared org review
+      allowance has been exhausted across every attempt; `comenq list` shows a
+      backlog of other repositories' requests waiting up to two hours, so the
+      pool is saturated by other agents, not by this branch. Each attempt waits
+      out a 45-90 minute `vsleep` as instructed. The PR stays a draft, which the
+      `comenq-coderabbit` skill also treats as a reason not to dispatch a
+      review, so no automatic review has run either.
 - [ ] PR merged once at equilibrium. The milestone CI at `615a86b` is green
       (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, CodeScene);
       the later documentation commits carry `[skip ci]` and were validated
