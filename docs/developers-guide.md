@@ -1229,10 +1229,12 @@ deprecated alias for `create_shims()`.
    imports it directly instead. `main()` calls it again, and it is idempotent,
    so the duplicate call does not mutate `sys.path` twice.
 4. `bootstrap_shim_path()` removes the package directory and any
-   `__editable__` markers from `sys.path` and reloads the standard-library
-   `platform`, so the package's own `platform.py` does not shadow the standard
-   library for the package imports that follow. It runs after the module's
-   top-level standard-library imports, so it does not govern those.
+   `__editable__` markers from `sys.path` temporarily while it loads and caches
+   the standard-library `platform`, then restores the removed entries in a
+   `finally` block. Its job is to bind the standard-library `platform` into
+   `sys.modules` so the package's own `platform.py` cannot shadow it; it runs
+   after the module's top-level standard-library imports, so it does not govern
+   those.
 5. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
    otherwise takes the executable name the shim was invoked under.
 6. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
@@ -1474,8 +1476,8 @@ The runtime path through this stack is the same on both transports:
    `handle_invocation`, and the controller's response travels back.
 7. A response carrying a passthrough directive sends the shim to the real
    command; `report_passthrough_result()` returns the result to the server.
-8. `_write_response()` writes the standard streams, applies any response
-   environment, and exits with the response's status.
+8. `_write_response()` applies any response environment, writes the standard
+   streams, and exits with the response's status.
 
 Transport handling and dispatch stay apart: the transports own framing and
 connection limits, and the shared core owns parsing, validation, dispatch, and
