@@ -18,6 +18,7 @@ from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.ipc import _observability
 
 _SHIM_RESPONSE_STREAM_OPERATION = "ipc.shim.response_stream"
+_STDIN_READ_OPERATION: typ.Final[str] = "ipc.shim.stdin_read"
 
 type _FailureOperation = typ.Literal[
     "ipc_request",
@@ -53,7 +54,7 @@ class _ShimEventContext:
     outcome: _ShimEventOutcome
     started: float
     correlation_id: str | None
-    strategy: str | None = None
+    strategy: _observability.StdinStrategy | None = None
     worker_alive: bool | None = None
     outstanding_workers: int | None = None
 
@@ -135,7 +136,32 @@ def _bounded_error_category(exc: Exception) -> str:
 def _emit_shim_event(
     context: _ShimEventContext, *, error_category: str | None = None
 ) -> None:
-    """Emit bounded shim metadata without exception or stream content."""
+    """Emit bounded shim metadata without exception or stream content.
+
+    A stdin capture reports a strategy and reader-worker state, so it is the
+    dedicated :class:`~cmd_mox.ipc._observability.StdinCaptureEvent`. The
+    remaining shim operations describe an IPC exchange and stay
+    :class:`~cmd_mox.ipc._observability.IPCEvent`, where the error category is
+    meaningful and countable.
+    """
+    duration_ms = _observability.elapsed_ms(context.started)
+    correlation_id = bounded_correlation_id(context.correlation_id)
+    logger = logging.getLogger("cmd_mox.shim")
+    if context.operation == _STDIN_READ_OPERATION:
+        _observability.emit(
+            _observability.StdinCaptureEvent(
+                operation=context.operation,
+                outcome=context.outcome,
+                error_category=error_category,
+                duration_ms=duration_ms,
+                correlation_id=correlation_id,
+                strategy=context.strategy,
+                worker_alive=context.worker_alive,
+                outstanding_workers=context.outstanding_workers,
+            ),
+            logger=logger,
+        )
+        return
     transport: _observability.Transport = (
         "named_pipe" if _path_utils.IS_WINDOWS else "unix"
     )
@@ -145,13 +171,10 @@ def _emit_shim_event(
             transport=transport,
             outcome=context.outcome,
             error_category=error_category,
-            duration_ms=_observability.elapsed_ms(context.started),
-            correlation_id=bounded_correlation_id(context.correlation_id),
-            strategy=context.strategy,
-            worker_alive=context.worker_alive,
-            outstanding_workers=context.outstanding_workers,
+            duration_ms=duration_ms,
+            correlation_id=correlation_id,
         ),
-        logger=logging.getLogger("cmd_mox.shim"),
+        logger=logger,
     )
 
 

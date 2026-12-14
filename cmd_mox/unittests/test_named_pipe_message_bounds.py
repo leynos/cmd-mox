@@ -116,7 +116,7 @@ def test_oversized_read_is_rejected_without_dispatch(
     monkeypatch.setattr(named_pipe.serving, "_request_pipeline", record_dispatch)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     rejected = _worker_events(events, "read_size_rejected")

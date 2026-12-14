@@ -113,6 +113,22 @@ _COUNTER_ERROR_CATEGORIES: typ.Final[frozenset[str]] = (
 )
 
 
+def _bounded_fields(
+    fields: cabc.Mapping[str, EventField | None],
+) -> dict[str, EventField]:
+    """Return *fields* with every ``None`` dimension omitted.
+
+    Both event types render through this so an inapplicable dimension is left
+    out of the structured record rather than logged as ``None``.
+
+    Returns
+    -------
+    dict[str, str | int | float]
+        The non-``None`` bounded fields.
+    """
+    return {name: value for name, value in fields.items() if value is not None}
+
+
 class EventKey(typ.NamedTuple):
     """Bounded dimensions identifying one class of emitted event.
 
@@ -186,9 +202,6 @@ class IPCEvent:
     duration_ms: float | None = None
     message_size: int | None = None
     correlation_id: str | None = None
-    strategy: str | None = None
-    worker_alive: bool | None = None
-    outstanding_workers: int | None = None
 
     def as_extra(self) -> dict[str, EventField]:
         """Render the event as structured logging fields.
@@ -214,11 +227,8 @@ class IPCEvent:
             "duration_ms": self.duration_ms,
             "message_size": self.message_size,
             "correlation_id": self.correlation_id,
-            "strategy": self.strategy,
-            "worker_alive": self.worker_alive,
-            "outstanding_workers": self.outstanding_workers,
         }
-        return {name: value for name, value in fields.items() if value is not None}
+        return _bounded_fields(fields)
 
     def key(self) -> EventKey:
         """Return the bounded counter key for this event.
@@ -241,17 +251,130 @@ class IPCEvent:
             self.cache_name,
             self.cache_outcome,
             counter_error_category,
+        )
+
+
+#: Closed set of stdin capture strategies.
+#:
+#: The capture module owns the same set as ``cmd_mox._stdin_capture._Strategy``.
+#: The two are declared separately because the capture module must stay
+#: importable without the IPC package, and ``test_stdin_capture_event`` asserts
+#: the two sets are identical so they cannot drift.
+type StdinStrategy = typ.Literal["win32", "regular", "poll", "fallback"]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StdinCaptureEvent:
+    """One bounded observability event describing a stdin capture boundary.
+
+    This is deliberately a separate type from :class:`IPCEvent`: a stdin
+    capture reports a strategy and a reader-worker state that no IPC emitter
+    produces, and an IPC event reports a message kind and an attempt count that
+    no capture produces. Keeping them apart stops either type from growing into
+    the union of both.
+
+    Parameters
+    ----------
+    operation:
+        Dotted name of the shim operation, e.g. ``"ipc.shim.stdin_read"``.
+    outcome:
+        Terminal state of the capture boundary.
+    error_category:
+        Bounded failure label from the shim's closed error-class set.
+    duration_ms:
+        Measured duration in milliseconds.
+    correlation_id:
+        Opaque identifier shared with the request the capture feeds.
+    strategy:
+        Closed-set capture strategy that bounded the read, or ``None`` when no
+        strategy was selected before the boundary was reported.
+    worker_alive:
+        Whether a reader worker was still blocked when the capture ended.
+    outstanding_workers:
+        Number of abandoned reader workers still registered at that moment.
+    """
+
+    operation: str
+    outcome: str | None = None
+    error_category: str | None = None
+    duration_ms: float | None = None
+    correlation_id: str | None = None
+    strategy: StdinStrategy | None = None
+    worker_alive: bool | None = None
+    outstanding_workers: int | None = None
+
+    def as_extra(self) -> dict[str, EventField]:
+        """Render the event as structured logging fields.
+
+        Fields that do not apply to the event are omitted rather than logged
+        as ``None``.
+
+        Returns
+        -------
+        dict[str, str | int | float]
+            The bounded fields describing this event.
+        """
+        # bool is an int subclass, so worker_alive stays a valid EventField.
+        fields: dict[str, EventField | None] = {
+            "operation": self.operation,
+            "outcome": self.outcome,
+            "error_category": self.error_category,
+            "duration_ms": self.duration_ms,
+            "correlation_id": self.correlation_id,
+            "strategy": self.strategy,
+            "worker_alive": self.worker_alive,
+            "outstanding_workers": self.outstanding_workers,
+        }
+        return _bounded_fields(fields)
+
+    def key(self) -> EventKey:
+        """Return the bounded counter key for this event.
+
+        Only the operation, outcome, approved error category, and strategy
+        join the key; the same eight-tuple :class:`IPCEvent` uses, so a capture
+        counter keeps its established dimensions. An arbitrary exception class
+        name stays in the log record and is dropped from the key, exactly as it
+        is for an IPC event.
+
+        Returns
+        -------
+        EventKey
+            The bounded event dimensions used by the in-process counter.
+        """
+        counter_error_category = (
+            self.error_category
+            if self.error_category in _COUNTER_ERROR_CATEGORIES
+            else None
+        )
+        return EventKey(
+            self.operation,
+            None,
+            None,
+            self.outcome,
+            None,
+            None,
+            counter_error_category,
             self.strategy,
         )
 
 
+#: Any event the seam can emit or capture.
+type ObservabilityEvent = IPCEvent | StdinCaptureEvent
+
+
 _LOCK: typ.Final[threading.Lock] = threading.Lock()
 _COUNTERS: typ.Final[collections.Counter[EventKey]] = collections.Counter()
-_CAPTURES: typ.Final[list[list[IPCEvent]]] = []
+# One registry per event kind, so an IPC-only capture cannot see a capture
+# event and a capture-only capture cannot see an IPC event. The keys are the
+# two concrete event types; a mixed capture subscribes to both.
+_CAPTURES: typ.Final[dict[type, list[list[ObservabilityEvent]]]] = {
+    IPCEvent: [],
+    StdinCaptureEvent: [],
+}
 
 
 def emit(
-    event: IPCEvent,
+    event: ObservabilityEvent,
     *,
     logger: logging.Logger | None = None,
     extra: cabc.Mapping[str, EventField] | None = None,
@@ -279,7 +402,7 @@ def emit(
     (logger or _LOGGER).info(message, extra=fields)
     with _LOCK:
         _COUNTERS[event.key()] += 1
-        for buffer in _CAPTURES:
+        for buffer in _CAPTURES[type(event)]:
             buffer.append(event)
 
 
@@ -301,26 +424,92 @@ def reset_counters() -> None:
         _COUNTERS.clear()
 
 
+def is_ipc_event(event: ObservabilityEvent) -> bool:
+    """Whether *event* is an :class:`IPCEvent` rather than a capture event.
+
+    Returns
+    -------
+    bool
+        ``True`` when *event* is an IPC event.
+    """
+    return isinstance(event, IPCEvent)
+
+
+def ipc_events(
+    events: cabc.Sequence[ObservabilityEvent],
+) -> list[IPCEvent]:
+    """Return only the IPC events among *events*.
+
+    Returns
+    -------
+    list[IPCEvent]
+        The IPC records, in emission order.
+    """
+    return [event for event in events if isinstance(event, IPCEvent)]
+
+
+def stdin_capture_events(
+    events: cabc.Sequence[ObservabilityEvent],
+) -> list[StdinCaptureEvent]:
+    """Return only the stdin-capture events among *events*.
+
+    Returns
+    -------
+    list[StdinCaptureEvent]
+        The capture records, in emission order.
+    """
+    return [event for event in events if isinstance(event, StdinCaptureEvent)]
+
+
 @contextlib.contextmanager
-def capture_events() -> cabc.Iterator[list[IPCEvent]]:
-    """Collect events emitted while the context is active.
+def capture_events() -> cabc.Iterator[list[ObservabilityEvent]]:
+    """Collect every event emitted while the context is active.
 
     The yielded list is appended to as events are emitted, so tests can assert
-    on emissions without an external metrics collector.
+    on emissions without an external metrics collector. It carries every event
+    the seam emits; a caller that only expects IPC records can use
+    :func:`capture_ipc_events`, or narrow the buffer with :func:`ipc_events`.
 
     Yields
     ------
-    list[IPCEvent]
+    list[ObservabilityEvent]
         The live buffer of captured events.
     """
-    buffer: list[IPCEvent] = []
+    buffer: list[ObservabilityEvent] = []
     with _LOCK:
-        _CAPTURES.append(buffer)
+        for buffers in _CAPTURES.values():
+            buffers.append(buffer)
     try:
         yield buffer
     finally:
         with _LOCK:
-            _CAPTURES.remove(buffer)
+            for buffers in _CAPTURES.values():
+                buffers.remove(buffer)
+
+
+@contextlib.contextmanager
+def capture_ipc_events() -> cabc.Iterator[list[IPCEvent]]:
+    """Collect IPC events emitted while the context is active.
+
+    A test that exercises IPC behaviour reaches for this, so it reads the
+    captured records as :class:`IPCEvent` without narrowing a union at every
+    access. Any capture event emitted in the same window is dropped, which is
+    the caller's stated expectation.
+
+    Yields
+    ------
+    list[IPCEvent]
+        The live buffer of captured IPC events.
+    """
+    buffer: list[IPCEvent] = []
+    targeted = typ.cast("list[ObservabilityEvent]", buffer)
+    with _LOCK:
+        _CAPTURES[IPCEvent].append(targeted)
+    try:
+        yield buffer
+    finally:
+        with _LOCK:
+            _CAPTURES[IPCEvent].remove(targeted)
 
 
 def elapsed_ms(started: float) -> float:
@@ -344,10 +533,17 @@ __all__ = [
     "EventField",
     "EventKey",
     "IPCEvent",
+    "ObservabilityEvent",
+    "StdinCaptureEvent",
+    "StdinStrategy",
     "Transport",
     "capture_events",
+    "capture_ipc_events",
     "counter_snapshot",
     "elapsed_ms",
     "emit",
+    "ipc_events",
+    "is_ipc_event",
     "reset_counters",
+    "stdin_capture_events",
 ]

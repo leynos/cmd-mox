@@ -8,6 +8,9 @@ import subprocess
 import sys
 import typing as typ
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 import pytest
 
 from cmd_mox import shim
@@ -196,12 +199,13 @@ def test_timeout_remaining_without_deadline_returns_configured_timeout() -> None
 
 
 def _assert_passthrough_expiry_event(
-    events: list[_observability.IPCEvent],
+    events: cabc.Sequence[_observability.ObservabilityEvent],
     finished_at: float,
     counters_before: dict[_observability.EventKey, int],
 ) -> None:
     """Verify the single bounded event and its command-inclusive duration."""
     [event] = events
+    assert isinstance(event, _observability.IPCEvent), "an IPC event was expected"
     assert event.operation == "ipc.shim.passthrough_report", "Wrong expiry operation"
     assert event.outcome == "deadline_expired", "Wrong expiry outcome"
     assert event.error_category == "TimeoutError", "Wrong expiry error category"
@@ -269,7 +273,7 @@ def test_passthrough_deadline_expiry_emits_bounded_event(
     counters_before = _observability.counter_snapshot()
     with (
         caplog.at_level("INFO", logger="cmd_mox.shim"),
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
         shim._handle_passthrough(
@@ -321,7 +325,7 @@ def test_execute_invocation_surfaces_ipc_errors(
     monkeypatch.setattr(shim, "invoke_server", raise_error)
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
         _execute_invocation(invocation, timeout=1.0)
@@ -369,7 +373,7 @@ def test_passthrough_report_failure_preserves_nonzero_exit_code(
     monkeypatch.setattr(shim, "report_passthrough_result", raise_error)
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
         shim._handle_passthrough(invocation, response, timeout=1.0)
@@ -489,7 +493,7 @@ def test_write_response_handles_closed_stdout(
 
     with (
         caplog.at_level("INFO", logger="cmd_mox.shim"),
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
         _write_response(
@@ -556,7 +560,7 @@ def test_write_response_handles_stdout_flush_failure(
 
     with (
         caplog.at_level("INFO", logger="cmd_mox.shim"),
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
         _write_response(Response(stdout="out", exit_code=3), correlation_id="abc")

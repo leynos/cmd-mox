@@ -10,6 +10,7 @@ import uuid
 
 import pytest
 
+from cmd_mox import _stdin_capture
 from cmd_mox._correlation import MAX_CORRELATION_ID_LENGTH, bounded_correlation_id
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
 from cmd_mox.ipc import (
@@ -92,16 +93,20 @@ class _AlwaysRefusedSocket:
 
 
 def _events_for(
-    events: list[_observability.IPCEvent], operation: str
+    events: list[_observability.ObservabilityEvent], operation: str
 ) -> list[_observability.IPCEvent]:
-    """Return captured *events* whose operation matches.
+    """Return captured IPC *events* whose operation matches.
 
     Returns
     -------
     list[_observability.IPCEvent]
-        The matching events in emission order.
+        The matching IPC events in emission order.
     """
-    return [event for event in events if event.operation == operation]
+    return [
+        event
+        for event in events
+        if isinstance(event, _observability.IPCEvent) and event.operation == operation
+    ]
 
 
 def test_event_as_extra_omits_inapplicable_fields() -> None:
@@ -116,7 +121,7 @@ def test_event_as_extra_omits_inapplicable_fields() -> None:
 
 def test_stdin_capture_dimensions_are_logged_but_only_strategy_is_counted() -> None:
     """Capture telemetry records worker state without expanding counter keys."""
-    event = _observability.IPCEvent(
+    event = _observability.StdinCaptureEvent(
         operation="ipc.shim.stdin_read",
         outcome="deadline_expired",
         strategy="fallback",
@@ -142,6 +147,27 @@ def test_stdin_capture_dimensions_are_logged_but_only_strategy_is_counted() -> N
         None,
         "fallback",
     ), "Only the strategy may join the counter key; worker state must stay out"
+
+
+def test_stdin_capture_event_is_not_an_ipc_event() -> None:
+    """The stdin-capture telemetry is a distinct type from an IPC event."""
+    event = _observability.StdinCaptureEvent(operation="ipc.shim.stdin_read")
+
+    assert not isinstance(event, _observability.IPCEvent), (
+        "a stdin capture event must not be an IPC event"
+    )
+    for field in ("strategy", "worker_alive", "outstanding_workers"):
+        assert not hasattr(_observability.IPCEvent(operation="ipc.test"), field), (
+            f"IPCEvent must not carry the stdin-only field {field}"
+        )
+
+
+def test_stdin_strategy_matches_the_capture_module() -> None:
+    """The reported strategy set is identical to the capture module's."""
+    reported = frozenset(typ.get_args(_observability.StdinStrategy.__value__))
+    captured = frozenset(typ.get_args(_stdin_capture._Strategy.__value__))
+
+    assert reported == captured, "the reported and selected strategies diverged"
 
 
 def test_emit_counts_events_by_bounded_key() -> None:

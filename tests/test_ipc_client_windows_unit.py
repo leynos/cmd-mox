@@ -422,7 +422,7 @@ def test_connect_pipe_with_retries_emits_named_pipe_retry_events(
     _bind_pipe_waits(monkeypatch)
     monkeypatch.setattr(client, "_create_pipe_handle", factory)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         client._connect_pipe_with_retries(
             "pipe",
             _ConnectionContext(

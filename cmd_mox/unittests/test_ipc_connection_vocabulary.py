@@ -165,7 +165,7 @@ def _unix_connection_outcome(
         )
         handler = _unix_handler_double(lambda: b"request", writer=_ExpiringWriter())
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         unix_server._IPCHandler.handle(typ.cast("unix_server._IPCHandler", handler))
     return _outcome_and_category(events, "unix")
 
@@ -239,7 +239,7 @@ def _named_pipe_connection_outcome(
 
         monkeypatch.setattr(state, "_deliver_reply", expire_delivery)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
     return _outcome_and_category(events, "named_pipe")
 

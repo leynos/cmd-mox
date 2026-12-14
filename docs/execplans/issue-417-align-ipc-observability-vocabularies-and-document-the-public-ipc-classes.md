@@ -121,8 +121,13 @@ for production.
       `cmd_mox/ipc/_named_pipe_serving.py` to keep `named_pipe.py` under the
       800-line ceiling, and a shared `connection_reporter` factory removed the
       near-duplicate per-transport wrappers the duplication gate flagged.
-- [ ] `EP-M2` `StdinCaptureEvent`, `ObservabilityEvent` union, shim producer
-      switched, test hints and filters updated, counter keys preserved.
+- [x] (2026-12-14) `EP-M2` complete. `StdinCaptureEvent` and
+      `ObservabilityEvent` live in `cmd_mox/ipc/_observability.py`; `IPCEvent`
+      no longer carries `strategy`, `worker_alive`, or `outstanding_workers`;
+      the shim emits `StdinCaptureEvent` for its stdin boundary; and the capture
+      registry is split by event kind so `capture_ipc_events()` keeps IPC tests
+      precisely typed. Two guard tests pin the union and the strategy-set
+      equality with `_stdin_capture._Strategy`.
 - [ ] `EP-M3` NumPy docstrings for the listed public classes and helpers, three
       prose documents updated, Ruff `D`/`DOC` and `make interrogate` clean.
 - [ ] Draft PR opened with issue and Lody session references.
@@ -162,6 +167,20 @@ for production.
   `git stash` of this branch's changes. Impact: record it as an environment
   artefact, not a regression; `tests/test_ipc_behaviour.py`'s bounded-timeout
   case is likewise flaky under a saturated four-worker run and passes alone.
+- Observation: the `capture_events()` buffer is shared by IPC and stdin
+  emitters, so widening its element type to `ObservabilityEvent` forced a union
+  narrowing at roughly eighty call sites. Evidence: `ty` reported 111
+  diagnostics. Impact: the capture registry is now keyed by event type, with
+  `capture_ipc_events()` for IPC-only tests and `stdin_capture_events()` for
+  capture-only assertions. IPC suites keep a `list[IPCEvent]` and the union only
+  appears where a test genuinely observes both.
+- Observation: ty does not narrow a custom `TypeIs`-style predicate built on a
+  plain function when it is named `is_ipc_event` returning `bool`, and PEP 695
+  generic defaults on a context-manager function do not parse. Evidence: the
+  scratch `capture[A]()` probe revealed `Unknown`, and the parameterized
+  `capture_events[EventT = ...]()` form raised `SyntaxError`. Impact: narrowing
+  uses `isinstance(..., IPCEvent)` inline, and the typed capture helpers are
+  plain functions rather than a generic default.
 - Observation: the retry helpers `_calculate_retry_delay`,
   `_RetryStrategy`, and `_retry_with_backoff` are private on `main`; a
   test-local `client._calculate_retry_delay` wrapper and private `client`

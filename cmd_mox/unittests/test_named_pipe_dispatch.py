@@ -71,7 +71,7 @@ def test_dispatch_stage_forwards_the_request_and_reply(
     handle = object()
     deadline = 42.0
     raw = b"raw"
-    calls: list[tuple[str, object, ...]] = []
+    calls: list[tuple[object, ...]] = []
 
     def pipeline(outer: object, request: object, transport: object) -> _RequestResult:
         """Record the pipeline call and return a reply to deliver."""
@@ -119,7 +119,7 @@ def test_a_disconnected_peer_runs_no_pipeline(
         lambda *_args: pytest.fail("a missing request was answered"),
     )
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     assert pipeline_calls == [], "a missing request reached the pipeline"
@@ -168,7 +168,7 @@ def test_an_unconfirmed_delivery_is_a_dropped_reply(
     )
     monkeypatch.setattr(state, "_deliver_reply", lambda *_args: False)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [connection] = _connection_events(events)
@@ -281,7 +281,7 @@ def test_reply_timeout_distinguishes_stop_from_deadline(
 
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [connection] = _connection_events(events)
@@ -293,7 +293,7 @@ def test_reply_timeout_distinguishes_stop_from_deadline(
     assert completed.duration_ms is not None, "the worker lost its duration"
 
     state.stop_event.set()
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     assert not _connection_events(events), (
@@ -324,7 +324,7 @@ def test_cancelled_read_distinguishes_timeout_from_shutdown(
 
     monkeypatch.setattr(state, "_read_request", cancel_read)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [connection] = _connection_events(events)
@@ -347,7 +347,7 @@ def test_cancelled_read_distinguishes_timeout_from_shutdown(
 
     monkeypatch.setattr(state, "_read_request", stop_read)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     assert not _connection_events(events), (
@@ -397,7 +397,7 @@ def test_serve_one_request_shares_one_deadline_with_dispatch(
         lambda *_args: _request_result(b"reply"),
     )
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(handle, time.perf_counter())
 
     assert computed == [2.5], "the deadline did not use the server timeout"
@@ -425,7 +425,7 @@ def test_serve_one_request_reports_a_reply_timeout(
     state = build_state()
     _patch_reply_timeout(state, monkeypatch)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [connection] = _connection_events(events)
@@ -447,7 +447,7 @@ def test_serve_one_request_attributes_a_reply_timeout_to_shutdown(
     state.stop_event.set()
     _patch_reply_timeout(state, monkeypatch)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [completed] = _worker_events(events, "completed")
@@ -476,7 +476,7 @@ def test_serve_one_request_reports_a_broken_pipe_without_logging(
 
     monkeypatch.setattr(state, "_read_request", fail_read)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [connection] = _connection_events(events)
@@ -506,7 +506,7 @@ def test_serve_one_request_logs_an_unexpected_backend_error(
 
     monkeypatch.setattr(state, "_read_request", fail_read)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     [record] = caplog.records
@@ -556,7 +556,7 @@ def test_serve_one_request_reports_a_reply_failure_without_logging(
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     [connection] = _connection_events(events)

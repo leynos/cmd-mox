@@ -136,7 +136,7 @@ def test_create_invocation_bounds_a_windows_direct_read(
     assert "IPC error: stdin read timed out after 0.05 seconds" in (
         capsys.readouterr().err
     ), "Windows stdin expiry did not produce the bounded diagnostic"
-    [event] = events
+    [event] = _observability.stdin_capture_events(events)
     assert event.outcome == "deadline_expired", "Windows expiry was not recorded"
     assert event.strategy == "fallback", "Windows expiry lost its strategy"
     assert event.worker_alive is True, (
@@ -184,7 +184,7 @@ def test_create_invocation_reports_stdin_timeout(
     assert "IPC error: stdin read timed out after 0.01 seconds" in (
         capsys.readouterr().err
     ), "stdin timeout must produce the bounded stdin diagnostic"
-    [event] = events
+    [event] = _observability.stdin_capture_events(events)
     assert event.outcome == "deadline_expired", "stdin timeout was not recorded"
     assert event.strategy == "poll", "a polled timeout lost its strategy"
     assert event.worker_alive is False, (
@@ -235,7 +235,7 @@ def test_create_invocation_reports_stdin_poll_error(
     assert "hidden" not in diagnostic, "polling exception details must not reach stderr"
     assert "hidden" not in caplog.text, "polling exception details must not reach logs"
     assert buffer.read_calls == 0, "stdin bytes were read after poller failure"
-    [event] = events
+    [event] = _observability.stdin_capture_events(events)
     assert event.operation == "ipc.shim.stdin_read", "Wrong stdin event operation"
     assert event.outcome == "read_failed", "Polling failure was not reported once"
     assert event.error_category == "OSError", "Wrong polling error category"

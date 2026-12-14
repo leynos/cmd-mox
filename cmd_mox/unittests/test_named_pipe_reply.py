@@ -108,7 +108,7 @@ def _assert_no_error_log(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def _assert_single_completion(
-    events: list[_observability.IPCEvent], category: str | None
+    events: cabc.Sequence[_observability.ObservabilityEvent], category: str | None
 ) -> _observability.IPCEvent:
     """Assert exactly one completed event carries *category*.
 
@@ -123,7 +123,9 @@ def _assert_single_completion(
     return completed
 
 
-def _assert_unconfirmed_reply(events: list[_observability.IPCEvent]) -> None:
+def _assert_unconfirmed_reply(
+    events: cabc.Sequence[_observability.ObservabilityEvent],
+) -> None:
     """Assert the worker completed and the connection reports a dropped reply."""
     _assert_single_completion(events, None)
     [connection] = _connection_events(events)
@@ -149,7 +151,7 @@ def test_reply_delivery_confirms_a_client_close(
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     _assert_single_completion(events, None)
@@ -189,7 +191,7 @@ def test_reply_larger_than_one_pipe_chunk_is_one_message(
     _answer_with(monkeypatch, payload)
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
     _assert_single_completion(events, None)
@@ -214,7 +216,7 @@ def test_pending_reply_write_uses_the_connection_budget(
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
     _assert_single_completion(events, None)
@@ -239,7 +241,7 @@ def _assert_reply_phase_times_out(
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     [connection] = _connection_events(events)
@@ -351,7 +353,7 @@ def test_a_budget_spent_during_dispatch_withholds_the_reply(
         lambda timeout: deadline.compute_deadline(timeout, clock=clock),
     )
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     assert handled == [b"request"], "the handler was skipped"
@@ -380,7 +382,7 @@ def test_reply_delivery_shutdown_is_reported_as_stopped(
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._serve_one_request(object(), time.perf_counter())
 
     _assert_single_completion(events, "ServerStopped")
@@ -403,7 +405,7 @@ def test_unexpected_client_data_leaves_the_reply_unconfirmed(
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
     _assert_unconfirmed_reply(events)
@@ -419,7 +421,7 @@ def test_no_reply_is_written_or_confirmed_without_a_response(
     _answer_with(monkeypatch, None)
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
     _assert_single_completion(events, None)
@@ -447,7 +449,7 @@ def test_reply_write_disconnect_codes_stay_quiet(
     _answer_with(monkeypatch, b"reply")
     _patch_request(monkeypatch, state)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
     _assert_single_completion(events, _DISCONNECT_WORKER_CATEGORY[winerror])

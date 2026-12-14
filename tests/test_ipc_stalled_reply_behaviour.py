@@ -92,7 +92,7 @@ def test_unix_server_drops_a_reply_the_client_never_reads(
         return Response(stdout=payload)
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         CallbackIPCServer(
             short_unix_socket_path,
             handler,

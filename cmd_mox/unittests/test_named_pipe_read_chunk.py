@@ -228,7 +228,7 @@ def test_blocked_client_read_times_out_and_cleans_up(
     state._client_slots = threading.BoundedSemaphore(1)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     [timed_out] = _connection_events(events)
@@ -258,7 +258,7 @@ def test_shutdown_cancelled_read_is_reported_as_a_stopped_worker(
     state = build_state()
     state._client_slots = threading.BoundedSemaphore(1)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, object())
 
     completed = _worker_events(events, "completed")

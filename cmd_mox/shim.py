@@ -19,6 +19,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from cmd_mox._shim_failures import _ShimEventOutcome as _StdinOutcome
+    from cmd_mox._stdin_capture import _Strategy as _StdinStrategy
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 if str(_PACKAGE_ROOT) not in sys.path:
@@ -246,7 +247,7 @@ def _capture_stdin(
     """
     stream = dependencies.stdin_stream
     stdin_started = dependencies.duration_clock()
-    selected: list[str | None] = []
+    selected: list[_StdinStrategy] = []
 
     def stdin_event(
         outcome: _StdinOutcome, *, worker_alive: bool | None = None

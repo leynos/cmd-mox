@@ -67,7 +67,7 @@ def test_readiness_probe_logs_connection_close_at_info(
         root_logger.addHandler(observer)
         cleanup.callback(root_logger.removeHandler, observer)
         with (
-            _observability.capture_events() as events,
+            _observability.capture_ipc_events() as events,
             IPCServer(tmp_path / "ipc.sock", timeout=2),
         ):
             assert observer.connection_closed_logged.wait(timeout=2), (

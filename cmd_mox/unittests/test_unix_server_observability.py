@@ -52,7 +52,7 @@ def test_direct_base_resolution_emits_no_observability(
     stub_unix_stream_server: type[socketserver.BaseServer],
 ) -> None:
     """Keep telemetry at backend creation rather than in the pure resolver."""
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         base_server = resolve_unix_server_base()
 
     assert base_server is stub_unix_stream_server, (
@@ -67,7 +67,7 @@ def test_direct_inner_server_factory_emits_no_observability(
     stub_unix_stream_server: type[socketserver.BaseServer],
 ) -> None:
     """Keep the cached class factory free of backend telemetry side effects."""
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         inner_server_cls = unix_server._inner_server_cls()
 
     assert issubclass(
@@ -82,7 +82,7 @@ def test_direct_backend_class_lookup_emits_no_observability(
     native_unix_server_platform: None,
 ) -> None:
     """Keep telemetry on the backend-creation command, not class lookup."""
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         unix_server._inner_server_cls_for_backend()
 
     assert events == [], "Class lookup must not emit backend telemetry"
@@ -94,7 +94,7 @@ def test_direct_backend_class_lookup_failure_emits_no_observability(
 ) -> None:
     """Propagate resolution errors without emitting backend telemetry."""
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(RuntimeError, match="not supported on this platform"),
     ):
         unix_server._inner_server_cls_for_backend()
@@ -124,7 +124,7 @@ def test_resolution_builds_threaded_compatibility_server(
     )
 
     server = unix_server.IPCServer(tmp_path / "unused.sock")
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         server._create_backend()
 
     compat_server = resolve_unix_server_base()
@@ -157,7 +157,7 @@ def test_server_class_cache_hit_is_observable(
 ) -> None:
     """Record cache reuse during backend creation without opening a socket."""
     server = unix_server.IPCServer(tmp_path / "unused.sock")
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         first_backend, _ = server._create_backend()
         second_backend, _ = server._create_backend()
 
@@ -188,7 +188,7 @@ def test_unix_base_cache_hit_is_observable_after_factory_reset(
     server._create_backend()
     unix_server._inner_server_cls.cache_clear()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         server._create_backend()
 
     selection = _single_selection(events)
@@ -207,7 +207,7 @@ def test_windows_backend_rejection_is_observable_without_socket_io(
     server = unix_server.IPCServer(tmp_path / "unused.sock")
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(RuntimeError, match="unavailable on Windows"),
     ):
         server._create_backend()
@@ -232,7 +232,7 @@ def test_unsupported_platform_failure_is_observable_without_socket_io(
     server = unix_server.IPCServer(tmp_path / "unused.sock")
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(RuntimeError, match="not supported on this platform"),
     ):
         server._create_backend()
@@ -295,7 +295,7 @@ def test_backend_construction_failure_is_observable_without_socket_io(
     server = unix_server.IPCServer(tmp_path / "unused.sock")
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(exception_type, match=test_marker),
     ):
         server._create_backend()

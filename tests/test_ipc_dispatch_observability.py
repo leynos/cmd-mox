@@ -148,7 +148,7 @@ def test_request_pipeline_logs_invalid_request(
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
     counters_before = _observability.counter_snapshot()
-    with _observability.capture_events() as emitted:
+    with _observability.capture_ipc_events() as emitted:
         result = _server_core._request_pipeline(
             ipc_server,
             json.dumps({"kind": _server_core.KIND_INVOCATION}).encode(),
@@ -205,7 +205,7 @@ def test_request_pipeline_logs_rejection_frame(
     ipc_server = _RecordingIPCServer(tmp_path / "ipc.sock")
 
     counters_before = _observability.counter_snapshot()
-    with _observability.capture_events() as emitted:
+    with _observability.capture_ipc_events() as emitted:
         result = _server_core._request_pipeline(ipc_server, raw)
 
     assert not ipc_server.invocations, "Invocation hook ran for an unparsable request"
@@ -242,7 +242,7 @@ def test_rejection_result_builds_frame_without_emitting_observability(
     caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
     counters_before = _observability.counter_snapshot()
 
-    with _observability.capture_events() as emitted:
+    with _observability.capture_ipc_events() as emitted:
         result = _server_core._rejection_result(None)
 
     assert result.response_bytes is not None, "Parse rejection needs a response frame"
@@ -412,7 +412,7 @@ def test_request_pipeline_rejects_wrong_types_without_dispatch(
     ipc_server = _RecordingIPCServer(tmp_path / "ipc.sock")
     counters_before = _observability.counter_snapshot()
 
-    with _observability.capture_events() as emitted:
+    with _observability.capture_ipc_events() as emitted:
         result = _server_core._request_pipeline(
             ipc_server,
             json.dumps({"kind": case.kind, **case.body}).encode(),

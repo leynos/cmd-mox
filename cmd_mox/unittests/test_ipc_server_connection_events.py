@@ -138,7 +138,7 @@ def _assert_unexpected_write_error_logged(
 
 
 def _assert_response_drop_result(
-    events: list[_observability.IPCEvent],
+    events: cabc.Sequence[_observability.IPCEvent],
     caplog: pytest.LogCaptureFixture,
     writer: _FailingResponseWriter,
     scenario: _ResponseDropScenario,
@@ -164,7 +164,7 @@ def _assert_response_drop_result(
 
 
 def _assert_response_drop_is_correlated(
-    events: list[_observability.IPCEvent],
+    events: cabc.Sequence[_observability.IPCEvent],
     caplog: pytest.LogCaptureFixture,
     correlation_id: str,
     count_before: int,
@@ -276,7 +276,7 @@ def test_ipc_handler_correlates_response_drop_with_validated_envelope(
     )
     count_before = _observability.counter_snapshot().get(counter_key, 0)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _ipc_server._IPCHandler.handle(fake_handler)
 
     _assert_response_drop_is_correlated(
@@ -317,7 +317,7 @@ def test_ipc_handler_logs_response_connection_drop(
     handler = _response_drop_handler(writer)
     monkeypatch.setattr(_ipc_server, "_request_pipeline", _response_pipeline)
     caplog.set_level("DEBUG", logger="cmd_mox.ipc.server")
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _ipc_server._IPCHandler.handle(typ.cast("_ipc_server._IPCHandler", handler))
 
     _assert_response_drop_result(events, caplog, writer, scenario)
@@ -344,7 +344,7 @@ def test_ipc_handler_records_receive_connection_drop() -> None:
         ),
     )
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _ipc_server._IPCHandler.handle(fake_handler)
 
     assert any(
@@ -404,7 +404,7 @@ def _size_rejection_counter_key() -> _observability.EventKey:
 
 
 def _assert_size_rejection_event(
-    events: list[_observability.IPCEvent], received: int
+    events: cabc.Sequence[_observability.IPCEvent], received: int
 ) -> None:
     """Check the bounded event reports only safe, expected dimensions."""
     [event] = [
@@ -471,7 +471,7 @@ def test_ipc_handler_rejects_an_oversized_request(
     counter_key = _size_rejection_counter_key()
     count_before = _observability.counter_snapshot().get(counter_key, 0)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _ipc_server._IPCHandler.handle(fake_handler)
 
     _assert_size_rejection_event(events, received)

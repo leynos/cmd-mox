@@ -26,7 +26,7 @@ def test_ipc_server_reports_timeout_when_deadline_expires_before_handle(
     """An expired setup deadline is reported by the handler's read path."""
     socket_path = tmp_path / "ipc.sock"
 
-    with _observability.capture_events() as events, IPCServer(socket_path):
+    with _observability.capture_ipc_events() as events, IPCServer(socket_path):
         monkeypatch.setattr(
             ipc_server_module,
             "compute_deadline",
@@ -113,7 +113,10 @@ def test_ipc_server_bounds_incomplete_request_read(
     socket_path = tmp_path / "ipc.sock"
     caplog.set_level(logging.INFO, logger="cmd_mox.ipc.server")
 
-    with _observability.capture_events() as events, IPCServer(socket_path, timeout=0.1):
+    with (
+        _observability.capture_ipc_events() as events,
+        IPCServer(socket_path, timeout=0.1),
+    ):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as incomplete:
             incomplete.settimeout(1.0)
             incomplete.connect(str(socket_path))
@@ -246,7 +249,7 @@ def test_ipc_handler_drops_the_reply_when_the_connection_budget_is_spent(
     timeouts: list[float] = []
     handler = _reply_handler(writer, lambda: 10.0, deadline=10.0, timeouts=timeouts)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         _ipc_server._IPCHandler.handle(typ.cast("_ipc_server._IPCHandler", handler))
 
     assert not timeouts, "An expired budget still applied a socket timeout"

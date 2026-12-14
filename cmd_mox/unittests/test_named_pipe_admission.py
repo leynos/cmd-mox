@@ -103,7 +103,7 @@ def test_serve_forever_rejects_clients_beyond_the_limit(
     state._client_slots = threading.BoundedSemaphore(1)
     state._client_slots.acquire()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state.serve_forever()
 
     rejected = _worker_events(events, "rejected")
@@ -136,7 +136,7 @@ def test_admit_client_releases_the_permit_when_the_thread_cannot_start(
     monkeypatch.setattr(state, "_spawn_handler_thread", refuse_thread)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._admit_client(handle)
 
     rejected = _worker_events(events, "rejected")
@@ -173,7 +173,7 @@ def test_admit_client_recovers_when_the_real_thread_cannot_start(
     monkeypatch.setattr(threading.Thread, "start", refuse_start)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._admit_client(handle)
 
     rejected = _worker_events(events, "rejected")
@@ -279,7 +279,7 @@ def test_admit_client_refuses_a_client_arriving_after_stop(
     state.stop()
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state._admit_client(handle)
 
     rejected = _worker_events(events, "rejected")
@@ -342,7 +342,7 @@ def test_admission_racing_stop_is_refused_or_joined(
         barrier = threading.Barrier(2)
         gate = functools.partial(barrier.wait, 5.0) if synchronised else _no_gate
 
-        with _observability.capture_events() as events:
+        with _observability.capture_ipc_events() as events:
             admitter = _admit_on_thread(state, gate)
             if synchronised:
                 barrier.wait(5.0)
@@ -404,7 +404,7 @@ def test_completed_client_releases_capacity(
     monkeypatch.setattr(state, "_deliver_reply", lambda *_args: True)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     completed = _worker_events(events, "completed")
@@ -433,7 +433,7 @@ def test_read_failure_releases_capacity(
     monkeypatch.setattr(state, "_read_request", fail_read)
     handle = object()
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         slot = _run_worker(state, handle)
 
     completed = _worker_events(events, "completed")

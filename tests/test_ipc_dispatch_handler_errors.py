@@ -100,7 +100,7 @@ def test_request_pipeline_logs_handler_failure(
     error = ValueError() if message is None else ValueError(message)
     ipc_server = _server_raising(tmp_path / "ipc.sock", kind, error)
 
-    with _observability.capture_events() as emitted:
+    with _observability.capture_ipc_events() as emitted:
         result = _server_core._request_pipeline(
             ipc_server, json.dumps(_request_payload(kind)).encode()
         )
