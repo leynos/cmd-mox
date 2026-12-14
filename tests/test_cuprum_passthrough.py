@@ -15,6 +15,7 @@ The shim is therefore bound through a catalogue, and resolved on the child's
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import typing as typ
 
@@ -114,8 +115,6 @@ def test_real_passthrough_reports_under_tight_ipc_budget(
     requires the invocation to be recorded (proving the result was reported)
     even when the budget is smaller than the import cost.
     """
-    import subprocess
-
     from cmd_mox.unittests._env_helpers import shim_path
 
     spy = cmd_mox.spy("probe").passthrough()
@@ -141,35 +140,33 @@ def test_real_passthrough_reports_under_tight_ipc_budget(
     )
 
 
-@pytest.mark.parametrize(
-    ("child_code", "expected_stderr"),
-    [
-        pytest.param("import sys; sys.stdout.write('ok')", "", id="silent"),
-        pytest.param(
-            "import sys; sys.stderr.write('boom'); sys.stdout.write('ok')",
-            "boom",
-            id="writes-stderr",
-        ),
-    ],
-)
+def _run_fallback_shim(
+    shim: object, shadow: Path, code: str
+) -> subprocess.CompletedProcess[str]:
+    """Run one shim with a slow-failing cuprum shadow and return the result."""
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
+        [str(shim), "-c", code],
+        input="",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+        env={**os.environ, "CMOX_IPC_TIMEOUT": "0.3", "PYTHONPATH": str(shadow)},
+    )
+
+
 def test_real_passthrough_reports_with_a_slow_failing_import(
-    cmd_mox: CmdMox,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    child_code: str,
-    expected_stderr: str,
+    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A slow failing Cuprum import still reports the fallback child's result.
+    """A slow failing Cuprum import reports the fallback child without leaking stderr.
 
     A real shim runs under a tight ``CMOX_IPC_TIMEOUT`` with a ``cuprum``
     package on ``PYTHONPATH`` that sleeps then raises ``ImportError``. The shim
     must import it (spending the time), fall back to ``subprocess.run``, run the
-    child, and still report the result within the deadline extended by the
-    failed import's duration. The stderr assertion is exact, so the fallback's
-    own observability must not leak onto the child's stderr.
+    child, and still report the result. The stderr assertions are exact for
+    both a silent child and one that writes stderr, so the fallback's own
+    observability must not leak onto the child's stderr.
     """
-    import subprocess
-
     from cmd_mox.unittests._env_helpers import shim_path
 
     shadow = tmp_path / "shadow"
@@ -181,30 +178,19 @@ def test_real_passthrough_reports_with_a_slow_failing_import(
     monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}probe", sys.executable)
     cmd_mox.replay()
     shim = shim_path(cmd_mox.environment, "probe")
-    env = {
-        **os.environ,
-        "CMOX_IPC_TIMEOUT": "0.3",
-        "PYTHONPATH": str(shadow),
-    }
 
-    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
-        [str(shim), "-c", child_code],
-        input="",
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-        env=env,
+    silent = _run_fallback_shim(shim, shadow, "import sys; sys.stdout.write('ok')")
+    loud = _run_fallback_shim(
+        shim, shadow, "import sys; sys.stderr.write('boom'); sys.stdout.write('ok')"
     )
 
-    assert completed.returncode == 0, completed.stderr
-    assert completed.stdout == "ok", "the fallback child's output was not delivered"
-    assert completed.stderr == expected_stderr, (
-        "the fallback altered the child's stderr (observability leaked)"
-    )
-    assert spy.call_count == 1, (
-        "the fallback result was not reported after a slow failed import"
-    )
+    assert silent.returncode == 0, silent.stderr
+    assert silent.stdout == "ok", "the silent fallback child's output was lost"
+    assert not silent.stderr, "fallback observability leaked onto a silent child"
+    assert loud.returncode == 0, loud.stderr
+    assert loud.stdout == "ok", "the loud fallback child's output was lost"
+    assert loud.stderr == "boom", "the fallback altered the child's own stderr"
+    assert spy.call_count == 2, "the fallback results were not reported"
 
 
 def test_overlapping_passthrough_calls_keep_independent_deadlines(
@@ -220,7 +206,6 @@ def test_overlapping_passthrough_calls_keep_independent_deadlines(
     outright times out while its peer succeeds is covered at the coordinator
     level with injected clocks rather than by a 30 s wall-clock wait here.
     """
-    import subprocess
     import threading
 
     from cmd_mox.unittests._env_helpers import shim_path

@@ -386,16 +386,16 @@ structure, so the shim's exit-code contract is visibly in one place.
 Counting production Python only, excluding the vendored guides, the lockfile
 and tests:
 
-- **Added:** `cmd_mox/_cuprum_execution.py`, 299 lines (it grew from ~155 when
-  the system-Python fallback, the stdin newline translation and the import-cost
-  deadline helper were added in review).
+- **Added:** `cmd_mox/_cuprum_execution.py`, 324 lines (it grew from ~155 when
+  the system-Python fallback, the stdin newline translation, the import-cost
+  deadline helper, and the fallback observability were added in review).
 - **Changed:** `cmd_mox/command_runner.py`, +38/−90 lines. The three dead
   `CommandRunner` methods (`run`, `_prepare_environment`, `_execute_command`)
   were deleted; the Skylos tier flagged them once `execute_command` stopped
   calling `_execute_command`, and issue #419 proposes the same removal
   independently. The direct `subprocess` import stays, because
   `execute_command` catches `subprocess.TimeoutExpired` for the fallback path.
-- **Net production delta:** roughly +247 lines, most of it the documented
+- **Net production delta:** roughly +272 lines, most of it the documented
   adapter, its fallback, and its type-checking imports.
 
 Dependencies and mechanisms:
