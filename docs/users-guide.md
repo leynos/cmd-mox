@@ -1684,8 +1684,11 @@ CmdMox sets these variables during replay. Most tests never need to touch them.
   [Troubleshooting](#a-shim-fails-with-stdin-read-timed-out)); whatever remains
   covers connecting, sending the request, receiving the answer, and reporting a
   passthrough result. A passthrough command itself is never interrupted, but
-  its running time is charged to the same budget. On Windows a cancelled read
-  or exchange may take up to about a second longer to clean up.
+  its running time is charged to the same budget. The one exception is Cuprum's
+  import cost on the passthrough path: the shim imports Cuprum before running
+  the command and extends its budget by the import duration, so a slow import
+  does not consume the time left to report the result. On Windows a cancelled
+  read or exchange may take up to about a second longer to clean up.
 - `CMOX_REAL_COMMAND_<name>`: for passthrough spies, the executable to run
   instead of searching `PATH`. Intended for tests only.
 - `CMD_MOX_PLATFORM_OVERRIDE`: deprecated; the platform the support helpers
