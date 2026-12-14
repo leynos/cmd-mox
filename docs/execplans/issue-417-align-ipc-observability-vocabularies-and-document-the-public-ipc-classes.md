@@ -139,9 +139,16 @@ for production.
       the reduced worker vocabulary, the separate stdin event, and the current
       timeout boundaries, with issue #409 named as the pending unification.
       `make interrogate` reports 100% and Ruff `D`/`DOC` pass inside `make lint`.
-- [ ] Draft PR opened with issue and Lody session references.
-- [ ] CodeRabbit reviews cleared at each milestone.
-- [ ] PR merged once at equilibrium.
+- [x] (2026-12-14) Draft PR
+      [#531](https://github.com/leynos/cmd-mox/pull/531) opened with the issue and
+      Lody session references; the session link is posted on issue #417.
+- [ ] CodeRabbit reviews cleared at each milestone. The shared review allowance
+      has been exhausted repeatedly, so each attempt waits out a 45-90 minute
+      backoff.
+- [ ] PR merged once at equilibrium. The milestone CI at `615a86b` is green
+      (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, CodeScene);
+      the later documentation commits carry `[skip ci]` and were validated
+      locally.
 
 ## Surprises & discoveries
 
