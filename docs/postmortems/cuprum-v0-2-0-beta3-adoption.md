@@ -395,8 +395,12 @@ and tests:
   calling `_execute_command`, and issue #419 proposes the same removal
   independently. The direct `subprocess` import stays, because
   `execute_command` catches `subprocess.TimeoutExpired` for the fallback path.
-- **Net production delta:** roughly +272 lines, most of it the documented
-  adapter, its fallback, and its type-checking imports.
+- **Changed:** `cmd_mox/shim.py`, +10 lines. The passthrough branch warms
+  Cuprum and extends its anchored deadline by the import duration, so the
+  import cost is not charged to the caller's IPC budget.
+- **Net production delta:** **+282** lines (+324 adapter, −52
+  `command_runner.py`, +10 `shim.py`), most of it the documented adapter, its
+  fallback, and its type-checking imports.
 
 Dependencies and mechanisms:
 
