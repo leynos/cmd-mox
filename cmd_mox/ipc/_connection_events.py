@@ -34,39 +34,13 @@ if typ.TYPE_CHECKING:
     import logging
 
 from . import _observability
+from ._observability import ConnectionErrorCategory, ConnectionOutcome
 
 #: Operation name shared by every connection event, on either transport.
 CONNECTION_OPERATION: typ.Final[str] = "ipc.server.connection"
 
 #: Fixed log message. It must never interpolate event data.
 CONNECTION_EVENT_MESSAGE: typ.Final[str] = "IPC server connection outcome"
-
-#: Terminal state of one connection at a transport-neutral boundary.
-type ConnectionOutcome = typ.Literal[
-    "receive_timeout",
-    "receive_closed",
-    "response_dropped",
-    "read_size_rejected",
-    "rejected",
-]
-
-#: Bounded failure label for a connection outcome.
-#:
-#: The three transport-neutral labels are the vocabulary both transports share:
-#: ``timeout`` when the connection budget expired, ``peer_closed`` when the
-#: peer disconnected, and ``transport_error`` for any other transport failure.
-#: The remaining labels describe resource refusals that end a connection before
-#: any request is served. ``ServerStopping`` is emitted only by a transport
-#: whose accept path can still admit a client while shutting down.
-type ConnectionErrorCategory = typ.Literal[
-    "timeout",
-    "peer_closed",
-    "transport_error",
-    "MessageTooLargeError",
-    "ClientLimitReached",
-    "ThreadStartFailed",
-    "ServerStopping",
-]
 
 
 @dc.dataclass(frozen=True, slots=True)
