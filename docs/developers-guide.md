@@ -1375,8 +1375,15 @@ need the Windows branch patch `cmd_mox._path_utils.IS_WINDOWS` instead. See
 The IPC package is a strict layering. `cmd_mox.domain` owns the
 transport-independent values (`Invocation`, `Response`, `PassthroughRequest`,
 and `PassthroughResult`), and `cmd_mox.ipc.wire` converts between those values
-and JSON-ready payloads. Everything above the wire layer speaks domain values;
-only the wire layer speaks payload dictionaries.
+and JSON-ready payloads. Model conversion belongs to the wire codec: everything
+above it speaks domain values, and the wire layer is the only place that builds
+or validates a model payload dictionary.
+
+Envelope handling is the exception. The client adds the `kind` and
+`correlation_id` fields around the wire payload, and the shared server core
+reads `kind` to select a handler and strips both envelope fields before the
+wire decoder sees the body. That envelope code lives in the client and in
+`_server_core`, not in `wire.py`.
 
 The client and the two server transports sit side by side over a shared core.
 `cmd_mox.ipc.client` sends a request and decodes the reply.
