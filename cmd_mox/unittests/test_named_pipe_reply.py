@@ -52,9 +52,6 @@ from cmd_mox.unittests._named_pipe_test_helpers import (
 )
 from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
 #: Error category each client-disconnect code is reported under.
 _DISCONNECT_CATEGORIES = {
     ERROR_BROKEN_PIPE: "BrokenPipe",
@@ -471,9 +468,17 @@ def test_reply_gets_a_fresh_deadline_regardless_of_read_cost(
         "compute_deadline",
         lambda timeout, **_kwargs: now[0] + timeout,
     )
-    _patch_request(monkeypatch, state)
-    # The stubbed read spends most of the request budget before it returns.
-    now[0] += 1.5
+
+    # The request read runs inside the worker after it computes its deadline, so
+    # the read itself must spend the request budget for the test to model a slow
+    # read. Delivery then starts its own REPLY_TIMEOUT_SECONDS budget from the
+    # post-read clock.
+    def read(_handle: object, _deadline: float) -> bytes:
+        """Spend most of the request budget, as a slow client peer would."""
+        now[0] += 1.5
+        return b"request"
+
+    monkeypatch.setattr(state, "_read_request", read)
 
     _run_worker(state, object())
 
@@ -487,7 +492,7 @@ def test_a_capped_reply_wait_rechecks_the_deadline_before_cancelling() -> None:
 
     A budget beyond the Win32 finite-wait cap is waited in capped slices, so a
     slice timeout is not the deadline. Cancelling the pending write there would
-    abandon a reply with most of the connection budget left.
+    abandon a reply with most of the reply budget left.
     """
     backend = types.SimpleNamespace(
         WAIT_OBJECT_0=FakeWin32Event.WAIT_OBJECT_0,
@@ -501,24 +506,14 @@ def test_a_capped_reply_wait_rechecks_the_deadline_before_cancelling() -> None:
         waits.append(timeout_ms)
         return next(results)
 
-    completes: list[tuple[object, object]] = []
-
-    def run(operation: cabc.Callable[[object], tuple[int, object]]) -> int:
-        """Drive the shared helper's wait with the scripted results."""
-        overlapped = object()
-        status, _ = operation(overlapped)
-        session = _overlapped_io.PipeIoSession(
-            backend=typ.cast("named_pipe.NamedPipeBackend", backend), wait=wait
-        )
-        _overlapped_io._await_completion(
-            session,
-            _overlapped_io._InFlight(object(), overlapped, object()),
-            time.monotonic() + 1e9,
-        )
-        completes.append((overlapped, status))
-        return 0
-
-    run(lambda _overlapped: (ERROR_IO_PENDING, None))
+    session = _overlapped_io.PipeIoSession(
+        backend=typ.cast("named_pipe.NamedPipeBackend", backend), wait=wait
+    )
+    _overlapped_io._await_completion(
+        session,
+        _overlapped_io._InFlight(object(), object(), object()),
+        time.monotonic() + 1e9,
+    )
 
     assert waits == [deadline.MAX_FINITE_WAIT_MS] * 2, (
         "the capped slices did not use the largest finite wait"

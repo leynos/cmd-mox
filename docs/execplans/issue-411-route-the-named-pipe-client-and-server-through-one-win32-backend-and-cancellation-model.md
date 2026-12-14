@@ -31,11 +31,12 @@ of test fakes.
 After this change both endpoints run every overlapped operation through one
 helper, `cmd_mox/ipc/_overlapped_io.py`, over one `NamedPipeBackend` port with
 no raw module views. The client issues, waits, cancels, and drains on its own
-thread, so its timeout report is exact and no worker can linger holding the
-handle. Server reply delivery gets its own budget and a `ReplyTimeoutError`,
-separate from the request read deadline, so a slow handler cannot withhold a
-reply from a client that is still reading, and a peer that stops reading cannot
-pin a worker past the reply deadline or a shutdown.
+thread, so no worker can linger holding the handle; the timeout is reported
+once the cancelled operation drains, so it can trail the deadline by that
+(unbounded) drain time. Server reply delivery gets its own budget and a
+`ReplyTimeoutError`, separate from the request read deadline, so a slow handler
+cannot withhold a reply from a client that is still reading, and a peer that
+stops reading cannot pin a worker past the reply deadline or a shutdown.
 
 ## Constraints
 
@@ -60,9 +61,11 @@ pin a worker past the reply deadline or a shutdown.
 
 ## Risks
 
-- Removing the client's `CancelSynchronousIo` path changes timeout timing from
-  "up to a grace period later" to "immediate"; the client docstrings and the
-  migration note must say so.
+- Removing the client's `CancelSynchronousIo` path replaces a fixed
+  cancellation grace with an unbounded drain: the timeout is still reported
+  only after the cancelled operation settles, just without a separate worker to
+  join. The client docstrings and the migration note must say the report is the
+  deadline plus the drain time, not immediate.
 - A separate reply budget changes the earlier "one shared deadline" contract;
   the design document and developer guide must be corrected.
 
@@ -94,7 +97,16 @@ pin a worker past the reply deadline or a shutdown.
       pywin32 (only `CancelIo`), a latent bug the client migration promoted to
       a hard failure by cancelling on the calling thread. The wait seam is now
       list-taking end to end, and `cancel_io` falls back to `CancelIo`.
-- [ ] Re-run CI, CodeRabbit review, mark ready, merge.
+- [x] CI green on the fix commit (Linux QA, Windows smoke, build-dist,
+      CodeScene, Gecko).
+- [x] CodeRabbit review: 10 findings, all addressed — the write-phase
+      cancellation now translates to `TimeoutError` (with a write-stall test),
+      the dead `PipeReadOptions.read_chunk` field is removed, the reply and
+      dispatch test scaffolding/wording is corrected, two assertions gained
+      diagnostic messages, the non-reading-peer test keeps the peer connected
+      through `stop()`, the slow-read test advances the clock inside the read,
+      and the timeout documentation states the drain is unbounded.
+- [ ] Re-run CI, clear the next CodeRabbit round, mark ready, merge.
 
 ## Surprises & discoveries
 

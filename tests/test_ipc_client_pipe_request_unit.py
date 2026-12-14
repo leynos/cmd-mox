@@ -152,6 +152,48 @@ def test_send_pipe_request_times_out_and_closes_when_the_read_stalls(
     )
 
 
+def test_send_pipe_request_times_out_when_the_write_stalls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stalled request write raises TimeoutError, not the internal signal.
+
+    The write phase shares the reply read's translation: a full pipe that never
+    drains must surface as the documented ``TimeoutError`` rather than leaking
+    ``OverlappedCancelled`` to a caller that only catches timeouts.
+    """
+    handle = object()
+    file_fake = FakeWin32File(
+        create_file_result=handle,
+        writes=[ScriptedWrite(status=ERROR_IO_PENDING)],
+    )
+    backend = build_fake_backend(win32file=file_fake)
+    install_backend(monkeypatch, backend)
+
+    clock = _FakeClock()
+    base = client.compute_deadline
+
+    def budget_aware_wait(_handles: object, wait_ms: int) -> int:
+        """Advance the clock by the wait, then report a timeout."""
+        clock.now += wait_ms / 1000
+        return backend.WAIT_TIMEOUT
+
+    monkeypatch.setattr(backend, "wait", budget_aware_wait)
+    monkeypatch.setattr(client, "compute_deadline", lambda timeout, **_k: base(timeout))
+    monkeypatch.setattr(client, "remaining", clock.remaining)
+
+    with pytest.raises(TimeoutError) as excinfo:
+        client._send_pipe_request(
+            pathlib.Path("socket"),
+            b"a" * (windows.PIPE_CHUNK_SIZE + 1),
+            _context(timeout=0.05),
+        )
+
+    assert str(excinfo.value) == _TIMEOUT_MESSAGE, "the timeout message changed"
+    assert closed_pipe_handles(file_fake) == [handle], (
+        "the handle was not closed after the write timed out"
+    )
+
+
 def test_send_pipe_request_reuses_the_context_deadline_verbatim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

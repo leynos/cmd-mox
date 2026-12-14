@@ -334,6 +334,9 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
 
     socket_path = tmp_path / "ipc.sock"
     entered = threading.Event()
+    # The peer holds its handle open and unread until ``release`` is set, so the
+    # reply write really stalls against a live-but-idle peer while stop() runs.
+    release = threading.Event()
     reply = "z" * (256 * 1024)
     released: list[str] = []
     # A real request envelope, so the server parses it and dispatches to the
@@ -348,9 +351,8 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
     }).encode("utf-8")
 
     def handler(invocation: Invocation) -> Response:
-        """Signal that the request was dispatched, then answer with a big reply."""
+        """Record the dispatch and answer with a reply larger than one buffer."""
         released.append(invocation.command)
-        entered.set()
         return Response(stdout=reply)
 
     server = NamedPipeServer(
@@ -377,18 +379,26 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
                 handle, win32pipe.PIPE_READMODE_MESSAGE, None, None
             )
             win32file.WriteFile(handle, request)
-            entered.wait(5.0)
+            entered.set()
+            # Stay connected and unread; only the outer cleanup releases us.
+            release.wait(5.0)
         finally:
             win32file.CloseHandle(handle)
 
     peer = threading.Thread(target=reader, daemon=True)
     peer.start()
     try:
-        assert entered.wait(5.0), "the request never reached the handler"
+        assert entered.wait(5.0), "the peer did not send its request"
+        # Give the server a moment to dispatch and begin the stalled reply write
+        # while the peer is still holding the pipe open and unread.
+        dispatch_deadline = time.monotonic() + 5.0
+        while released != ["cmd"] and time.monotonic() < dispatch_deadline:
+            time.sleep(0.01)
         started = time.monotonic()
         server.stop()
         elapsed = time.monotonic() - started
     finally:
+        release.set()
         peer.join(5.0)
         server.stop()
 

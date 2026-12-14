@@ -1701,10 +1701,12 @@ whole payload.
 
 The client used to run its I/O on a helper thread and cancel a blocked
 `ReadFile` with `CancelSynchronousIo`, which meant a thread per operation, an
-outcome dict, a sentinel, and a cancellation grace that could delay the timeout
-report past the deadline. It now issues, waits, cancels, and drains on the
-calling thread like the server, so the two ends share one cancellation model,
-the timeout report is not delayed, and no worker can be left holding the handle.
+outcome dict, and a sentinel. It now issues, waits, cancels, and drains on the
+calling thread like the server, so the two ends share one cancellation model
+and no worker can be left holding the handle. The timeout is reported once the
+cancelled operation drains: `_cancel_and_drain` calls `get_overlapped_result`
+with `wait=True`, so the report trails the deadline by the drain time, which is
+itself unbounded because it waits for the kernel to settle the operation.
 `OverlappedCancelled` is the single cancellation signal; the transport reports
 its arrival as `ReplyTimeout`, `ReadTimeout`, or the shared `TimeoutError`
 depending on the phase.

@@ -103,8 +103,10 @@ def test_read_pipe_message_collects_chunks_until_complete() -> None:
 
     payload = read_pipe_message(read_chunk=reads, error=_FakeWinError)
 
-    assert payload == b"hello world"
-    assert reads.read_sizes == [windows.PIPE_CHUNK_SIZE, windows.PIPE_CHUNK_SIZE]
+    assert payload == b"hello world", "the chunks were not concatenated in order"
+    assert reads.read_sizes == [windows.PIPE_CHUNK_SIZE, windows.PIPE_CHUNK_SIZE], (
+        "both reads must request one pipe chunk"
+    )
 
 
 def test_read_pipe_message_returns_partial_on_broken_pipe() -> None:

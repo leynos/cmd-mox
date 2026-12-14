@@ -1134,9 +1134,11 @@ one deadline when the connection context has none and passes it to the connect,
 write, and read, so a slow phase cannot renew the budget for the next one.
 Stdin capture spends what start-up left of that deadline rather than starting a
 fresh budget, and running the real passthrough command is not interrupted even
-though its duration is charged to the same budget. On Windows, cancelling a
-blocked stdin read or an overlapped pipe operation allows a bounded clean-up
-grace of about one second after expiry before the timeout is reported.
+though its duration is charged to the same budget. On Windows, a blocked stdin
+read is cancelled with `CancelSynchronousIo` and joined within a bounded grace
+of about one second; an overlapped pipe operation is cancelled and then drained
+with `get_overlapped_result(wait=True)`, whose wait is unbounded, so a pipe
+timeout is reported once that drain returns rather than at a fixed grace.
 
 The named-pipe transport previously bounded each client read with a fixed
 30-second limit independent of the configured timeout; that limit is removed.
@@ -1160,11 +1162,13 @@ reply unconfirmed and is reported as `PipeError`; a timeout raises
 `ReplyTimeout` and is reported as a terminal `timeout` worker event labelled
 `ReplyTimeout`, while a stop is reported as `ServerStopped`. Both operations
 run through `cmd_mox/ipc/_overlapped_io.py`, which cancels and drains the
-pending operation before the buffer is released. A budget spent during dispatch
-withholds the reply while leaving the handler's side effects committed. The
-Unix handler applies the same per-connection budget: the socket timeout is
-re-drawn before the reply write and again before the flush, and a spent budget
-takes the existing `response_dropped` path.
+pending operation before the buffer is released. On the Unix transport a budget
+spent during dispatch withholds the reply while leaving the handler's side
+effects committed: the socket timeout is re-drawn before the reply write and
+again before the flush, and a spent budget takes the existing
+`response_dropped` path. The named-pipe transport is different — dispatch
+cannot exhaust the reply budget, because delivery starts its own
+`REPLY_TIMEOUT_SECONDS` budget after the handler returns.
 
 `accept_timeout` is the accept loop's poll interval on both transports. Unix
 passes it to `serve_forever` instead of assigning `server.timeout`, bounded to

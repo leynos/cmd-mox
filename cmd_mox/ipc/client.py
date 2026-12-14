@@ -403,9 +403,6 @@ def _read_pipe_reply(
                 deadline=deadline,
             )
         except OverlappedCancelled as exc:
-            # The client has no shutdown event, so its only cancellation is
-            # the deadline; the helper's own signal is translated to the one
-            # message every client timeout reports.
             raise TimeoutError(TIMEOUT_MESSAGE) from exc
 
     return read_pipe_message(
@@ -432,14 +429,22 @@ def _send_pipe_request(
 
     Both I/O phases run through the same overlapped helper the server uses, so
     an expired request is cancelled and drained on the thread that issued it
-    rather than abandoned to a helper thread. That makes the timeout report
-    exact: there is no cancellation grace to wait out and no worker left
-    holding the handle.
+    rather than abandoned to a helper thread. The timeout is reported once that
+    drain returns, so the report can trail the deadline by the time it takes the
+    cancelled operation to settle; no worker is left holding the handle.
 
     Returns
     -------
     bytes
         Every byte of the server's reply.
+
+    Raises
+    ------
+    TimeoutError
+        If the shared deadline expires during the connect, the request write,
+        or the reply read. Both I/O phases translate the shared helper's
+        cancellation signal into this error, so the internal signal never
+        escapes to a caller that only handles timeouts.
     """
     backend = _create_backend()
     pipe_name = derive_pipe_name(sock_path)
@@ -452,13 +457,12 @@ def _send_pipe_request(
         context,
         deadline=deadline,
     )
+    session = PipeIoSession(backend=backend)
     try:
-        write_overlapped_message(
-            PipeIoSession(backend=backend),
-            handle,
-            payload,
-            deadline=deadline,
-        )
+        try:
+            write_overlapped_message(session, handle, payload, deadline=deadline)
+        except OverlappedCancelled as exc:
+            raise TimeoutError(TIMEOUT_MESSAGE) from exc
         return _read_pipe_reply(backend, handle, deadline)
     finally:
         # Closing is unconditional and last: the helper has already drained

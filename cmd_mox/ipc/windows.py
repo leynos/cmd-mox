@@ -471,11 +471,12 @@ def derive_pipe_name(identifier: os.PathLike[str] | str) -> str:
 
 @dc.dataclass(frozen=True, slots=True)
 class PipeReadOptions(ReadBounds):
-    """Tunables for :func:`read_pipe_message`.
+    """The byte bounds :func:`read_pipe_message` enforces.
 
     Inherits the validated byte budget and receive chunk size from
-    :class:`~cmd_mox.ipc._limits.ReadBounds`, and adds the cancellable reader
-    the server uses to enforce a per-client deadline.
+    :class:`~cmd_mox.ipc._limits.ReadBounds`. The chunk reader itself is a
+    required argument of :func:`read_pipe_message` rather than a field here, so
+    this type carries only the numeric bounds.
 
     A non-positive ``chunk_size`` is the more dangerous invalid bound: a
     zero-byte read reports ``ERROR_MORE_DATA`` with no data, so the received
@@ -487,16 +488,11 @@ class PipeReadOptions(ReadBounds):
     Parameters
     ----------
     chunk_size:
-        Bytes requested per ``ReadFile`` call.
+        Bytes requested per chunk read.
     max_bytes:
         Maximum total message size. Exceeding it raises
         :class:`PipeMessageTooLargeError`.
-    read_chunk:
-        Optional replacement for the default synchronous ``ReadFile`` call,
-        used by the server to enforce a per-client deadline.
     """
-
-    read_chunk: PipeChunkReader | None = None
 
 
 def _continue_reading(status: int) -> bool:

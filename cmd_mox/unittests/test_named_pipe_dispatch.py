@@ -57,7 +57,7 @@ def _patch_reply_timeout(state: object, monkeypatch: pytest.MonkeyPatch) -> None
     )
 
     def fail_delivery(*_args: object) -> bool:
-        """Simulate reply delivery exhausting the shared budget."""
+        """Simulate reply delivery exhausting its reply budget."""
         raise ReplyTimeoutError(stopped=False)
 
     monkeypatch.setattr(state, "_deliver_reply", fail_delivery)
@@ -186,7 +186,7 @@ def test_dispatch_request_delivers_an_empty_response(
 def test_deliver_reply_injects_the_transport_collaborators(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Reply delivery receives the backend, stop handle, wait seam, and clock."""
+    """Reply delivery receives the backend, stop handle, and clock."""
     state = build_state()
     handle = object()
     records: list[tuple[object, ...]] = []
@@ -271,10 +271,13 @@ def test_cancellation_event_distinguishes_timeout_from_shutdown() -> None:
     assert stopped.duration_ms is not None, "the shutdown completion lost its duration"
 
 
-def test_serve_one_request_shares_one_deadline_with_dispatch(
+def test_serve_one_request_reads_with_the_server_deadline(
     patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The read and dispatch receive one deadline derived from the server."""
+    """The request read uses a deadline derived from the server timeout.
+
+    Dispatch no longer receives that deadline: the reply has its own budget.
+    """
     patch_win32()
     state = build_state(outer_timeout=2.5)
     handle = object()

@@ -590,7 +590,7 @@ def test_wait_named_pipe_forwards_the_name_and_timeout(
 
     assert modules.calls == [
         ("win32pipe", "WaitNamedPipe", (r"\\.\pipe\cmdmox-1", 250))
-    ]
+    ], "wait_named_pipe must forward the pipe name and timeout unchanged"
 
 
 def test_create_file_detects_a_transposed_field(
