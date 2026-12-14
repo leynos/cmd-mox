@@ -12,6 +12,7 @@ measured against the library rather than against a mock of it.
 
 from __future__ import annotations
 
+import locale
 import os
 import subprocess
 import sys
@@ -82,6 +83,13 @@ def test_run_command_preserves_nonzero_exit() -> None:
     assert outcome.exit_code == 7
 
 
+def test_run_command_translates_newlines_like_text_mode() -> None:
+    """CRLF and bare CR reach the caller as LF, as ``text=True`` produced."""
+    outcome = _run("import sys; sys.stdout.buffer.write(b'a\\r\\nb\\rc\\n')")
+
+    assert outcome.stdout == "a\nb\nc\n", "universal newlines were not applied"
+
+
 def test_run_command_applies_exact_environment() -> None:
     """The child sees exactly the supplied environment, with nothing inherited."""
     outcome = _run(
@@ -128,10 +136,38 @@ def test_run_command_raises_timeout_error() -> None:
     assert getattr(excinfo.value, "timeout", None) == pytest.approx(0.3)
 
 
+def _byte_invalid_under(encoding: str) -> bytes:
+    """Return a single byte that *encoding* rejects under strict errors.
+
+    Picking the byte from the active encoding keeps the test honest on any
+    host: ``0xff`` is invalid UTF-8 but a valid cp1252 ``ÿ``, so a fixed byte
+    would pass on Linux and fail on a cp1252 Windows host for the wrong reason.
+
+    Returns
+    -------
+    bytes
+        One byte the encoding cannot decode strictly.
+
+    Raises
+    ------
+    AssertionError
+        If the encoding decodes every byte from 0x80 to 0xff, so the test
+        cannot be written against it.
+    """
+    for candidate in range(0x80, 0x100):
+        try:
+            bytes([candidate]).decode(encoding, "strict")
+        except UnicodeDecodeError:
+            return bytes([candidate])
+    msg = f"{encoding} decodes every high byte; cannot exercise strict decoding"
+    raise AssertionError(msg)
+
+
 def test_run_command_rejects_undecodable_output(tmp_path: Path) -> None:
     """The locale-strict policy raises rather than replacing bad bytes."""
+    bad = _byte_invalid_under(locale.getpreferredencoding(do_setlocale=False))
     script = tmp_path / "emit.py"
-    script.write_text("import sys\nsys.stdout.buffer.write(b'\\xff')\n")
+    script.write_text(f"import sys\nsys.stdout.buffer.write({bad!r})\n")
 
     with pytest.raises(UnicodeDecodeError):
         run_command(

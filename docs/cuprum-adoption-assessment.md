@@ -80,6 +80,8 @@ harness described in the postmortem:
 | Timeout         | raises `cuprum.TimeoutExpired`, a `TimeoutError` | map to `124`, formatted message |
 | Any other error | raises                                           | map to `126`                    |
 
+_Table 1: Mapping from Cuprum outcomes to CmdMox responses._
+
 The adapter supplies CmdMox's environment precedence by passing the fully
 merged mapping through `ExecutionContext(env=..., env_mode=EnvMode.REPLACE)`.
 It does **not** use `EnvMode.OVERLAY`, because the shim has already computed
@@ -173,7 +175,7 @@ Writes symlinks and `.cmd` text. No process launch. Classification:
 ### Examples: `examples/test_*.py`
 
 The eight `subprocess.run` calls under `examples/` exist to demonstrate how a
-reader drives a CmdMox shim from a test. They are deliberately the *plainest*
+reader drives a CmdMox shim from a test. They are deliberately the _plainest_
 possible launcher, so the example shows the reader's own `subprocess.run`
 working against CmdMox. Rewriting them to use Cuprum would (a) teach Cuprum at
 a point where the lesson is CmdMox, and (b) add a Cuprum dependency to the

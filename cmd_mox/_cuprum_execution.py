@@ -127,6 +127,22 @@ def _build_command(request: LaunchRequest) -> SafeCmd:
     return sh.make(program, catalogue=catalogue)(*request.arguments)
 
 
+def _translate_newlines(text: str) -> str:
+    r"""Translate universal newlines the way ``subprocess.run(text=True)`` did.
+
+    ``text=True`` wrapped the decoded stream in a universal-newline reader, so
+    a child that wrote ``\\r\\n`` or a bare ``\\r`` reached the caller as ``\\n``.
+    Cuprum decodes the retained bytes without that pass, so the adapter restores
+    it to keep the passthrough text contract identical.
+
+    Returns
+    -------
+    str
+        The text with ``\\r\\n`` and ``\\r`` collapsed to ``\\n``.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def run_command(request: LaunchRequest) -> CommandOutcome:
     """Run one real command through Cuprum and return its captured outcome.
 
@@ -150,7 +166,7 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
         timeout=request.timeout,
     )
     return CommandOutcome(
-        stdout=result.stdout,
-        stderr=result.stderr,
+        stdout=_translate_newlines(result.stdout),
+        stderr=_translate_newlines(result.stderr),
         exit_code=result.exit_code,
     )
