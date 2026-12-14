@@ -141,8 +141,23 @@ def test_real_passthrough_reports_under_tight_ipc_budget(
     )
 
 
+@pytest.mark.parametrize(
+    ("child_code", "expected_stderr"),
+    [
+        pytest.param("import sys; sys.stdout.write('ok')", "", id="silent"),
+        pytest.param(
+            "import sys; sys.stderr.write('boom'); sys.stdout.write('ok')",
+            "boom",
+            id="writes-stderr",
+        ),
+    ],
+)
 def test_real_passthrough_reports_with_a_slow_failing_import(
-    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    cmd_mox: CmdMox,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    child_code: str,
+    expected_stderr: str,
 ) -> None:
     """A slow failing Cuprum import still reports the fallback child's result.
 
@@ -150,7 +165,8 @@ def test_real_passthrough_reports_with_a_slow_failing_import(
     package on ``PYTHONPATH`` that sleeps then raises ``ImportError``. The shim
     must import it (spending the time), fall back to ``subprocess.run``, run the
     child, and still report the result within the deadline extended by the
-    failed import's duration.
+    failed import's duration. The stderr assertion is exact, so the fallback's
+    own observability must not leak onto the child's stderr.
     """
     import subprocess
 
@@ -172,7 +188,7 @@ def test_real_passthrough_reports_with_a_slow_failing_import(
     }
 
     completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
-        [str(shim), "-c", "import sys; sys.stdout.write('ok')"],
+        [str(shim), "-c", child_code],
         input="",
         capture_output=True,
         text=True,
@@ -183,6 +199,9 @@ def test_real_passthrough_reports_with_a_slow_failing_import(
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout == "ok", "the fallback child's output was not delivered"
+    assert completed.stderr == expected_stderr, (
+        "the fallback altered the child's stderr (observability leaked)"
+    )
     assert spy.call_count == 1, (
         "the fallback result was not reported after a slow failed import"
     )

@@ -268,17 +268,20 @@ def warm() -> float:
 def _fallback(request: LaunchRequest) -> CommandOutcome:
     """Record that the standard-library fallback ran, then run it.
 
-    Emits one bounded log line so an operator can see that passthrough used the
-    fallback (Cuprum unavailable) rather than Cuprum. The command name is not
-    logged: the adapter does not hold it, and the executable path stays out of
-    the record to avoid leaking arguments or paths.
+    Emits one bounded ``INFO`` record so an operator who configured logging can
+    see that passthrough used the fallback. It is deliberately ``INFO``, not
+    ``WARNING``: a shim process installs no logging handler, so Python's
+    ``lastResort`` handler would print a ``WARNING`` to stderr and corrupt the
+    real command's captured stderr, breaking the output-equivalence contract.
+    ``INFO`` stays below ``lastResort``'s level and never reaches the child's
+    streams. The record names neither the command nor its arguments.
 
     Returns
     -------
     CommandOutcome
         The fallback launch's captured outcome.
     """
-    logger.warning(
+    logger.info(
         "cuprum unavailable; running passthrough command via standard-library fallback"
     )
     return _run_without_cuprum(request)

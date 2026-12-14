@@ -204,18 +204,19 @@ def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> No
     assert result.stdout == "fallback", "the fallback did not run the child"
 
 
-def test_fallback_emits_one_bounded_log_record(
+def test_fallback_emits_one_bounded_info_record(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Taking the standard-library fallback leaves one bounded log record.
+    """Taking the fallback leaves one bounded INFO record, never on stderr.
 
-    The fallback is an operational path an operator may need to see. It logs one
-    ``WARNING`` naming the condition but not the executable path or arguments.
+    The record is INFO, not WARNING, precisely so it cannot reach the child's
+    streams through Python's ``lastResort`` handler. The assertion on the level
+    is therefore part of the contract, not incidental.
     """
     from cmd_mox import _cuprum_execution
 
     monkeypatch.setattr(_cuprum_execution, "_CUPRUM_STATE", False)
-    caplog.set_level("WARNING", logger=_cuprum_execution.__name__)
+    caplog.set_level("INFO", logger=_cuprum_execution.__name__)
 
     _cuprum_execution.run_command(
         LaunchRequest(
@@ -229,7 +230,9 @@ def test_fallback_emits_one_bounded_log_record(
 
     records = [r for r in caplog.records if r.name == _cuprum_execution.__name__]
     assert len(records) == 1, "the fallback did not log exactly one record"
-    assert records[0].levelname == "WARNING", "the fallback logged at the wrong level"
+    assert records[0].levelname == "INFO", (
+        "the fallback must log at INFO so it cannot reach stderr"
+    )
     assert "fallback" in records[0].getMessage(), "the fallback record is unclear"
 
 

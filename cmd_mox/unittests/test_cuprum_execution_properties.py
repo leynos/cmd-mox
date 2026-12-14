@@ -17,22 +17,66 @@ from hypothesis import given, settings
 from cmd_mox._cuprum_execution import _encode_stdin, _translate_newlines
 
 
-@settings(max_examples=200, deadline=None)
-@given(st.text())
-def test_translate_newlines_matches_str_splitlines_join(text: str) -> None:
-    r"""Collapsing CRLF/CR to LF equals ``"\n".join(text.splitlines())``.
+def _reference_translate(text: str) -> str:
+    r"""Translate universal newlines over only ``\r\n``, ``\r`` and ``\n``.
 
-    ``str.splitlines`` recognises every universal newline; rejoining with ``\\n``
-    is the reference for what ``subprocess.run(text=True)`` produced. A
-    trailing newline is the one difference, so the property compares the
-    newline-normalized forms without trailing terminators.
+    This is deliberately a separate, naive implementation so a test failing
+    here cannot be satisfied by the very code under test. It must match what
+    ``subprocess``'s text-mode reader does: collapse ``\r\n`` and a bare ``\r``
+    to ``\n`` and leave everything else — including other Unicode line
+    separators such as ``\v``, ``\f``, ``\x1c`` and U+2028 — untouched.
+
+    Returns
+    -------
+    str
+        The text with only CRLF and CR normalised to LF.
+    """
+    out: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\r":
+            out.append("\n")
+            if index + 1 < len(text) and text[index + 1] == "\n":
+                index += 2  # consume the LF of a CRLF pair
+                continue
+        else:
+            out.append(char)
+        index += 1
+    return "".join(out)
+
+
+@settings(max_examples=300, deadline=None)
+@given(st.text())
+def test_translate_newlines_matches_reference(text: str) -> None:
+    r"""Translation equals an independent reference over arbitrary text.
+
+    The reference collapses only ``\r\n`` and ``\r`` and preserves every other
+    character, so an implementation that merely deleted all ``\r`` (or that
+    also split on ``\v``/``\f``/U+2028) would fail this comparison.
     """
     result = _translate_newlines(text)
 
-    # Result never contains a carriage return.
-    assert "\r" not in result, "translation left a carriage return"
+    assert result == _reference_translate(text), (
+        "translation diverged from the universal-newline reference"
+    )
     # Idempotent: a second pass changes nothing.
     assert _translate_newlines(result) == result, "translation is not idempotent"
+
+
+@settings(max_examples=100, deadline=None)
+@given(
+    st.text(alphabet=st.sampled_from(["\r", "\n", "a", "\v", "\f", "\x1c", "\u2028"]))
+)
+def test_translate_newlines_leaves_other_separators_alone(text: str) -> None:
+    r"""Only CR/CRLF change; other Unicode line separators are preserved."""
+    result = _translate_newlines(text)
+
+    assert "\r" not in result, "translation left a carriage return"
+    for separator in ("\v", "\f", "\x1c", "\u2028"):
+        assert result.count(separator) == text.count(separator), (
+            f"translation altered {separator!r}, which is not a universal newline"
+        )
 
 
 @settings(max_examples=200, deadline=None)
