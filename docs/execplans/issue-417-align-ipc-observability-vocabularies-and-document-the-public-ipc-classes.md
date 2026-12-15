@@ -184,10 +184,10 @@ for production.
       fake-clock backend double moved to
       `test_named_pipe_reply_synchronous.py`; the same 22 cases now run across
       the two modules and `cs delta origin/main` reports no issues.
-- [ ] PR merged once at equilibrium. CI is green on the final head `9855da8`
-      (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, CodeScene);
-      the intervening documentation commits carry `[skip ci]` and were validated
-      locally, so this head carries the whole branch.
+- [ ] PR merged once at equilibrium. CI is green on the reviewed head
+      `507bd54` (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`,
+      and CodeScene Code Health); a third CodeRabbit pass is pending to confirm
+      the two fix rounds reached equilibrium.
 
 ## Surprises & discoveries
 
