@@ -165,6 +165,19 @@ for production.
       out a 45-90 minute `vsleep` as instructed. The PR stays a draft, which the
       `comenq-coderabbit` skill also treats as a reason not to dispatch a
       review, so no automatic review has run either.
+- [x] (2026-12-15) A second CodeRabbit review confirmed the first seven were
+      resolved and raised six refinements, all actioned: `_named_pipe_serving`
+      now logs through the shared `cmd_mox.ipc.named_pipe` logger so existing
+      filters still match; `_connection_error_category` classifies the
+      client-disconnect errnos (`ENOTCONN`, `ECONNABORTED`) as `peer_closed`,
+      matching the reply handler's own disconnect test, with a parametrized
+      regression test while `EBADF` stays `transport_error`; the `stop()` note
+      now says it joins only the serving thread and that daemon request threads
+      may outlive it; the `IPCHandlers.handler` note limits conversion to
+      `Exception`; `test_peer_close_detection` gained an assertion message; and
+      the stale "terminal Timeout event" sentences in `named_pipe.py` and
+      `_named_pipe_reply.py` now describe the `response_dropped`/`timeout`
+      connection event and the worker's `completed`.
 - [ ] PR merged once at equilibrium. CI is green on the final head `9855da8`
       (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, CodeScene);
       the intervening documentation commits carry `[skip ci]` and were validated

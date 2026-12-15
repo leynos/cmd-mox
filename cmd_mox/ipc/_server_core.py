@@ -193,9 +193,10 @@ class IPCHandlers:
     ----------
     handler:
         Called with each validated :class:`~cmd_mox.domain.Invocation` to
-        produce its :class:`~cmd_mox.domain.Response`. A failure inside it is
-        turned into an error response and recorded as a handler error, not
-        re-raised to the transport.
+        produce its :class:`~cmd_mox.domain.Response`. An :class:`Exception`
+        raised inside it is turned into an error response and recorded as a
+        handler error, not re-raised to the transport. A :class:`BaseException`
+        subclass such as :class:`SystemExit` is not converted and propagates.
     passthrough_handler:
         Called with each :class:`~cmd_mox.domain.PassthroughResult`.
 

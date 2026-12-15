@@ -65,6 +65,13 @@ def _connection_error_category(
             return "timeout"
         case ConnectionError():
             return "peer_closed"
+        case OSError(errno=disconnect_errno) if disconnect_errno in (
+            _CLIENT_DISCONNECT_ERRNOS
+        ):
+            # ENOTCONN and ECONNABORTED are not ConnectionError subclasses, but
+            # they still mean the client has gone away, matching the reply
+            # handler's own disconnect test.
+            return "peer_closed"
         case _:
             return "transport_error"
 
@@ -266,8 +273,9 @@ class IPCServer(_BaseIPCServer[socketserver.BaseServer]):
     The request read has a fixed 8 MiB size limit and at most 64 clients are
     served at once; a 65th connection is closed without a response frame.
     ``stop()`` shuts the accept loop down by poll interval rather than with a
-    hard total bound, so a worker that outlives its own budget is joined for up
-    to *timeout* seconds and then abandoned.
+    hard total bound. It joins the serving thread for up to *timeout* seconds
+    and then abandons it; request threads are daemon threads that nothing joins,
+    so an in-flight request may still run after ``stop()`` returns.
 
     Examples
     --------

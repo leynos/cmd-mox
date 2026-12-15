@@ -211,9 +211,10 @@ class _NamedPipeState:
 
     A budget that runs out while the request is being dispatched does not undo
     the handler: its side effects are committed, the reply is withheld, and the
-    worker records a terminal ``Timeout`` event. A client that retries such a
-    request repeats those side effects, so handlers should stay idempotent or
-    finish well inside ``outer.timeout``.
+    connection reports a ``response_dropped`` event with category ``timeout``
+    while the worker completes. A client that retries such a request repeats
+    those side effects, so handlers should stay idempotent or finish well inside
+    ``outer.timeout``.
 
     Cancellation design
     -------------------

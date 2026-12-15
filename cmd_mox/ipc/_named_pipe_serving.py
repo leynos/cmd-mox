@@ -40,7 +40,10 @@ from .windows import ERROR_BROKEN_PIPE, ERROR_NO_DATA, PipeMessageTooLargeError
 if typ.TYPE_CHECKING:
     from .named_pipe import _NamedPipeState
 
-logger = logging.getLogger(__name__)
+# The records describe cmd_mox.ipc.named_pipe behaviour, so they use that
+# module's logger name. A literal avoids importing the transport, which would
+# create a cycle.
+logger = logging.getLogger("cmd_mox.ipc.named_pipe")
 
 
 class ServingStage(typ.NamedTuple):

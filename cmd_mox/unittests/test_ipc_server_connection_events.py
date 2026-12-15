@@ -355,6 +355,27 @@ def test_ipc_handler_records_receive_connection_drop() -> None:
     ), "Receive-side connection reset did not emit a bounded event"
 
 
+@pytest.mark.parametrize(
+    ("error", "expected_category"),
+    [
+        pytest.param(
+            OSError(errno.ENOTCONN, "gone"), "peer_closed", id="not-connected"
+        ),
+        pytest.param(
+            OSError(errno.ECONNABORTED, "aborted"), "peer_closed", id="conn-aborted"
+        ),
+        pytest.param(OSError(errno.EBADF, "bad fd"), "transport_error", id="bad-fd"),
+    ],
+)
+def test_connection_error_category_agrees_with_the_disconnect_errnos(
+    error: OSError, expected_category: str
+) -> None:
+    """A client-disconnect errno is a peer close; other errnos stay transport errors."""
+    assert _ipc_server._connection_error_category(error) == expected_category, (
+        f"{error.errno} should map to {expected_category}"
+    )
+
+
 def _fail_size_read(received: int, limit: int) -> cabc.Callable[[], bytes]:
     """Build a read that raises the payload-free size error."""
 

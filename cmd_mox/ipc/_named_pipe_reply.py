@@ -64,8 +64,9 @@ class ReplyDelivery:
     -----
     Confirmation is bounded by the connection budget. A client that keeps the
     pipe open past the deadline has its probe read cancelled and drained, and
-    delivery raises :class:`TimeoutError`, which the worker records as a
-    terminal ``Timeout`` event. ``deliver`` returns ``False`` only when the
+    delivery raises :class:`TimeoutError`, which the connection reports as a
+    ``response_dropped`` event with category ``timeout``; the worker then
+    completes. ``deliver`` returns ``False`` only when the
     client sends more data instead of closing, leaving the reply unconfirmed.
     """
 

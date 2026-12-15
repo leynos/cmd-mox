@@ -174,7 +174,9 @@ def test_peer_close_detection_maps_every_error_code(
     winerror: int | None, *, expected: bool
 ) -> None:
     """Only the two disconnect codes count as the peer closing the pipe."""
-    assert named_pipe.serving.is_peer_close(FakeWinError(winerror)) is expected
+    assert named_pipe.serving.is_peer_close(FakeWinError(winerror)) is expected, (
+        f"winerror {winerror} should map to peer_close={expected}"
+    )
 
 
 def test_try_connect_pipe_awaits_a_pending_connection(
