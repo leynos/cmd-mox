@@ -72,7 +72,7 @@ def _calculate_retry_delay(attempt: int, backoff: float, jitter: float) -> float
     backoff:
         Base delay between attempts in seconds.
     jitter:
-        Fractional randomisation of the delay, from ``0.0`` to ``1.0``.
+        Fractional randomization of the delay, from ``0.0`` to ``1.0``.
 
     Returns
     -------

@@ -181,11 +181,13 @@ class _ServerLifecycle[BackendT](abc.ABC):
 
 @dc.dataclass(slots=True)
 class IPCHandlers:
-    """Optional callbacks that customise an IPC server's request handling.
+    """Optional callbacks that customize an IPC server's request handling.
 
     Both callbacks are optional. With neither set, an invocation is answered
-    with its command name and a passthrough result with no handler raises, so a
-    bare server is still usable for smoke tests.
+    with its command name, and a passthrough result with no handler configured
+    raises ``RuntimeError`` inside the dispatcher, which the server then reports
+    as a handler error. A bare server is therefore usable for invocation-only
+    smoke tests.
 
     Parameters
     ----------

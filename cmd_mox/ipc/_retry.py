@@ -43,7 +43,7 @@ class RetryConfig:
         waits ``backoff * (n + 1)`` before jitter is applied, and never less
         than :data:`_MIN_RETRY_SLEEP`. Must be finite and non-negative.
     jitter:
-        Fractional randomisation of each delay, in the inclusive range from
+        Fractional randomization of each delay, in the inclusive range from
         ``0.0`` (no jitter) to ``1.0`` (up to twice the base delay). Must be
         finite.
 
@@ -144,7 +144,7 @@ def _calculate_retry_delay(
     backoff:
         Base delay between attempts in seconds.
     jitter:
-        Fractional randomisation of the delay, from ``0.0`` (none) to ``1.0``
+        Fractional randomization of the delay, from ``0.0`` (none) to ``1.0``
         (up to twice the base).
     uniform:
         Jitter source taking an inclusive ``(low, high)`` range. Injected so a

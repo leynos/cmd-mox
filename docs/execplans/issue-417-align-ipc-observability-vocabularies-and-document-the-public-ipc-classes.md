@@ -142,6 +142,22 @@ for production.
 - [x] (2026-12-14) Draft PR
       [#531](https://github.com/leynos/cmd-mox/pull/531) opened with the issue and
       Lody session references; the session link is posted on issue #417.
+- [x] (2026-12-15) CodeRabbit's first completed review returned seven findings,
+      all verified against the code and actioned. The material one was a real
+      defect: `capture_events`/`capture_ipc_events` removed their buffer with
+      `list.remove`, which matches by equality, so a nested capture whose buffer
+      was empty-and-equal could unregister its parent's buffer; `_remove_by_identity`
+      now matches on `is`, with a regression test. The others: two words
+      spelled with -ise corrected to Oxford -ize (the callback-customize and
+      delay-randomization docstrings); the `IPCHandlers`
+      docstring now says an unhandled passthrough raises `RuntimeError` in the
+      dispatcher; `serve_one_request` now emits its one terminal worker event even
+      when a `BaseException` (such as `SystemExit`) bypasses the stage reporting,
+      with a mutation-checked test; the connection-vocabulary tests dropped their
+      unneeded `requires_unix_sockets` marker; the disconnect-code test now
+      asserts the real `ScriptedWrite(error=...)` path reports
+      `response_dropped`/`peer_closed`; and the migration guide's impact table
+      gained the observability row.
 - [ ] CodeRabbit reviews cleared at each milestone. The shared org review
       allowance has been exhausted across every attempt; `comenq list` shows a
       backlog of other repositories' requests waiting up to two hours, so the

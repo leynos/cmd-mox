@@ -363,6 +363,21 @@ class StdinCaptureEvent:
 type ObservabilityEvent = IPCEvent | StdinCaptureEvent
 
 
+def _remove_by_identity(
+    buffers: list[list[ObservabilityEvent]], target: list[ObservabilityEvent]
+) -> None:
+    """Remove *target* from *buffers* by object identity, not equality.
+
+    ``list.remove`` matches by ``==``, so two empty capture buffers would be
+    indistinguishable and the wrong registration could be removed. Matching on
+    ``is`` keeps each context's cleanup bound to the buffer it registered.
+    """
+    for index, candidate in enumerate(buffers):
+        if candidate is target:
+            del buffers[index]
+            return
+
+
 _LOCK: typ.Final[threading.Lock] = threading.Lock()
 _COUNTERS: typ.Final[collections.Counter[EventKey]] = collections.Counter()
 # One registry per event kind, so an IPC-only capture cannot see a capture
@@ -487,7 +502,7 @@ def capture_events() -> cabc.Iterator[list[ObservabilityEvent]]:
     finally:
         with _LOCK:
             for buffers in _CAPTURES.values():
-                buffers.remove(buffer)
+                _remove_by_identity(buffers, buffer)
 
 
 @contextlib.contextmanager
@@ -512,7 +527,7 @@ def capture_ipc_events() -> cabc.Iterator[list[IPCEvent]]:
         yield buffer
     finally:
         with _LOCK:
-            _CAPTURES[IPCEvent].remove(targeted)
+            _remove_by_identity(_CAPTURES[IPCEvent], targeted)
 
 
 def elapsed_ms(started: float) -> float:

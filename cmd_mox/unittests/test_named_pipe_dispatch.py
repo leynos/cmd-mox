@@ -357,6 +357,33 @@ def test_cancelled_read_distinguishes_timeout_from_shutdown(
     assert stopped.error_category == "ServerStopped", "wrong shutdown category"
 
 
+def test_a_base_exception_still_emits_one_terminal_worker_event(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A handler raising a BaseException still produces exactly one terminal event."""
+    patch_win32()
+    state = build_state()
+
+    def read(*_args: object) -> bytes:
+        """Simulate a handler that raises a non-``Exception`` control signal.
+
+        Raises
+        ------
+        SystemExit
+            Always, as a ``BaseException`` the pipeline does not convert.
+        """
+        raise SystemExit(1)
+
+    monkeypatch.setattr(state, "_read_request", read)
+
+    with _observability.capture_ipc_events() as events, pytest.raises(SystemExit):
+        state._serve_one_request(object(), time.perf_counter())
+
+    [completed] = _worker_events(events, "completed")
+    assert completed.error_category is None, "the worker reported a connection fate"
+
+
 def test_serve_one_request_shares_one_deadline_with_dispatch(
     patch_win32: PatchWin32, monkeypatch: pytest.MonkeyPatch
 ) -> None:

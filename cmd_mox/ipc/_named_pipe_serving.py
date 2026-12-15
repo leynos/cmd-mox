@@ -117,7 +117,17 @@ def serve_one_request(state: _NamedPipeState, handle: object, started: float) ->
     reply is withheld and the connection reports a dropped reply.
     """
     stage = ServingStage(handle, state.connection_deadline(), started)
-    emit_worker_event(terminal_worker_event(stage, _run_stages(state, stage)))
+    try:
+        result = _run_stages(state, stage)
+    except BaseException:
+        # A BaseException from the pipeline (for example a handler raising
+        # SystemExit) bypasses the stage reporting, but the worker still owes
+        # exactly one terminal event before it unwinds.
+        emit_worker_event(
+            terminal_worker_event(stage, StageResult("connection_failed"))
+        )
+        raise
+    emit_worker_event(terminal_worker_event(stage, result))
 
 
 def _run_stages(state: _NamedPipeState, stage: ServingStage) -> StageResult:

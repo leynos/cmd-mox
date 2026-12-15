@@ -41,7 +41,6 @@ if typ.TYPE_CHECKING:
 
     from syrupy.assertion import SnapshotAssertion
 
-pytestmark = [pytest.mark.requires_unix_sockets]
 
 #: How each transport reports one connection boundary failure.
 type _Boundary = typ.Literal["timeout", "peer_close", "dropped_reply"]

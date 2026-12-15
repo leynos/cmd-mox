@@ -50,14 +50,6 @@ from cmd_mox.unittests.test_ipc_deadline import _FakeClock
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-#: Worker outcome each client-disconnect code ends with. A disconnect is a
-#: connection fate (a peer close), not a worker failure, so the worker completes
-#: without a category.
-_DISCONNECT_WORKER_CATEGORY = {
-    ERROR_BROKEN_PIPE: None,
-    ERROR_NO_DATA: None,
-}
-
 
 def _answer_with(monkeypatch: pytest.MonkeyPatch, response: bytes | None) -> None:
     """Make the request pipeline answer with *response* bytes."""
@@ -445,7 +437,12 @@ def test_reply_write_disconnect_codes_stay_quiet(
     with _observability.capture_ipc_events() as events:
         _run_worker(state, object())
 
-    _assert_single_completion(events, _DISCONNECT_WORKER_CATEGORY[winerror])
+    _assert_single_completion(events, None)
+    [connection] = _connection_events(events)
+    assert (connection.outcome, connection.error_category) == (
+        "response_dropped",
+        "peer_closed",
+    ), "the real overlapped write path did not report a peer close"
     _assert_no_error_log(caplog)
 
 

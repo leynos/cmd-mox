@@ -373,6 +373,24 @@ def test_capture_events_collects_emissions() -> None:
     assert len(events) == 1, "Only in-context emissions are captured"
 
 
+def test_nested_captures_unregister_by_identity() -> None:
+    """A nested capture must not unregister its parent's equal-but-distinct buffer."""
+    with _observability.capture_events() as outer:
+        with _observability.capture_ipc_events():
+            _observability.emit(
+                _observability.IPCEvent(operation="ipc.test", outcome="a")
+            )
+        # The outer context must still be registered after the inner exits.
+        _observability.emit(_observability.IPCEvent(operation="ipc.test", outcome="b"))
+
+    assert [event.outcome for event in outer] == ["a", "b"], (
+        "the inner capture unregistered the outer buffer"
+    )
+    assert all(not buffers for buffers in _observability._CAPTURES.values()), (
+        "a capture registration leaked after both contexts exited"
+    )
+
+
 def test_connect_retry_events_carry_correlation_and_category(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
