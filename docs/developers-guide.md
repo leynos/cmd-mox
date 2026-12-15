@@ -1707,11 +1707,11 @@ still runs to completion before the reply is withheld.
 
 On the named-pipe server, one per-connection deadline from `outer.timeout`
 bounds both the request read and reply delivery, so a slow reader cannot renew
-its budget mid-exchange. The shutdown event is the other way out of the wait, so
-a client that has stopped reading cannot block shutdown forever: `_stop_backend`
-joins the clients with `join_clients(self.timeout)`, and each worker cancels and
-drains its pending write before it releases the slot. The drain is itself
-bounded (see below), so the join returns within that timeout.
+its budget mid-exchange. The shutdown event is the other way out of the wait,
+so a client that has stopped reading cannot block shutdown forever:
+`_stop_backend` joins the clients with `join_clients(self.timeout)`, and each
+worker cancels and drains its pending write before it releases the slot. The
+drain is itself bounded (see below), so the join returns within that timeout.
 
 Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
 from the connection handler: `_NamedPipeState._deliver_reply` builds a
@@ -2047,8 +2047,7 @@ operation with `cancel_io` and drains it before the buffer is released. The
 drain is bounded: it polls `poll_overlapped_result` (a non-blocking
 `GetOverlappedResult`) for a short grace, because Win32 does not guarantee that
 a cancellation completes the operation, so an uncancellable operation cannot
-block the caller or delay the handle release. The event is closed on every
-path.
+block the caller or delay the handle release. The event is closed on every path.
 `read_overlapped_chunk` and `write_overlapped_message` build the request read,
 reply write, reply probe read, and client write on top of it, and
 `write_overlapped_message` checks that the completed write transferred the
