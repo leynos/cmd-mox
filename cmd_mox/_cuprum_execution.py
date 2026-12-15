@@ -36,11 +36,16 @@ import subprocess
 import time
 import typing as typ
 
-if typ.TYPE_CHECKING:
+if typ.TYPE_CHECKING:  # pragma: no cover - annotation-only imports
     import collections.abc as cabc
     import types
     from pathlib import Path
 
+    from cuprum import ProcessGroupPolicy as CuprumGroupPolicy
+    from cuprum import Program as CuprumProgram
+    from cuprum import ProgramCatalogue as CuprumCatalogue
+    from cuprum import StdinInput as CuprumStdin
+    from cuprum.context import EnvMode as CuprumEnvMode
     from cuprum.sh import ExecutionContext as CuprumContext
     from cuprum.sh import SafeCmd
 
@@ -124,12 +129,12 @@ class _CuprumApi(typ.NamedTuple):
     execution therefore cannot disagree about whether Cuprum is usable.
     """
 
-    stdin_input: typ.Any
-    execution_context: typ.Any
-    process_group_policy: typ.Any
-    env_mode: typ.Any
-    program: typ.Any
-    catalogue: typ.Any
+    stdin_input: type[CuprumStdin]
+    execution_context: type[CuprumContext]
+    process_group_policy: type[CuprumGroupPolicy]
+    env_mode: type[CuprumEnvMode]
+    program: cabc.Callable[[str], CuprumProgram]
+    catalogue: type[CuprumCatalogue]
     sh: types.ModuleType
 
 

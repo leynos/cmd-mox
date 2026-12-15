@@ -489,6 +489,9 @@ reason = "Two named port operations that differ only in the GetOverlappedResult 
 [[tool.duplication_gate.allow]]
 unit = "cmd_mox/ipc/_win32_named_pipe_backend.py"
 reason = "One line repeats twice in this module: return self._overlapped_result(handle, overlapped, wait=...). It is the body of the two port operations get_overlapped_result and poll_overlapped_result, which differ only by the wait flag and are kept as distinct methods (see their registered exception). The single shared line is a delegation, not behaviour. nose reports the fragment unnamed, so the key is path-only and also covers any future single-line repetition wholly inside this module."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/_cuprum_execution.py", "cmd_mox/test_doubles.py", "cmd_mox/_controller_verification.py"]
+reason = "Each module declares its own typing-only import preamble; the shared shape is `if TYPE_CHECKING:` plus standard-library annotation imports, which cannot be extracted into a helper without a shared module for type aliases that no runtime code imports. The names differ per module and nothing behavioural is duplicated."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"
