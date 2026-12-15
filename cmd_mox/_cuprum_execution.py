@@ -13,7 +13,8 @@ so a shim launched from a checkout can run under a system interpreter that
 cannot import the virtual environment's Cuprum. The mocked-call path is
 unaffected (it never imports Cuprum), but the passthrough path must still run
 the real command: the shim's contract is that it starts under a system Python
-outside the virtual environment. When Cuprum is not importable,
+outside the virtual environment. When Cuprum is not importable — or is only
+partially installed, so some of the symbols a launch needs are missing —
 :func:`run_command` therefore falls back to an equivalent
 :func:`subprocess.run` launch rather than failing. The fallback reproduces the
 same text capture, environment, deadline and newline contract, so callers

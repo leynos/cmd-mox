@@ -1292,12 +1292,18 @@ Implementation constraints for anyone editing this path:
 - **The Cuprum import is excluded from the IPC budget.** The shim warms Cuprum
   on the passthrough branch and extends its anchored deadline by the import
   duration, so a tight `CMOX_IPC_TIMEOUT` can still report the child's result.
-- **A system Python without Cuprum still runs the command.** When Cuprum is not
-  importable, `run_command` falls back to an equivalent `subprocess.run`
-  launch, preserving the issue's "shim starts under a system Python" invariant.
-  Both paths apply universal-newline translation to stdout/stderr and the
-  platform line separator to stdin; a differential test proves the two paths
-  return an equal outcome.
+- **A system Python without Cuprum still runs the command.** `_load_cuprum` is
+  the module's single import boundary: it imports every symbol a launch needs
+  (`ExecutionContext`, `ProcessGroupPolicy`, `Program`, `ProgramCatalogue`,
+  `StdinInput`, `sh`, and `EnvMode`) together and returns them, or `None`. When
+  it returns `None` — Cuprum missing, a broken native extension, or a _partial_
+  install that provides some symbols but not others — `run_command` falls back
+  to an equivalent `subprocess.run` launch, preserving the issue's "shim starts
+  under a system Python" invariant. Selection and execution both use the one
+  result, so a launch cannot re-import Cuprum behind the selected label. Both
+  paths apply universal-newline translation to stdout/stderr and the platform
+  line separator to stdin; a differential test proves the two paths return an
+  equal outcome, and a partial-install test pins the fallback.
 - **The response contract lives in `execute_command`.** Cuprum raises builtin
   `FileNotFoundError` and `PermissionError`, and its `TimeoutExpired` subclasses
   `TimeoutError`; the fallback raises `subprocess.TimeoutExpired`, which is
