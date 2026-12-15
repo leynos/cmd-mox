@@ -16,10 +16,19 @@ imported response-policy names through `cmd_mox.response_strategy`.
 
 CmdMox 0.3.0 also adds features that need no migration: record and replay
 fixtures, fail-fast mode for mismatched mock calls, verification that survives
-a bounded journal, and an exported `ExpectationConfigurationError`. The
+a bounded journal, an exported `ExpectationConfigurationError`, and a
+passthrough path backed by [Cuprum](https://github.com/leynos/cuprum). The
 [user's guide](users-guide.md) covers them, and the
 [changelog](../CHANGELOG.md) lists every change with links to the pull requests
 behind it.
+
+Cuprum is a new runtime dependency, pinned at `cuprum==0.2.0b3`, so a fresh
+install and an updated lock file both gain it. No code changes: a real
+passthrough call pays Cuprum's import cost once in the short-lived shim, and a
+shim running under an interpreter that cannot import Cuprum falls back to an
+equivalent standard-library launch, so passthrough keeps working. The
+[passthrough section](users-guide.md#run-the-real-command-with-passthrough) of
+the user's guide describes both.
 
 CmdMox 0.3.0 is currently in beta. Installers skip pre-releases unless asked,
 so request it explicitly with `python -m pip install "cmd-mox>=0.3.0b1"` or
@@ -328,8 +337,11 @@ def test_input_is_closed(cmd_mox):
 The timeout is now one budget that a shim fixes when it starts, on every
 platform: input capture, the exchange with the test process, and reporting a
 passthrough result all spend from it, and a passthrough command's running time
-is charged to it too. On Windows a cancelled read or exchange may take up to
-about a second longer to clean up.
+is charged to it too. The one exception is the cost of importing Cuprum on the
+passthrough path: the shim imports it before running the command and extends
+its budget by the import duration, so a slow import does not consume the time
+left to report the result. On Windows a cancelled read or exchange may take up
+to about a second longer to clean up.
 [Environment variables](users-guide.md#environment-variables) has the full
 description.
 
@@ -745,6 +757,10 @@ These stay exactly as they were in 0.2:
 - The public names exported from `cmd_mox`, apart from the removed
   `StubCommand`, `MockCommand`, and `SpyCommand` aliases and the deprecated
   `create_shim_symlinks` alias.
+- Passthrough behaviour. It now runs through the pinned `cuprum==0.2.0b3`
+  dependency, so installers and lock files gain it, but no test code changes:
+  the result codes, text capture and fallback are described in the
+  [passthrough section](users-guide.md#run-the-real-command-with-passthrough).
 
 ## Migration checklist
 

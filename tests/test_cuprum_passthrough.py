@@ -193,18 +193,25 @@ def test_real_passthrough_reports_with_a_slow_failing_import(
     assert spy.call_count == 2, "the fallback results were not reported"
 
 
-def test_overlapping_passthrough_calls_keep_independent_deadlines(
+def test_overlapping_passthrough_calls_use_their_own_ipc_budgets(
     cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Overlapping real passthrough calls carry distinct, independent budgets.
+    """Overlapping real passthrough calls each honour their own IPC budget.
 
     Two shims start on a shared barrier with different ``CMOX_IPC_TIMEOUT``
-    values and a child that sleeps past the whole overlap window. Both must
-    succeed and be recorded: each shim used its own IPC deadline, so the tight
-    shim's budget was neither shared with nor starved by the other. The child
-    execution timeout is a fixed 30 s (not per-call), so a real child that
-    outright times out while its peer succeeds is covered at the coordinator
-    level with injected clocks rather than by a 30 s wall-clock wait here.
+    values and a child that sleeps for part of the overlap window. Both must
+    succeed and be recorded, which shows the tight shim's smaller budget did
+    not starve its peer: each shim is a separate process that fixes its own
+    deadline, so a shared deadline is not even constructible here — modifying
+    one shim's budget cannot fail this test. What it proves is that a tight
+    budget and a loose one run concurrently without interfering. The claim that
+    one request's deadline is the original remainder, not a fresh budget, is
+    proved with an injected clock in
+    ``test_execute_invocation_shares_deadline_with_passthrough`` (see
+    ``cmd_mox/unittests/test_shim_dispatch_deadline.py``). The child execution
+    timeout is a fixed 30 s, not per call, so a real child that outright times
+    out while its peer succeeds is likewise covered there rather than by a 30 s
+    wall-clock wait here.
     """
     import threading
 

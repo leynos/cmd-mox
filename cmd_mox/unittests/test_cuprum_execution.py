@@ -36,14 +36,25 @@ _PATH = {"PATH": os.environ.get("PATH", "")}
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+_LAUNCH_PATHS = [
+    pytest.param(True, id="cuprum"),
+    pytest.param(False, id="fallback"),
+]
+
+
 def _run(
     code: str,
     *,
     stdin: str = "",
     env: dict[str, str] | None = None,
     timeout: float = 30,
+    cuprum_available: bool = True,
 ) -> CommandOutcome:
     """Run *code* through the launcher in a fresh Python child.
+
+    ``cuprum_available`` selects the launch path explicitly, the same flag the
+    shim threads from :func:`warm`, so a test can exercise the standard-library
+    fallback without patching module state.
 
     Returns
     -------
@@ -57,6 +68,7 @@ def _run(
             stdin=stdin,
             env=env or _PATH,
             timeout=timeout,
+            cuprum_available=cuprum_available,
         )
     )
 
@@ -128,20 +140,24 @@ def test_run_command_captures_stdout_and_exit_code() -> None:
     assert outcome.stderr == "err\n"
 
 
-def test_run_command_supplies_stdin() -> None:
-    """The supplied stdin reaches the child unchanged."""
+@pytest.mark.parametrize("cuprum_available", _LAUNCH_PATHS)
+def test_run_command_supplies_stdin(*, cuprum_available: bool) -> None:
+    """The supplied stdin reaches the child unchanged, on either launch path."""
     outcome = _run(
-        "import sys; sys.stdout.write(sys.stdin.read().upper())", stdin="mixed Case"
+        "import sys; sys.stdout.write(sys.stdin.read().upper())",
+        stdin="mixed Case",
+        cuprum_available=cuprum_available,
     )
 
-    assert outcome.stdout == "MIXED CASE"
+    assert outcome.stdout == "MIXED CASE", "the child did not receive its stdin"
 
 
-def test_run_command_preserves_nonzero_exit() -> None:
-    """A non-zero child exit is returned, not raised."""
-    outcome = _run("import sys; sys.exit(7)")
+@pytest.mark.parametrize("cuprum_available", _LAUNCH_PATHS)
+def test_run_command_preserves_nonzero_exit(*, cuprum_available: bool) -> None:
+    """A non-zero child exit is returned, not raised, on either launch path."""
+    outcome = _run("import sys; sys.exit(7)", cuprum_available=cuprum_available)
 
-    assert outcome.exit_code == 7
+    assert outcome.exit_code == 7, "the exit status was not preserved"
 
 
 def test_run_command_translates_newlines_like_text_mode() -> None:
@@ -311,18 +327,23 @@ def test_fallback_records_one_event_without_logging() -> None:
     assert records == [], "the fallback must not emit a logging record"
 
 
-def test_run_command_applies_exact_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The child sees exactly the supplied environment, with nothing inherited.
+@pytest.mark.parametrize("cuprum_available", _LAUNCH_PATHS)
+def test_run_command_applies_exact_environment(
+    monkeypatch: pytest.MonkeyPatch, *, cuprum_available: bool
+) -> None:
+    """The child sees exactly the supplied environment, nothing inherited.
 
     A sentinel set in the *parent* process must not leak into the child, which
-    is what distinguishes ``EnvMode.REPLACE`` from ``OVERLAY``: under OVERLAY
-    the parent environment would be inherited and the sentinel would appear.
+    is what distinguishes ``EnvMode.REPLACE`` from ``OVERLAY`` on the Cuprum
+    path and what pins ``env=`` rather than inheritance on the fallback path:
+    either way the parent environment must be absent.
     """
     monkeypatch.setenv("CMOX_TEST_SENTINEL", "leaked")
     outcome = _run(
         "import os; print(os.getenv('ONLY_THIS'), os.getenv('PATH'), "
         "os.getenv('CMOX_TEST_SENTINEL'))",
         env={"ONLY_THIS": "yes", "PATH": "/usr/bin"},
+        cuprum_available=cuprum_available,
     )
 
     assert outcome.stdout == "yes /usr/bin None\n", (
