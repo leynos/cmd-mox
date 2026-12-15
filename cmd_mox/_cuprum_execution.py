@@ -31,12 +31,9 @@ from __future__ import annotations
 
 import dataclasses as dc
 import locale
-import logging
 import os
 import subprocess
 import typing as typ
-
-logger = logging.getLogger(__name__)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -280,21 +277,25 @@ def warm() -> ImportOutcome:
 def _fallback(request: LaunchRequest) -> CommandOutcome:
     """Record that the standard-library fallback ran, then run it.
 
-    Emits one bounded ``INFO`` record so an operator who configured logging can
-    see that passthrough used the fallback. It is deliberately ``INFO``, not
-    ``WARNING``: a shim process installs no logging handler, so Python's
-    ``lastResort`` handler would print a ``WARNING`` to stderr and corrupt the
-    real command's captured stderr, breaking the output-equivalence contract.
-    ``INFO`` stays below ``lastResort``'s level and never reaches the child's
-    streams. The record names neither the command nor its arguments.
+    Records one bounded event in the in-process observability registry via
+    ``_observability.record``, which touches only the counter and any active
+    capture buffer. It deliberately does not log: a shim runs inside the
+    launched command's process, and a logging handler the interpreter
+    configured (for example through ``sitecustomize``) could route a record to
+    stderr and corrupt the command's captured output. The event names neither
+    the command nor its arguments, so it cannot leak them.
 
     Returns
     -------
     CommandOutcome
         The fallback launch's captured outcome.
     """
-    logger.info(
-        "cuprum unavailable; running passthrough command via standard-library fallback"
+    from cmd_mox.ipc import _observability
+
+    _observability.record(
+        _observability.IPCEvent(
+            operation="ipc.passthrough.fallback", outcome="fallback"
+        )
     )
     return _run_without_cuprum(request)
 

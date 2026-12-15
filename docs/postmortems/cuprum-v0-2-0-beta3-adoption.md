@@ -386,21 +386,25 @@ structure, so the shim's exit-code contract is visibly in one place.
 Counting production Python only, excluding the vendored guides, the lockfile
 and tests:
 
-- **Added:** `cmd_mox/_cuprum_execution.py`, 324 lines (it grew from ~155 when
+- **Added:** `cmd_mox/_cuprum_execution.py`, 338 lines (it grew from ~155 when
   the system-Python fallback, the stdin newline translation, the import-cost
   deadline helper, and the fallback observability were added in review).
-- **Changed:** `cmd_mox/command_runner.py`, +38/−90 lines. The three dead
+- **Changed:** `cmd_mox/command_runner.py`, +121/−119 lines. The three dead
   `CommandRunner` methods (`run`, `_prepare_environment`, `_execute_command`)
   were deleted; the Skylos tier flagged them once `execute_command` stopped
   calling `_execute_command`, and issue #419 proposes the same removal
   independently. The direct `subprocess` import stays, because
-  `execute_command` catches `subprocess.TimeoutExpired` for the fallback path.
-- **Changed:** `cmd_mox/shim.py`, +10 lines. The passthrough branch warms
-  Cuprum and extends its anchored deadline by the import duration, so the
-  import cost is not charged to the caller's IPC budget.
-- **Net production delta:** **+282** lines (+324 adapter, −52
-  `command_runner.py`, +10 `shim.py`), most of it the documented adapter, its
-  fallback, and its type-checking imports.
+  `execute_command` catches `subprocess.TimeoutExpired` for the fallback path,
+  and the launch-failure translation moved into `_translate_launch_failure`.
+- **Changed:** `cmd_mox/shim.py`, +29/−3 lines. The passthrough branch warms
+  Cuprum, extends its anchored deadline by the import duration, and threads the
+  launch-backend availability into `execute_command`.
+- **Net production delta:** **+366** lines across the three Cuprum-specific
+  files (+338 adapter, +2 `command_runner.py`, +26 `shim.py`), most of it the
+  documented adapter, its fallback, and its type-checking imports. A small
+  helper (`_observability.record`, a stream-safe counterpart to `emit`) was
+  added to `cmd_mox/ipc/_observability.py` so the fallback can be recorded
+  without a logger that could reach the child's streams.
 
 Dependencies and mechanisms:
 

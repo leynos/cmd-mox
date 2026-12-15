@@ -87,8 +87,13 @@ def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
     This is the equivalence invariant the module documents: a caller cannot
     tell which launch path ran. Both paths run the same real child on the same
     input, and their ``CommandOutcome`` must match in stdout, stderr and exit
-    code.
+    code. The Cuprum call is also proved to have taken the Cuprum path: only
+    the fallback call records the ``fallback`` event, so a Cuprum call that
+    silently fell back (for example because importing ``StdinInput`` failed)
+    would fail this test.
     """
+    from cmd_mox.ipc import _observability
+
     base = LaunchRequest(
         executable=Path(sys.executable),
         arguments=["-c", code],
@@ -97,8 +102,17 @@ def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
         timeout=30,
     )
 
-    via_cuprum = run_command(dc.replace(base, cuprum_available=True))
-    via_fallback = run_command(dc.replace(base, cuprum_available=False))
+    with _observability.capture_events() as cuprum_events:
+        via_cuprum = run_command(dc.replace(base, cuprum_available=True))
+    assert not any(
+        getattr(event, "outcome", None) == "fallback" for event in cuprum_events
+    ), "the Cuprum call fell back; the differential comparison is invalid"
+
+    with _observability.capture_events() as fallback_events:
+        via_fallback = run_command(dc.replace(base, cuprum_available=False))
+    assert any(
+        getattr(event, "outcome", None) == "fallback" for event in fallback_events
+    ), "the fallback call did not record its fallback event"
 
     assert via_cuprum == via_fallback, (
         f"the launch paths disagree for {code!r}: {via_cuprum} != {via_fallback}"
@@ -251,37 +265,50 @@ def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> No
     assert result.stdout == "fallback", "the fallback did not run the child"
 
 
-def test_fallback_emits_one_bounded_info_record(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Taking the fallback leaves one bounded INFO record, never on stderr.
+def test_fallback_records_one_event_without_logging() -> None:
+    """Taking the fallback records one event and writes nothing to logging.
 
-    The record is INFO, not WARNING, precisely so it cannot reach the child's
-    streams through Python's ``lastResort`` handler. The assertion on the level
-    is therefore part of the contract, not incidental.
+    The event goes to the in-process observability registry, never through a
+    logger: a shim runs in the launched command's process, so a configured
+    handler could route a log record to stderr and corrupt the command's
+    output. This asserts both that the event is recorded and that no logging
+    record is emitted.
     """
+    import logging
+
     from cmd_mox import _cuprum_execution
+    from cmd_mox.ipc import _observability
 
-    del monkeypatch  # no state to patch: availability is now an explicit argument
-    caplog.set_level("INFO", logger=_cuprum_execution.__name__)
+    records: list[logging.LogRecord] = []
 
-    _cuprum_execution.run_command(
-        LaunchRequest(
-            executable=Path(sys.executable),
-            arguments=["-c", "import sys; sys.stdout.write('ok')"],
-            stdin="",
-            env=_PATH,
-            timeout=30,
-            cuprum_available=False,
-        )
-    )
+    class _Capture(logging.Handler):
+        """Collect every record routed through the root logger."""
 
-    records = [r for r in caplog.records if r.name == _cuprum_execution.__name__]
-    assert len(records) == 1, "the fallback did not log exactly one record"
-    assert records[0].levelname == "INFO", (
-        "the fallback must log at INFO so it cannot reach stderr"
-    )
-    assert "fallback" in records[0].getMessage(), "the fallback record is unclear"
+        def emit(self, record: logging.LogRecord) -> None:
+            """Store one log record for later assertion."""
+            records.append(record)
+
+    handler = _Capture()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        with _observability.capture_events() as events:
+            _cuprum_execution.run_command(
+                LaunchRequest(
+                    executable=Path(sys.executable),
+                    arguments=["-c", "import sys; sys.stdout.write('ok')"],
+                    stdin="",
+                    env=_PATH,
+                    timeout=30,
+                    cuprum_available=False,
+                )
+            )
+    finally:
+        root.removeHandler(handler)
+
+    fallback_events = [e for e in events if getattr(e, "outcome", None) == "fallback"]
+    assert len(fallback_events) == 1, "the fallback did not record exactly one event"
+    assert records == [], "the fallback must not emit a logging record"
 
 
 def test_run_command_applies_exact_environment(monkeypatch: pytest.MonkeyPatch) -> None:
