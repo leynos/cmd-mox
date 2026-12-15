@@ -208,10 +208,12 @@ def test_overlapping_passthrough_calls_use_their_own_ipc_budgets(
     one request's deadline is the original remainder, not a fresh budget, is
     proved with an injected clock in
     ``test_execute_invocation_shares_deadline_with_passthrough`` (see
-    ``cmd_mox/unittests/test_shim_dispatch_deadline.py``). The child execution
-    timeout is a fixed 30 s, not per call, so a real child that outright times
-    out while its peer succeeds is likewise covered there rather than by a 30 s
-    wall-clock wait here.
+    ``cmd_mox/unittests/test_shim_dispatch_deadline.py``); that test uses a
+    single invocation, so it does not cover one call timing out while a peer
+    succeeds. Neither test does, and this one cannot: the child execution
+    timeout is a fixed 30 s, so exercising it would mean a 30 s wall-clock
+    wait. That peer-asymmetry case is therefore not covered by a test on this
+    path, rather than covered elsewhere.
     """
     import threading
 

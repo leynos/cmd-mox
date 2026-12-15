@@ -301,6 +301,59 @@ def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> No
     assert result.stdout == "fallback", "the fallback did not run the child"
 
 
+def test_partial_cuprum_install_falls_back_instead_of_raising(
+    tmp_path: Path,
+) -> None:
+    """A partially installed Cuprum runs the fallback rather than raising.
+
+    The regression this guards: an earlier selector probed ``cuprum.sh``,
+    which imported successfully, while the launch then imported
+    ``StdinInput`` from the package top level and failed, so a partial
+    installation surfaced as exit 126 instead of running the fallback. The
+    shim here is a ``cuprum`` package whose ``__init__`` imports cleanly and
+    whose ``sh`` submodule is present, but whose top level never defines
+    ``StdinInput``: ``import cuprum.sh`` succeeds while
+    ``from cuprum import StdinInput`` raises. Selection must treat that as
+    "Cuprum unusable" and run the standard-library launch.
+    """
+    shadow = tmp_path / "shadow"
+    package = shadow / "cuprum"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text(
+        "# Partial install: provides sh but not the top-level launch symbols.\n"
+    )
+    (package / "sh.py").write_text("VALUE = 1\n")
+    script = tmp_path / "probe.py"
+    template = (
+        "import sys\n"
+        "sys.path.insert(0, SHADOW)\n"
+        "from pathlib import Path\n"
+        "from cmd_mox._cuprum_execution import LaunchRequest, run_command\n"
+        "out = run_command(LaunchRequest(executable=Path(PYEXE), "
+        "arguments=['-c', 'import sys; sys.stdout.write(\"fallback\")'], "
+        "stdin='', env={'PATH': '/usr/bin'}, timeout=30))\n"
+        "sys.stdout.write(out.stdout)\n"
+        "sys.exit(0 if out.stdout == 'fallback' else 3)\n"
+    )
+    script.write_text(
+        template.replace("SHADOW", repr(str(shadow))).replace(
+            "PYEXE", repr(sys.executable)
+        )
+    )
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "fallback", (
+        "a partial Cuprum install did not fall back to the standard library"
+    )
+
+
 def test_fallback_records_one_launch_event_without_logging() -> None:
     """Taking the fallback records one launch event and writes no logging.
 

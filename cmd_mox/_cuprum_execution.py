@@ -38,9 +38,11 @@ import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import types
     from pathlib import Path
 
-    from cuprum.sh import ExecutionContext, SafeCmd
+    from cuprum.sh import ExecutionContext as CuprumContext
+    from cuprum.sh import SafeCmd
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -113,7 +115,61 @@ class CommandOutcome:
     exit_code: int
 
 
-def _execution_context(env: dict[str, str]) -> ExecutionContext:
+class _CuprumApi(typ.NamedTuple):
+    """Every Cuprum symbol one launch needs, bound at a single import.
+
+    Loading them together makes a partial installation (a package whose
+    ``sh`` imports but whose top-level ``StdinInput`` does not, or the
+    reverse) fail here rather than halfway through a launch. Selection and
+    execution therefore cannot disagree about whether Cuprum is usable.
+    """
+
+    stdin_input: typ.Any
+    execution_context: typ.Any
+    process_group_policy: typ.Any
+    env_mode: typ.Any
+    program: typ.Any
+    catalogue: typ.Any
+    sh: types.ModuleType
+
+
+def _load_cuprum() -> _CuprumApi | None:
+    """Import every Cuprum symbol a launch needs, or return ``None``.
+
+    This is the module's single import boundary for Cuprum. Any failure —
+    including a partially installed package that provides some symbols but
+    not others — reports Cuprum as unusable so the caller runs the
+    standard-library fallback instead of raising mid-launch.
+
+    Returns
+    -------
+    _CuprumApi or None
+        The bound symbols, or ``None`` when Cuprum cannot serve a launch.
+    """
+    try:
+        from cuprum import (
+            ExecutionContext,
+            ProcessGroupPolicy,
+            Program,
+            ProgramCatalogue,
+            StdinInput,
+            sh,
+        )
+        from cuprum.context import EnvMode
+    except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
+        return None
+    return _CuprumApi(
+        stdin_input=StdinInput,
+        execution_context=ExecutionContext,
+        process_group_policy=ProcessGroupPolicy,
+        env_mode=EnvMode,
+        program=Program,
+        catalogue=ProgramCatalogue,
+        sh=sh,
+    )
+
+
+def _execution_context(api: _CuprumApi, env: dict[str, str]) -> CuprumContext:
     """Return a Cuprum context that reproduces the shim's child environment.
 
     ``EnvMode.REPLACE`` is required because the shim has already merged
@@ -136,20 +192,16 @@ def _execution_context(env: dict[str, str]) -> ExecutionContext:
     cuprum.sh.ExecutionContext
         Context carrying the supplied environment and text policy.
     """
-    from cuprum import ExecutionContext as _ExecutionContext
-    from cuprum import ProcessGroupPolicy
-    from cuprum.context import EnvMode
-
-    return _ExecutionContext(
+    return api.execution_context(
         env=dict(env),
-        env_mode=EnvMode.REPLACE,
+        env_mode=api.env_mode.REPLACE,
         encoding=locale.getpreferredencoding(do_setlocale=False),
         errors="strict",
-        process_group=ProcessGroupPolicy.INHERIT,
+        process_group=api.process_group_policy.INHERIT,
     )
 
 
-def _build_command(request: LaunchRequest) -> SafeCmd:
+def _build_command(api: _CuprumApi, request: LaunchRequest) -> SafeCmd:
     """Return a runnable Cuprum command for the request.
 
     Returns
@@ -157,15 +209,9 @@ def _build_command(request: LaunchRequest) -> SafeCmd:
     cuprum.sh.SafeCmd
         Command that can be run synchronously.
     """
-    from cuprum import (
-        Program,
-        ProgramCatalogue,
-        sh,
-    )
-
-    program = Program(str(request.executable))
-    catalogue = ProgramCatalogue.from_programs(program, name="cmd-mox-passthrough")
-    return sh.make(program, catalogue=catalogue)(*request.arguments)
+    program = api.program(str(request.executable))
+    catalogue = api.catalogue.from_programs(program, name="cmd-mox-passthrough")
+    return api.sh.make(program, catalogue=catalogue)(*request.arguments)
 
 
 def _translate_newlines(text: str) -> str:
@@ -340,7 +386,7 @@ def _record_passthrough_event(
     )
 
 
-def _run_through_cuprum(request: LaunchRequest) -> CommandOutcome:
+def _run_through_cuprum(api: _CuprumApi, request: LaunchRequest) -> CommandOutcome:
     """Launch the command through Cuprum.
 
     Returns
@@ -348,11 +394,9 @@ def _run_through_cuprum(request: LaunchRequest) -> CommandOutcome:
     CommandOutcome
         Decoded output and the child's exit status.
     """
-    from cuprum import StdinInput
-
-    result = _build_command(request).run_sync(
-        stdin=StdinInput(text=_encode_stdin(request.stdin)),
-        context=_execution_context(request.env),
+    result = _build_command(api, request).run_sync(
+        stdin=api.stdin_input(text=_encode_stdin(request.stdin)),
+        context=_execution_context(api, request.env),
         timeout=request.timeout,
     )
     return CommandOutcome(
@@ -362,37 +406,37 @@ def _run_through_cuprum(request: LaunchRequest) -> CommandOutcome:
     )
 
 
-def _select_launch(
-    request: LaunchRequest,
-) -> tuple[str, cabc.Callable[[LaunchRequest], CommandOutcome]]:
-    """Return the launch-path label and runner this request will use.
+def _select_launch(request: LaunchRequest) -> tuple[str, _CuprumApi | None]:
+    """Return the launch-path label and the Cuprum API to use.
 
-    Deciding the path once, before the timed launch, keeps the observability
-    label and the code actually run in agreement even when the launch raises.
+    The API is loaded once here, so the label and the code that actually runs
+    cannot disagree: a partial Cuprum installation reports ``"fallback"`` and
+    returns no API, and the launch never re-imports Cuprum behind the label's
+    back. Deciding before the timed launch also keeps the observability label
+    correct when the launch itself raises.
 
     Returns
     -------
-    tuple[str, collections.abc.Callable]
-        ``"cuprum"`` or ``"fallback"``, with the runner for that path.
+    tuple[str, _CuprumApi or None]
+        ``"cuprum"`` with its API, or ``"fallback"`` with ``None``.
     """
     if not request.cuprum_available:
-        return "fallback", _run_without_cuprum
-    try:
-        # Probe the import only; _run_through_cuprum imports what it needs.
-        import cuprum.sh  # ruff: ignore[unused-import] - the import is the probe
-    except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
-        return "fallback", _run_without_cuprum
-    return "cuprum", _run_through_cuprum
+        return "fallback", None
+    api = _load_cuprum()
+    if api is None:
+        return "fallback", None
+    return "cuprum", api
 
 
 def run_command(request: LaunchRequest) -> CommandOutcome:
     """Run one real command and return its captured outcome.
 
-    The launch runs through Cuprum when ``request.cuprum_available`` is set,
-    and through the standard library otherwise, so a shim started under a system
-    Python outside the virtual environment still runs the real command (see the
-    module docstring). The path taken is recorded as a bounded event, in a
-    ``finally`` so a launch that raises is still reported.
+    The launch runs through Cuprum when ``request.cuprum_available`` is set
+    and Cuprum's symbols all import, and through the standard library
+    otherwise, so a shim started under a system Python outside the virtual
+    environment still runs the real command (see the module docstring). The
+    path taken is recorded as a bounded event, in a ``finally`` so a launch
+    that raises is still reported.
 
     Parameters
     ----------
@@ -405,10 +449,12 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     CommandOutcome
         Decoded output and the child's exit status.
     """
-    outcome, runner = _select_launch(request)
+    outcome, api = _select_launch(request)
     started = time.perf_counter()
     try:
-        return runner(request)
+        if api is None:
+            return _run_without_cuprum(request)
+        return _run_through_cuprum(api, request)
     finally:
         _record_passthrough_event(
             "ipc.passthrough.launch",
