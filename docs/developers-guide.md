@@ -1318,6 +1318,29 @@ Implementation constraints for anyone editing this path:
 against CmdMox shims, covering the opposite direction from the adapter, and a
 real slow-failing-import test proves the deadline extension.
 
+### Passthrough observability
+
+The adapter records two bounded events through
+`cmd_mox.ipc._observability.record()`, which updates the in-process counter and
+any active `capture_events()` buffer but never logs:
+
+- `ipc.passthrough.import`, with outcome `available` or `unavailable`. On
+  failure it also carries a closed-set `error_category` (`module_not_found`,
+  `import_error`, `os_error`, or `other`) and the import duration in
+  `duration_ms`. The exception message is never recorded, so a broken install
+  cannot leak a path or credential.
+- `ipc.passthrough.launch`, with outcome `cuprum` or `fallback` naming the path
+  taken, and the launch duration in `duration_ms`. It is recorded in a
+  `finally`, so a launch that raises is still reported.
+
+Neither event names the command, its arguments, its environment, or any output.
+Because `record()` does not log, these events are visible only to in-process
+consumers: a test that uses `capture_events()`, or the `counter_snapshot()`. A
+shim runs in the launched command's process, so logging them would risk a
+configured handler routing a record to stderr and corrupting the command's
+output; the events are deliberately process-local and are not sent over IPC to
+the controller.
+
 ## Shim path filtering
 
 `cmd_mox._shim_bootstrap._should_remove_path_entry` is the boolean query behind

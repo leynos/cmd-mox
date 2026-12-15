@@ -33,6 +33,7 @@ import dataclasses as dc
 import locale
 import os
 import subprocess
+import time
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -235,6 +236,30 @@ def _run_without_cuprum(request: LaunchRequest) -> CommandOutcome:
     )
 
 
+def _import_error_category(exc: BaseException) -> str:
+    """Map an import failure to a closed-set category for counters.
+
+    A bounded category keeps counter cardinality fixed. The class name is the
+    only thing inspected; the exception message is never recorded, so a broken
+    install cannot leak a path or credential through this channel.
+
+    Returns
+    -------
+    str
+        One of ``"module_not_found"``, ``"import_error"``, ``"os_error"`` or
+        ``"other"``.
+    """
+    match exc:
+        case ModuleNotFoundError():
+            return "module_not_found"
+        case ImportError():
+            return "import_error"
+        case OSError():
+            return "os_error"
+        case _:
+            return "other"
+
+
 def warm() -> ImportOutcome:
     """Import Cuprum now, reporting whether it is available and the cost.
 
@@ -258,46 +283,106 @@ def warm() -> ImportOutcome:
     must never raise. Any import failure — a missing module, a broken native
     extension raising ``ImportError``, or an ``OSError`` during a partial
     install — is reported as ``available=False``; the passthrough then uses the
-    standard-library fallback rather than surfacing a traceback.
+    standard-library fallback rather than surfacing a traceback. The outcome is
+    recorded as a bounded event: the sanitized exception class name as a
+    closed-set ``error_category`` on failure, and the import duration in
+    milliseconds. The exception message is never recorded.
     """
     # Deferred: a mocked interaction must never pay this cost.
-    import time
-
     start = time.perf_counter()
     try:
         import cuprum
-    except Exception:  # ruff: ignore[blind-except] - a passthrough must not traceback on any import failure
-        return ImportOutcome(available=False, elapsed=time.perf_counter() - start)
+    except Exception as exc:  # ruff: ignore[blind-except] - a passthrough must not traceback on any import failure
+        elapsed = time.perf_counter() - start
+        _record_passthrough_event(
+            "ipc.passthrough.import",
+            "unavailable",
+            duration_ms=elapsed * 1000.0,
+            error_category=_import_error_category(exc),
+        )
+        return ImportOutcome(available=False, elapsed=elapsed)
     # Reference the module so the import is not reported as dead; the point is
     # the side effect of loading it, not any attribute.
     _ = cuprum.__name__
-    return ImportOutcome(available=True, elapsed=time.perf_counter() - start)
+    elapsed = time.perf_counter() - start
+    _record_passthrough_event(
+        "ipc.passthrough.import", "available", duration_ms=elapsed * 1000.0
+    )
+    return ImportOutcome(available=True, elapsed=elapsed)
 
 
-def _fallback(request: LaunchRequest) -> CommandOutcome:
-    """Record that the standard-library fallback ran, then run it.
+def _record_passthrough_event(
+    operation: str,
+    outcome: str,
+    *,
+    duration_ms: float | None = None,
+    error_category: str | None = None,
+) -> None:
+    """Record one bounded passthrough event without logging it.
 
-    Records one bounded event in the in-process observability registry via
-    ``_observability.record``, which touches only the counter and any active
-    capture buffer. It deliberately does not log: a shim runs inside the
+    ``_observability.record`` touches only the in-process counter and any
+    active capture buffer. It deliberately does not log: a shim runs inside the
     launched command's process, and a logging handler the interpreter
     configured (for example through ``sitecustomize``) could route a record to
-    stderr and corrupt the command's captured output. The event names neither
-    the command nor its arguments, so it cannot leak them.
-
-    Returns
-    -------
-    CommandOutcome
-        The fallback launch's captured outcome.
+    stderr and corrupt the command's captured output. No field names the
+    command, its arguments, its environment, or an exception message, so none
+    of them can leak.
     """
     from cmd_mox.ipc import _observability
 
     _observability.record(
         _observability.IPCEvent(
-            operation="ipc.passthrough.fallback", outcome="fallback"
+            operation=operation,
+            outcome=outcome,
+            duration_ms=duration_ms,
+            error_category=error_category,
         )
     )
-    return _run_without_cuprum(request)
+
+
+def _run_through_cuprum(request: LaunchRequest) -> CommandOutcome:
+    """Launch the command through Cuprum.
+
+    Returns
+    -------
+    CommandOutcome
+        Decoded output and the child's exit status.
+    """
+    from cuprum import StdinInput
+
+    result = _build_command(request).run_sync(
+        stdin=StdinInput(text=_encode_stdin(request.stdin)),
+        context=_execution_context(request.env),
+        timeout=request.timeout,
+    )
+    return CommandOutcome(
+        stdout=_translate_newlines(result.stdout),
+        stderr=_translate_newlines(result.stderr),
+        exit_code=result.exit_code,
+    )
+
+
+def _select_launch(
+    request: LaunchRequest,
+) -> tuple[str, cabc.Callable[[LaunchRequest], CommandOutcome]]:
+    """Return the launch-path label and runner this request will use.
+
+    Deciding the path once, before the timed launch, keeps the observability
+    label and the code actually run in agreement even when the launch raises.
+
+    Returns
+    -------
+    tuple[str, collections.abc.Callable]
+        ``"cuprum"`` or ``"fallback"``, with the runner for that path.
+    """
+    if not request.cuprum_available:
+        return "fallback", _run_without_cuprum
+    try:
+        # Probe the import only; _run_through_cuprum imports what it needs.
+        import cuprum.sh  # ruff: ignore[unused-import] - the import is the probe
+    except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
+        return "fallback", _run_without_cuprum
+    return "cuprum", _run_through_cuprum
 
 
 def run_command(request: LaunchRequest) -> CommandOutcome:
@@ -306,7 +391,8 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     The launch runs through Cuprum when ``request.cuprum_available`` is set,
     and through the standard library otherwise, so a shim started under a system
     Python outside the virtual environment still runs the real command (see the
-    module docstring).
+    module docstring). The path taken is recorded as a bounded event, in a
+    ``finally`` so a launch that raises is still reported.
 
     Parameters
     ----------
@@ -319,20 +405,13 @@ def run_command(request: LaunchRequest) -> CommandOutcome:
     CommandOutcome
         Decoded output and the child's exit status.
     """
-    if not request.cuprum_available:
-        return _fallback(request)
+    outcome, runner = _select_launch(request)
+    started = time.perf_counter()
     try:
-        from cuprum import StdinInput
-    except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
-        return _fallback(request)
-
-    result = _build_command(request).run_sync(
-        stdin=StdinInput(text=_encode_stdin(request.stdin)),
-        context=_execution_context(request.env),
-        timeout=request.timeout,
-    )
-    return CommandOutcome(
-        stdout=_translate_newlines(result.stdout),
-        stderr=_translate_newlines(result.stderr),
-        exit_code=result.exit_code,
-    )
+        return runner(request)
+    finally:
+        _record_passthrough_event(
+            "ipc.passthrough.launch",
+            outcome,
+            duration_ms=(time.perf_counter() - started) * 1000.0,
+        )

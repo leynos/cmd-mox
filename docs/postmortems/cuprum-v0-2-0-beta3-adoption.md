@@ -443,18 +443,21 @@ Retained technical debt and limitations:
   deadline-extension fix (excluding the import cost) narrows but does not
   eliminate this mismatch; resolving it fully means deriving the report budget
   from the child timeout, which that issue covers.
-- **Fallback selection is recorded in the shim process only.** When the
-  passthrough takes the standard-library fallback, `_fallback` records a
-  stream-safe `_observability.record` event (counter and active capture buffer
-  only, never a stream). That event is process-local: the shim is a one-shot
-  process, and `PassthroughResult` does not carry the fallback event, so the
-  controller cannot observe which launch path the shim took. Making it visible
-  to the controller means adding a field to the passthrough IPC surface, which
-  the issue excludes (IPC transport, #409/#410/#411). The record exists for an
-  operator who runs the adapter in-process (for example a debugging harness)
-  and for the differential test that proves the two paths agree. This is a
-  recorded limitation, not a defect in the launch itself; a controller-side
-  signal is left to the IPC scope.
+- **Launch observability is recorded in the shim process only.** The adapter
+  records two stream-safe `_observability.record` events (counter and active
+  capture buffer only, never a stream): `ipc.passthrough.import` (outcome
+  `available`/`unavailable`, with a closed-set `error_category` and the
+  duration on failure) and `ipc.passthrough.launch` (outcome `cuprum` or
+  `fallback`, with the duration). Those events are process-local: the shim is a
+  one-shot process, and `PassthroughResult` carries none of them, so the
+  controller cannot observe which launch path the shim took or why an import
+  failed. Making them visible to the controller means adding a field to the
+  passthrough IPC surface, which the issue excludes (IPC transport,
+  #409/#410/#411). The records exist for an operator who runs the adapter
+  in-process (for example a debugging harness) and for the tests that prove the
+  launch path and the two paths agree. This is a recorded limitation, not a
+  defect in the launch itself; a controller-side signal is left to the IPC
+  scope.
 
 ## Reproducing the measurements
 

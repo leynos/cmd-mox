@@ -941,6 +941,14 @@ terminal. Two things do change:
   passthrough keeps working. The [Cuprum users' guide](cuprum-users-guide.md)
   documents the underlying API.
 
+Both the import outcome and the launch path are recorded as bounded events in
+the shim's own process (`ipc.passthrough.import` and `ipc.passthrough.launch`).
+They are counted in process and are not logged or sent to the test process, so
+seeing them requires capturing in-process events rather than configuring
+logging; [the developers' guide](developers-guide.md#passthrough-observability)
+describes them. This keeps a shim's logging handlers from writing into the
+command's captured output.
+
 ## Record and replay fixtures
 
 Passthrough can also save what it sees. Recording runs a real command once and

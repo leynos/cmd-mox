@@ -13,6 +13,7 @@ measured against the library rather than against a mock of it.
 from __future__ import annotations
 
 import dataclasses as dc
+import json
 import locale
 import os
 import subprocess
@@ -100,7 +101,7 @@ def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
     tell which launch path ran. Both paths run the same real child on the same
     input, and their ``CommandOutcome`` must match in stdout, stderr and exit
     code. The Cuprum call is also proved to have taken the Cuprum path: only
-    the fallback call records the ``fallback`` event, so a Cuprum call that
+    the fallback call records a ``fallback`` launch event, so a Cuprum call that
     silently fell back (for example because importing ``StdinInput`` failed)
     would fail this test.
     """
@@ -116,15 +117,25 @@ def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
 
     with _observability.capture_events() as cuprum_events:
         via_cuprum = run_command(dc.replace(base, cuprum_available=True))
-    assert not any(
-        getattr(event, "outcome", None) == "fallback" for event in cuprum_events
-    ), "the Cuprum call fell back; the differential comparison is invalid"
+    cuprum_paths = [
+        event.outcome
+        for event in cuprum_events
+        if getattr(event, "operation", "") == "ipc.passthrough.launch"
+    ]
+    assert cuprum_paths == ["cuprum"], (
+        f"the Cuprum call did not run through Cuprum: {cuprum_paths}"
+    )
 
     with _observability.capture_events() as fallback_events:
         via_fallback = run_command(dc.replace(base, cuprum_available=False))
-    assert any(
-        getattr(event, "outcome", None) == "fallback" for event in fallback_events
-    ), "the fallback call did not record its fallback event"
+    fallback_paths = [
+        event.outcome
+        for event in fallback_events
+        if getattr(event, "operation", "") == "ipc.passthrough.launch"
+    ]
+    assert fallback_paths == ["fallback"], (
+        f"the fallback call did not record its launch path: {fallback_paths}"
+    )
 
     assert via_cuprum == via_fallback, (
         f"the launch paths disagree for {code!r}: {via_cuprum} != {via_fallback}"
@@ -281,14 +292,14 @@ def test_run_command_falls_back_when_cuprum_is_unavailable(tmp_path: Path) -> No
     assert result.stdout == "fallback", "the fallback did not run the child"
 
 
-def test_fallback_records_one_event_without_logging() -> None:
-    """Taking the fallback records one event and writes nothing to logging.
+def test_fallback_records_one_launch_event_without_logging() -> None:
+    """Taking the fallback records one launch event and writes no logging.
 
     The event goes to the in-process observability registry, never through a
     logger: a shim runs in the launched command's process, so a configured
     handler could route a log record to stderr and corrupt the command's
-    output. This asserts both that the event is recorded and that no logging
-    record is emitted.
+    output. This asserts both that the launch event names the fallback path and
+    that no logging record is emitted.
     """
     import logging
 
@@ -322,9 +333,14 @@ def test_fallback_records_one_event_without_logging() -> None:
     finally:
         root.removeHandler(handler)
 
-    fallback_events = [e for e in events if getattr(e, "outcome", None) == "fallback"]
-    assert len(fallback_events) == 1, "the fallback did not record exactly one event"
-    assert records == [], "the fallback must not emit a logging record"
+    launch_events = [
+        event
+        for event in events
+        if getattr(event, "operation", "") == "ipc.passthrough.launch"
+    ]
+    assert len(launch_events) == 1, "the launch did not record exactly one event"
+    assert launch_events[0].outcome == "fallback", "the launch path was mislabelled"
+    assert records == [], "the launch must not emit a logging record"
 
 
 @pytest.mark.parametrize("cuprum_available", _LAUNCH_PATHS)
@@ -485,6 +501,75 @@ def test_run_command_inherits_the_callers_session() -> None:
     outcome = _run(code)
 
     assert outcome.stdout.strip() == "0", "the child formed its own session"
+
+
+def test_import_failure_records_a_bounded_category(
+    tmp_path: Path,
+) -> None:
+    """A failed import records a closed-set category, duration and no message.
+
+    The event must not carry the exception message, which can hold a path or
+    other installation detail. Only the sanitized class maps to a bounded
+    category, so the counter cardinality stays fixed. A ``ModuleNotFoundError``
+    is mapped to ``module_not_found`` and the duration is recorded in
+    milliseconds.
+    """
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    (shadow / "cuprum.py").write_text(
+        "raise ModuleNotFoundError('secret path /home/x', name='cuprum')\n"
+    )
+    script = tmp_path / "probe.py"
+    # The probe writes the captured events as JSON for the parent to assert on,
+    # because the capture context lives in the child interpreter.
+    template = (
+        "import json, sys\n"
+        "sys.path.insert(0, SHADOW)\n"
+        "from cmd_mox.ipc import _observability\n"
+        "from cmd_mox import _cuprum_execution\n"
+        "buf = []\n"
+        "with _observability.capture_events() as events:\n"
+        "    outcome = _cuprum_execution.warm()\n"
+        "    buf = [\n"
+        "        {'operation': e.operation, 'outcome': e.outcome,\n"
+        "         'error_category': e.error_category, 'duration_ms': e.duration_ms}\n"
+        "        for e in events\n"
+        "    ]\n"
+        "print(json.dumps({'available': outcome.available, 'events': buf}))\n"
+    )
+    script.write_text(template.replace("SHADOW", repr(str(shadow))))
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
+        [sys.executable, str(script)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["available"] is False, "the broken import was reported available"
+    import_events = [
+        e for e in report["events"] if e["operation"] == "ipc.passthrough.import"
+    ]
+    assert len(import_events) == 1, "the import did not record exactly one event"
+    event = import_events[0]
+    assert event["outcome"] == "unavailable"
+    assert event["error_category"] == "module_not_found", (
+        "a missing module did not map to its bounded category"
+    )
+    assert isinstance(event["duration_ms"], (int, float)), "no import duration"
+    assert "secret path" not in json.dumps(report), "the exception message leaked"
+
+
+def test_import_error_category_is_bounded() -> None:
+    """Every import failure maps to a fixed category, message never inspected."""
+    from cmd_mox._cuprum_execution import _import_error_category
+
+    assert _import_error_category(ModuleNotFoundError("x")) == "module_not_found"
+    assert _import_error_category(ImportError("x")) == "import_error"
+    assert _import_error_category(OSError("x")) == "os_error"
+    assert _import_error_category(ValueError("x")) == "other"
 
 
 def test_import_is_deferred(tmp_path: Path) -> None:

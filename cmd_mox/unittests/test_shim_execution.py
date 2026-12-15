@@ -135,8 +135,15 @@ def _assert_passthrough_expiry_event(
     finished_at: float,
     counters_before: dict[_observability.EventKey, int],
 ) -> None:
-    """Verify the single bounded event and its command-inclusive duration."""
-    [event] = events
+    """Verify the single expiry event and its command-inclusive duration."""
+    # The passthrough also records an ipc.passthrough.import event, so narrow to
+    # the report event this test is about.
+    expiry_events = [
+        event
+        for event in events
+        if getattr(event, "operation", None) == "ipc.shim.passthrough_report"
+    ]
+    [event] = expiry_events
     assert isinstance(event, _observability.IPCEvent), "an IPC event was expected"
     assert event.operation == "ipc.shim.passthrough_report", "Wrong expiry operation"
     assert event.outcome == "deadline_expired", "Wrong expiry outcome"
@@ -311,7 +318,16 @@ def test_passthrough_report_failure_preserves_nonzero_exit_code(
         shim._handle_passthrough(invocation, response, timeout=1.0)
 
     _assert_exit_code(exc, 2)
-    assert not events, "Client-path failures must not gain a duplicate shim event"
+    # The passthrough legitimately records its import and launch path; what it
+    # must not additionally report is the failed acknowledgement itself.
+    report_events = [
+        event
+        for event in events
+        if getattr(event, "operation", None) == "ipc.shim.passthrough_report"
+    ]
+    assert not report_events, (
+        "Client-path failures must not gain a duplicate shim event"
+    )
     captured = capsys.readouterr()
     assert captured.out == "command output", (
         "A report failure must not discard passthrough stdout"

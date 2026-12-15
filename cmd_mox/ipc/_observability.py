@@ -106,10 +106,21 @@ type _NamedPipeLifecycleCategory = typ.Literal[
 _NAMED_PIPE_LIFECYCLE_CATEGORIES: typ.Final[frozenset[str]] = frozenset(
     typ.get_args(_NamedPipeLifecycleCategory.__value__)
 )
+#: Closed set of passthrough launch failures reported by
+#: :mod:`cmd_mox._cuprum_execution`. These describe why the Cuprum import did
+#: not succeed, so a broken install is distinguishable from a missing one
+#: without recording an exception message that could carry a path.
+_PASSTHROUGH_ERROR_CATEGORIES: typ.Final[frozenset[str]] = frozenset({
+    "module_not_found",
+    "import_error",
+    "os_error",
+    "other",
+})
 _COUNTER_ERROR_CATEGORIES: typ.Final[frozenset[str]] = (
     _BACKEND_ERROR_CATEGORIES
     | _CONNECTION_ERROR_CATEGORIES
     | _NAMED_PIPE_LIFECYCLE_CATEGORIES
+    | _PASSTHROUGH_ERROR_CATEGORIES
 )
 
 
