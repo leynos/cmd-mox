@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (PR #533, draft)
+Status: IN PROGRESS (PR #533, ready for review)
 
 Branch:
 `issue-411-route-the-named-pipe-client-and-server-through-one-win32-backend-and-cancellation-model`
@@ -132,6 +132,11 @@ client) and only then releases its slot.
       `ReplyTimeout` -> `ReplyTimeoutError` in the docs, added a Windows
       timeout-behaviour section to the migration note, and lengthened the raw
       peer's hold so it cannot close on a wait timeout.
+- [x] CodeRabbit round 6: `run_overlapped` now re-checks the budget only for
+      a synchronous completion, since an awaited one was already validated
+      in-budget by the wait; added a short-write `PipeError` completion test and
+      corrected the adapter wording to distinguish single-forward methods from
+      the composite open operations.
 - [ ] Final review round, merge.
 
 ## Surprises & discoveries
@@ -159,7 +164,22 @@ client) and only then releases its slot.
 
 ## Outcomes & retrospective
 
-Pending completion.
+The change unifies both named-pipe endpoints on one backend port and one
+overlapped-I/O helper. CI's Windows smoke run proved the value of the shared
+model immediately: it caught two defects the POSIX host cannot see (a nested
+handle list at the wait seam, and a missing `CancelIoEx` in pywin32), both now
+fixed and covered. The CodeRabbit rounds converged from fourteen findings to
+four and then to refinement-only, each round surfacing a smaller, more local
+concern.
+
+Lessons:
+
+- A Windows-only transport must be validated by the Windows CI job, not only by
+  fake-backed unit tests; the fake modelled the handle list wrongly until the
+  real `WaitForMultipleObjects` rejected it.
+- The pre-existing `CancelIoEx` bug was masked because cancellation ran on a
+  daemon thread; moving it to the calling thread made a latent bug fatal. That
+  is the kind of change a "one cancellation model" refactor must anticipate.
 
 ## Conformance basis
 
