@@ -493,16 +493,17 @@ class TestInvocationMatcherKeywordSurface:
 
     @pytest.mark.parametrize(
         "both_supplied",
-        [(True, True), (False, False)],
-        ids=["both-true", "both-false"],
+        [(True, True), (False, False), (True, False), (False, True)],
+        ids=["agree-true", "agree-false", "disagree-true-false", "disagree-false-true"],
     )
     def test_supplying_both_keywords_is_rejected(
         self, both_supplied: tuple[bool, bool]
     ) -> None:
-        """Passing both names is ambiguous and raises ``TypeError``.
+        """Passing both names always raises ``TypeError``.
 
-        This holds even when the two values agree, so a caller never has to
-        guess which name won.
+        This covers the whole 2x2 boolean domain: agreeing pairs and
+        disagreeing pairs both fail, so a caller never has to guess which name
+        won.
         """
         strict_matching, strict = both_supplied
         with pytest.raises(TypeError, match="strict"):
