@@ -1242,12 +1242,13 @@ logged but excluded from the key because an exact byte count has unbounded
 cardinality. Because the connection categories are retained, a Unix timeout and
 a Unix peer close keep separate counters instead of collapsing into one.
 
-The deadline policy is unchanged and differs by transport. On POSIX, one
-accepted connection has a single non-renewing read deadline, and every receive
-is given only the time left before it, so trickled bytes cannot extend the
-budget. The client applies the same anchored deadline to connection attempts,
-request sending, and response reads. The Windows named-pipe transport instead
-uses per-step cooperative timeouts with cancellable overlapped reads.
+Both transports now apply one per-connection budget to the request read and the
+reply delivery, so neither end can renew it mid-exchange. On POSIX the socket
+timeout is re-drawn from that deadline before each receive and before the reply
+write and flush, so trickled bytes cannot extend the budget. On Windows each
+overlapped wait is bounded by the time remaining on the same deadline, with
+cancellable overlapped reads. The client applies its own anchored deadline to
+connection attempts, request sending, and response reads.
 ```mermaid
 classDiagram
     class IPCServer {

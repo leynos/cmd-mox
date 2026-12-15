@@ -1501,7 +1501,7 @@ future launcher change ever scrubs the status, that test fails on Windows.
 
 The shim emits bounded IPC observability events when stdin capture completes,
 times out, or fails, and when writing or flushing a response stream fails. The
-stdin boundary is a separate event type. `ipc.shim.stdin_read` is an
+stdin boundary is a separate event type. `ipc.shim.stdin_read` is a
 `StdinCaptureEvent`, not an `IPCEvent`, because it records dimensions no IPC
 emitter produces: the closed-set capture strategy (`poll`, `regular`, `win32`,
 or `fallback`), whether a reader worker was still alive when the capture ended,

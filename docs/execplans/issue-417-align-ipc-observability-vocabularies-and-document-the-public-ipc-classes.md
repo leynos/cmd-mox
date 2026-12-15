@@ -184,6 +184,17 @@ for production.
       fake-clock backend double moved to
       `test_named_pipe_reply_synchronous.py`; the same 22 cases now run across
       the two modules and `cs delta origin/main` reports no issues.
+- [x] (2026-12-15) A third CodeRabbit pass returned four findings. Two were
+      real and fixed: the "an `StdinCaptureEvent`" article became "a", and a
+      stale design-doc paragraph that still described per-step Windows timeouts
+      was replaced with the shared per-connection budget the code implements.
+      Two were rejected with reasons in the PR reply because they cite rules
+      that do not exist in this repository and contradict its conventions: the
+      `.rules/python-typing.md` `match` guidance is for branching over
+      structured data, not for replacing `isinstance` list-comprehension filters
+      (used in 59 test files here), and there is no "avoid monkey-patching,
+      prefer pytest-mock" rule — `pytest-mock` is not a dependency and
+      `monkeypatch.setattr` is used in 86 test files.
 - [ ] PR merged once at equilibrium. CI is green on the reviewed head
       `507bd54` (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`,
       and CodeScene Code Health); a third CodeRabbit pass is pending to confirm
