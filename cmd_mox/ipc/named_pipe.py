@@ -11,7 +11,6 @@ import typing as typ
 
 from cmd_mox import _path_utils as path_utils
 from cmd_mox.ipc.windows import (
-    ERROR_BROKEN_PIPE,
     ERROR_FILE_NOT_FOUND,
     ERROR_IO_PENDING,
     ERROR_NO_DATA,
@@ -23,33 +22,33 @@ from cmd_mox.ipc.windows import (
     NamedPipeBackend,
     NamedPipeCreateSpec,
     PipeFileOpenSpec,
-    PipeMessageTooLargeError,
     PipeReadOptions,
     derive_pipe_name,
     read_pipe_message,
 )
 
-from . import _observability
+from . import _named_pipe_serving as serving
+from ._connection_events import ConnectionReport
 from ._named_pipe_limits import (
     MAX_ACTIVE_CLIENTS,
     ClientSlot,
+    PipeReadCancelled,
     WorkerEvent,
+    WorkerRefusalCategory,
     acquire_client_slot,
     emit_worker_event,
     join_threads_before,
 )
-from ._named_pipe_reply import ReplyDelivery, ReplyTimeoutError
+from ._named_pipe_reply import ReplyDelivery
 from ._overlapped_io import (
     OverlappedCancelled,
     PipeIoSession,
-    PipeWriteError,
     read_overlapped_chunk,
 )
 from ._server_core import (
     IPCHandlers,
     _BaseIPCServer,
     _CallbackServerBase,
-    _request_pipeline,
 )
 from ._win32_named_pipe_backend import Win32NamedPipeBackend
 from .deadline import compute_deadline, timeout_ms
@@ -61,18 +60,54 @@ if typ.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Budget for delivering one reply, measured from the moment the handler
-#: returns. It is deliberately separate from the request read's per-connection
-#: budget (``outer.timeout``): the read is bounded by that budget, but delivery
-#: is bounded by this fixed one, so a slow handler cannot withhold a reply from
-#: a client that is still reading. The shutdown event is the other way a reply
-#: stops waiting, so a client that has stopped reading can never hold a worker
-#: slot past this bound.
-REPLY_TIMEOUT_SECONDS: typ.Final[float] = 5.0
-
 
 class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
-    """Windows named-pipe variant of :class:`IPCServer`."""
+    """Serve CmdMox shim requests over a Windows named pipe.
+
+    This is the Windows counterpart of
+    :class:`~cmd_mox.ipc.server.IPCServer`. The pipe name is derived from
+    *socket_path*, so the same path names the same endpoint on either
+    transport. Constructing it on a non-Windows host raises immediately.
+
+    Parameters
+    ----------
+    socket_path:
+        Path the pipe name is derived from.
+    timeout:
+        Per-connection budget in seconds. The request read and the reply
+        delivery draw on the same deadline, derived from this value when the
+        worker starts, so a client that reads slowly at either end cannot renew
+        it. There is no separate end-to-end deadline; the read and the one reply
+        delivery are each bounded by what remains of this budget.
+    accept_timeout:
+        Accept loop poll interval in seconds, or ``None`` to derive it as a
+        tenth of ``timeout`` capped at 0.1 s. On Windows ``stop()`` signals the
+        accept wait directly, so the interval does not delay shutdown.
+    handlers:
+        Optional invocation and passthrough callbacks. See
+        :class:`~cmd_mox.ipc.server.IPCServer`.
+
+    Raises
+    ------
+    RuntimeError
+        If the host is not Windows.
+    TypeError
+        If a timeout is not a number.
+    ValueError
+        If a timeout is outside its documented range.
+
+    Notes
+    -----
+    A request may not exceed 8 MiB and at most 64 clients are served at once.
+    ``stop()`` wakes the accept loop and active reads with a stop event rather
+    than waiting out the poll interval, but it still has no hard total bound
+    while a handler runs past its budget.
+
+    Examples
+    --------
+    ``with NamedPipeServer(Path("/tmp/cmox")) as server: ...``
+    ``NamedPipeServer(path, timeout=10.0, handlers=IPCHandlers(handler=echo))``
+    """
 
     _pipe_name: str
 
@@ -133,7 +168,38 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
 
 
 class CallbackNamedPipeServer(_CallbackServerBase["_NamedPipeState"], NamedPipeServer):
-    """Callback-based helper mirroring :class:`CallbackIPCServer`."""
+    """Serve shim requests over a named pipe, answering with callbacks.
+
+    This is :class:`NamedPipeServer` with the two handler callbacks hoisted into
+    the constructor, mirroring
+    :class:`~cmd_mox.ipc.server.CallbackIPCServer` on Windows.
+
+    Parameters
+    ----------
+    socket_path:
+        Path the pipe name is derived from.
+    handler:
+        Called with each validated :class:`~cmd_mox.domain.Invocation`.
+    passthrough_handler:
+        Called with each :class:`~cmd_mox.domain.PassthroughResult`.
+    timeout:
+        Per-connection budget in seconds. See :class:`NamedPipeServer`.
+    accept_timeout:
+        Accept loop poll interval in seconds, or ``None`` to derive it.
+
+    Raises
+    ------
+    RuntimeError
+        If the host is not Windows.
+    TypeError
+        If a timeout is not a number.
+    ValueError
+        If a timeout is outside its documented range.
+
+    Examples
+    --------
+    ``CallbackNamedPipeServer(path, handle_invocation, handle_passthrough)``
+    """
 
 
 class _NamedPipeState:
@@ -149,9 +215,10 @@ class _NamedPipeState:
 
     A budget that runs out while the request is being dispatched does not undo
     the handler: its side effects are committed, the reply is withheld, and the
-    worker records a terminal ``Timeout`` event. A client that retries such a
-    request repeats those side effects, so handlers should stay idempotent or
-    finish well inside ``outer.timeout``.
+    connection reports a ``response_dropped`` event with category ``timeout``
+    while the worker completes. A client that retries such a request repeats
+    those side effects, so handlers should stay idempotent or finish well inside
+    ``outer.timeout``.
 
     Cancellation design
     -------------------
@@ -340,15 +407,21 @@ class _NamedPipeState:
         self,
         handle: object,
         slot: ClientSlot | None,
-        error_category: _observability._NamedPipeErrorCategory,
+        error_category: WorkerRefusalCategory,
     ) -> None:
         """Report a refused admission and release everything it reserved.
 
         The permit is released exactly once by :meth:`ClientSlot.release`, and
-        the handle is disposed of, because no worker will ever own either.
+        the handle is disposed of, because no worker will ever own either. The
+        refusal is reported both as a connection outcome, in the vocabulary
+        both transports share, and as a worker rejection, so a refusal is
+        comparable across platforms while remaining visible on the accept path.
         """
         if slot is not None:
             slot.release()
+        serving.report_connection(
+            ConnectionReport("rejected", error_category=error_category)
+        )
         emit_worker_event(WorkerEvent("rejected", error_category=error_category))
         self._dispose_handle(handle)
 
@@ -511,97 +584,40 @@ class _NamedPipeState:
                 if slot is not None:
                     slot.release()
 
-    def _serve_one_request(self, handle: object, started: float) -> None:
-        """Read, dispatch, and answer one request, emitting its outcome.
-
-        Dispatch is not interrupted by the deadline: a handler that spends the
-        remaining budget still runs to completion and commits its side effects.
-        Only delivery is refused, because the client has stopped waiting, so
-        the reply is withheld and the worker reports a terminal timeout.
-        """
-        try:
-            deadline = compute_deadline(self.outer.timeout)
-            raw = self._read_request(handle, deadline)
-            unconfirmed = self._dispatch_request(handle, raw)
-        except PipeMessageTooLargeError as exc:
-            # The limit trips before any envelope is parsed, so no correlation
-            # id exists; only the byte count is reported, never the bytes.
-            emit_worker_event(
-                WorkerEvent(
-                    "read_size_rejected",
-                    error_category="PipeMessageTooLargeError",
-                    message_size=exc.received,
-                )
-            )
-        except OverlappedCancelled as exc:
-            emit_worker_event(self._cancellation_event(exc, started))
-        except ReplyTimeoutError as exc:
-            # The request was handled, so the worker ends here rather than
-            # escaping with an exception; only delivery was refused.
-            emit_worker_event(self._reply_timeout_event(exc, started))
-        except PipeWriteError:
-            # A short reply write means the peer received a truncated message.
-            # Report it as a pipe failure rather than letting it escape the
-            # worker with no terminal event.
-            logger.exception("Named pipe reply write was short")
-            emit_worker_event(
-                WorkerEvent(
-                    "completed",
-                    error_category="PipeError",
-                    duration_ms=_observability.elapsed_ms(started),
-                )
-            )
-        except self._backend.error as exc:
-            if exc.winerror not in {ERROR_BROKEN_PIPE, ERROR_NO_DATA}:
-                logger.exception("Named pipe handler failed")
-            emit_worker_event(
-                WorkerEvent(
-                    "completed",
-                    error_category=self._pipe_error_category(exc),
-                    duration_ms=_observability.elapsed_ms(started),
-                )
-            )
-        else:
-            emit_worker_event(
-                WorkerEvent(
-                    "completed",
-                    error_category=unconfirmed,
-                    duration_ms=_observability.elapsed_ms(started),
-                )
-            )
-
-    def _dispatch_request(
-        self, handle: object, raw: bytes | None
-    ) -> _observability._NamedPipeErrorCategory | None:
-        """Run the pipeline and deliver its reply, if one is owed.
+    def connection_deadline(self) -> float:
+        """Return a fresh per-connection deadline from the server timeout.
 
         Returns
         -------
-        _observability._NamedPipeErrorCategory | None
-            ``None`` when no reply was owed or the client closed the pipe
-            after delivery, otherwise the label describing why delivery is
-            unconfirmed.
+        float
+            One absolute monotonic budget, shared by the request read and the
+            reply delivery so neither end can renew it mid-exchange.
         """
-        if raw is None:
-            return None
-        result = _request_pipeline(self.outer, raw, "named_pipe")
-        if result.response_bytes is None:
-            # Nothing to deliver, so there is also nothing to confirm.
-            return None
-        if self._deliver_reply(handle, result.response_bytes):
-            return None
-        return "PipeError"
+        return compute_deadline(self.outer.timeout)
 
-    def _deliver_reply(self, handle: object, payload: bytes) -> bool:
-        """Write the reply and watch for the client's close.
+    def _serve_one_request(self, handle: object, started: float) -> None:
+        """Read, dispatch, and answer one request, emitting both vocabularies.
 
-        Delivery gets a fresh :data:`REPLY_TIMEOUT_SECONDS` budget rather than
-        the remainder of the request deadline. Anchoring it to the request
-        would let one slow handler deny a reply to a client that is still
-        reading, whereas a separate budget bounds the reply on its own terms
-        while still allowing the handler its full share of the exchange. The
-        shutdown event remains the other way out, so a stop is never blocked
-        by a client that has stopped reading.
+        The read, pipeline, and reply policy lives in
+        :mod:`cmd_mox.ipc._named_pipe_serving`; this method exists so the
+        transport keeps one entry point per worker thread.
+
+        Parameters
+        ----------
+        handle:
+            The connected pipe instance to serve.
+        started:
+            The :func:`time.perf_counter` reading taken when the worker began.
+        """
+        serving.serve_one_request(self, handle, started)
+
+    def _deliver_reply(self, handle: object, payload: bytes, deadline: float) -> bool:
+        """Write the reply and watch for the client's close, within *deadline*.
+
+        *deadline* is the connection's shared budget, so delivery draws the
+        remainder the request read left rather than starting a fresh one. The
+        shutdown event is the other way out, so a stop is never blocked by a
+        client that has stopped reading.
 
         Returns
         -------
@@ -609,76 +625,18 @@ class _NamedPipeState:
             ``True`` when the client closed the pipe after the reply was
             queued, ``False`` when it sent more data instead. The close
             acknowledges the exchange rather than proving the bytes were read.
-        """
+
+        Raises
+        ------
+        ReplyTimeoutError
+            If the shared deadline expires or the server stops before delivery.
+        """  # ruff: ignore[docstring-extraneous-exception] - ReplyTimeoutError is raised by ReplyDelivery.deliver
         delivery = ReplyDelivery(
             self._backend,
             stop_handle=self._win32_stop_handle,
             clock=self._clock,
         )
-        return delivery.deliver(
-            handle,
-            payload,
-            compute_deadline(REPLY_TIMEOUT_SECONDS, clock=self._clock),
-        )
-
-    @staticmethod
-    def _reply_timeout_event(exc: ReplyTimeoutError, started: float) -> WorkerEvent:
-        """Describe a reply that could not be delivered within its budget.
-
-        Returns
-        -------
-        WorkerEvent
-            A ``timeout`` event naming the reply phase when the budget
-            expired, otherwise a ``completed`` event attributed to server
-            shutdown. The cause is read from *exc*, which records what stopped
-            the wait at cancellation time; a ``stop()`` that runs during the
-            drain does not retroactively turn an expired deadline into a
-            shutdown.
-        """
-        if exc.stopped:
-            return WorkerEvent(
-                "completed",
-                error_category="ServerStopped",
-                duration_ms=_observability.elapsed_ms(started),
-            )
-        return WorkerEvent("timeout", error_category="ReplyTimeout")
-
-    @staticmethod
-    def _cancellation_event(exc: OverlappedCancelled, started: float) -> WorkerEvent:
-        """Describe a cancelled read as a bounded worker event.
-
-        Returns
-        -------
-        WorkerEvent
-            A ``timeout`` event when the deadline expired, otherwise a
-            ``completed`` event attributed to server shutdown.
-        """
-        if exc.timed_out:
-            return WorkerEvent("timeout", error_category="ReadTimeout")
-        return WorkerEvent(
-            "completed",
-            error_category="ServerStopped",
-            duration_ms=_observability.elapsed_ms(started),
-        )
-
-    @staticmethod
-    def _pipe_error_category(
-        exc: BaseException,
-    ) -> _observability._NamedPipeErrorCategory:
-        """Map a pywin32 error to a closed-set failure label.
-
-        Returns
-        -------
-        _observability._NamedPipeErrorCategory
-            One of ``"BrokenPipe"``, ``"NoData"``, or ``"PipeError"``. The
-            exception message is never used.
-        """
-        winerror = getattr(exc, "winerror", None)
-        if winerror == ERROR_BROKEN_PIPE:
-            return "BrokenPipe"
-        if winerror == ERROR_NO_DATA:
-            return "NoData"
-        return "PipeError"
+        return delivery.deliver(handle, payload, deadline)
 
     def _read_request(self, handle: object, deadline: float) -> bytes | None:
         """Read one size-bounded request from *handle* within *deadline*.
@@ -714,17 +672,23 @@ class _NamedPipeState:
 
         Raises
         ------
-        OverlappedCancelled
+        PipeReadCancelled
             If *deadline* has already expired or the server stops before the
             read completes. A pending read is cancelled and drained before the
             signal escapes.
-        """  # ruff: ignore[docstring-extraneous-exception] - OverlappedCancelled is raised by read_overlapped_chunk and stays caller-visible
-        return read_overlapped_chunk(
-            self._io_session(),
-            handle,
-            chunk_size=chunk_size,
-            deadline=deadline,
-        )
+        """
+        try:
+            return read_overlapped_chunk(
+                self._io_session(),
+                handle,
+                chunk_size=chunk_size,
+                deadline=deadline,
+            )
+        except OverlappedCancelled as exc:
+            # The serving layer reports a cancelled read through
+            # ``PipeReadCancelled``; translate the shared helper's signal so the
+            # connection vocabulary is unchanged by the I/O unification.
+            raise PipeReadCancelled(timed_out=exc.timed_out) from None
 
     def _io_session(self) -> PipeIoSession:
         """Build the overlapped-I/O session for one worker operation.

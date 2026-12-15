@@ -11,6 +11,8 @@ from __future__ import annotations
 import time
 import typing as typ
 
+from cmd_mox.ipc import _observability, named_pipe
+from cmd_mox.ipc._connection_events import CONNECTION_OPERATION
 from cmd_mox.ipc._named_pipe_limits import (
     WORKER_OPERATION,
     ClientSlot,
@@ -23,8 +25,6 @@ if typ.TYPE_CHECKING:
 
     import pytest
 
-    from cmd_mox.ipc import _observability, named_pipe
-
 #: Fields an event may never carry: they would be derived from the payload.
 _FORBIDDEN_FIELDS: typ.Final[tuple[str, ...]] = (
     "kind",
@@ -34,7 +34,7 @@ _FORBIDDEN_FIELDS: typ.Final[tuple[str, ...]] = (
 
 
 def _worker_events(
-    events: cabc.Sequence[_observability.IPCEvent], outcome: str
+    events: cabc.Sequence[_observability.ObservabilityEvent], outcome: str
 ) -> list[_observability.IPCEvent]:
     """Return captured worker events matching *outcome*.
 
@@ -46,7 +46,32 @@ def _worker_events(
     return [
         event
         for event in events
-        if event.operation == WORKER_OPERATION and event.outcome == outcome
+        if isinstance(event, _observability.IPCEvent)
+        and event.operation == WORKER_OPERATION
+        and event.outcome == outcome
+    ]
+
+
+def _connection_events(
+    events: cabc.Sequence[_observability.ObservabilityEvent],
+    outcome: str | None = None,
+) -> list[_observability.IPCEvent]:
+    """Return captured connection events, optionally filtered by *outcome*.
+
+    Connection events use the transport-neutral vocabulary both servers share,
+    so a named-pipe assertion here can be compared directly with the Unix one.
+
+    Returns
+    -------
+    list[cmd_mox.ipc._observability.IPCEvent]
+        The matching events, in emission order.
+    """
+    return [
+        event
+        for event in events
+        if isinstance(event, _observability.IPCEvent)
+        and event.operation == CONNECTION_OPERATION
+        and (outcome is None or event.outcome == outcome)
     ]
 
 

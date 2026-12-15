@@ -37,7 +37,7 @@ def test_invocation_deadline_expiry_emits_bounded_event(
     monkeypatch.setattr(shim, "invoke_server", unexpected_request)
     counters_before = _observability.counter_snapshot()
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(SystemExit) as exc,
     ):
         _execute_invocation(invocation, timeout=1.0, deadline=101.0)

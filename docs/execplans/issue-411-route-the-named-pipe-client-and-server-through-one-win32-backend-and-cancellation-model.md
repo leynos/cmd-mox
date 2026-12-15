@@ -137,6 +137,16 @@ client) and only then releases its slot.
       in-budget by the wait; added a short-write `PipeError` completion test and
       corrected the adapter wording to distinguish single-forward methods from
       the composite open operations.
+- [x] Rebased the branch onto a moved `main`, which had landed #417's
+      transport-neutral connection-event vocabulary (`_connection_events.py`,
+      `_named_pipe_serving.py`). Reconciled by adopting main's connection model
+      (a reply timeout is a `response_dropped` connection outcome, not a
+      separate worker category) while keeping this branch's `_overlapped_io`
+      unification: `_read_chunk` translates `OverlappedCancelled` back to
+      `PipeReadCancelled` for the serving layer, and `_deliver_reply` uses the
+      shared connection deadline. Dropped the now-redundant
+      `REPLY_TIMEOUT_SECONDS`/`ReplyTimeout` category. Full suite green (3474
+      passed).
 - [ ] Final review round, merge.
 
 ## Surprises & discoveries

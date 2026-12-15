@@ -365,7 +365,7 @@ def test_connect_pipe_with_retries_emits_named_pipe_retry_events(
     backend = build_fake_backend(win32file=file_fake)
     install_backend(monkeypatch, backend)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         client._connect_pipe_with_retries(backend, "pipe", _context(attempts=2))
 
     retries = [

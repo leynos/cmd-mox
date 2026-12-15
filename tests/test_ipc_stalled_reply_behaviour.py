@@ -92,7 +92,7 @@ def test_unix_server_drops_a_reply_the_client_never_reads(
         return Response(stdout=payload)
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         CallbackIPCServer(
             short_unix_socket_path,
             handler,
@@ -108,7 +108,7 @@ def test_unix_server_drops_a_reply_the_client_never_reads(
             lambda: any(
                 event.operation == "ipc.server.connection"
                 and event.outcome == "response_dropped"
-                and event.error_category == "TimeoutError"
+                and event.error_category == "timeout"
                 for event in events
             ),
             timeout=5.0,

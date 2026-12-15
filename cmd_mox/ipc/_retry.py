@@ -43,9 +43,22 @@ class RetryConfig:
         waits ``backoff * (n + 1)`` before jitter is applied, and never less
         than :data:`_MIN_RETRY_SLEEP`. Must be finite and non-negative.
     jitter:
-        Fractional randomisation of each delay, in the inclusive range from
+        Fractional randomization of each delay, in the inclusive range from
         ``0.0`` (no jitter) to ``1.0`` (up to twice the base delay). Must be
         finite.
+
+    Raises
+    ------
+    TypeError
+        If a field has the wrong type.
+    ValueError
+        If ``attempts`` is less than one, or ``backoff``/``jitter`` is negative
+        or not finite.
+
+    Examples
+    --------
+    ``RetryConfig(attempts=3, backoff=0.0, jitter=0.0)`` retries twice at once.
+    ``RetryConfig()`` uses three attempts, 0.05 s backoff, 0.2 jitter.
     """
 
     attempts: int = _DEFAULT_CONNECT_RETRIES
@@ -71,21 +84,37 @@ class RetryConfig:
 class _RetryStrategy:
     """Hooks that observe and gate one retry sequence.
 
-    Attributes
+    Parameters
     ----------
     on_failure:
         Called with the zero-based index of the attempt that failed and the
         exception it raised, before the retry decision is made. Use it for
         bounded logging; it observes the failure rather than consuming it.
     should_retry:
-        Called with the failure, the zero-based attempt index and the total
-        attempt count, and returns whether another attempt may run. It can
-        narrow which failures are retried but cannot extend the attempt
-        limit: the final attempt always re-raises. ``None`` retries every
-        failure until that limit.
+        ``should_retry(exc, attempt, max_attempts) -> bool``, called with the
+        failure, the zero-based attempt index, and the total attempt count. It
+        returns whether another attempt may run. It can narrow which failures
+        are retried but cannot extend the attempt limit: the final attempt
+        always re-raises, so a predicate that only classifies the exception
+        never replaces the operation's own final error with a synthetic loop
+        error. ``None`` retries every failure until that limit.
     sleep:
         Waits for the delay from :func:`_calculate_retry_delay`, defaulting to
         :func:`time.sleep`. Tests inject a recorder here.
+
+    Attributes
+    ----------
+    on_failure:
+        The failure observer, or ``None``.
+    should_retry:
+        The retry predicate, or ``None`` to retry every failure.
+    sleep:
+        The wait callable.
+
+    Examples
+    --------
+    ``_RetryStrategy(should_retry=lambda exc, att, mx: isinstance(exc, OSError))``
+    ``_RetryStrategy(sleep=sleeps.append)``
     """
 
     on_failure: cabc.Callable[[int, Exception], None] | None = None
@@ -102,14 +131,35 @@ def _calculate_retry_delay(
 ) -> float:
     """Return the sleep delay for a 0-based *attempt*.
 
-    Never shorter than :data:`_MIN_RETRY_SLEEP`. *uniform* draws the jitter
-    factor, so a caller can inject a seeded or recording source instead of
-    replacing the process-wide :mod:`random` module.
+    The base delay is ``backoff * (attempt + 1)``, so the first retry waits one
+    *backoff* and each later retry waits one more. When *jitter* is non-zero the
+    base is scaled by a uniform factor drawn from ``[1 - jitter, 1 + jitter]``,
+    spreading retries that would otherwise fire together. The result is never
+    shorter than :data:`_MIN_RETRY_SLEEP`.
+
+    Parameters
+    ----------
+    attempt:
+        Zero-based index of the failed attempt.
+    backoff:
+        Base delay between attempts in seconds.
+    jitter:
+        Fractional randomization of the delay, from ``0.0`` (none) to ``1.0``
+        (up to twice the base).
+    uniform:
+        Jitter source taking an inclusive ``(low, high)`` range. Injected so a
+        caller can supply a seeded or recording source instead of replacing the
+        process-wide :mod:`random` module.
 
     Returns
     -------
     float
         The bounded, optionally jittered retry delay in seconds.
+
+    Examples
+    --------
+    ``_calculate_retry_delay(0, 0.05, 0.0)`` returns ``0.05``.
+    ``_calculate_retry_delay(2, 0.05, 0.0)`` returns ``0.15``.
     """
     delay = backoff * (attempt + 1)
     if jitter:
@@ -178,14 +228,21 @@ def _retry_with_backoff[T](
 ) -> T:
     """Execute *func* until it succeeds or retries are exhausted.
 
-    The callable receives the 0-based attempt index. When provided, the
-    strategy's ``on_failure`` runs on every raised exception (e.g., for
-    logging). The strategy's ``should_retry`` decides whether to try again,
-    defaulting to retrying until the configured maximum attempts. The delay
-    between attempts is calculated from ``retry_config.backoff`` and
-    ``retry_config.jitter`` using :func:`_calculate_retry_delay`, and the wait
-    is performed via ``strategy.sleep`` (defaulting to :func:`time.sleep` when
-    *strategy* is ``None``).
+    Parameters
+    ----------
+    func:
+        Operates one attempt and receives the zero-based attempt index. Its
+        return value ends the sequence; an exception starts the retry decision.
+    retry_config:
+        Attempt limit, base backoff, and jitter. ``attempts`` counts total
+        calls, not retries after the first failure.
+    strategy:
+        Optional hooks. ``on_failure`` runs on every raised exception before
+        the retry decision, ``should_retry`` decides whether to try again, and
+        ``sleep`` performs the wait. ``None`` retries every failure and sleeps
+        with :func:`time.sleep`.
+    uniform:
+        Jitter source passed to :func:`_calculate_retry_delay`.
 
     Returns
     -------
@@ -194,8 +251,18 @@ def _retry_with_backoff[T](
 
     Notes
     -----
-    When the attempts run out, the last exception ``func`` raised propagates
-    unchanged, so callers can still catch the specific error they expect.
+    When the attempt limit is reached, or ``should_retry`` declines to
+    continue, the last exception ``func`` raised propagates unchanged; it is
+    the operation's own exception rather than a wrapper, so callers can still
+    catch the specific error they expect. A failure on the final attempt
+    re-raises at once rather than sleeping once more, and ``should_retry``
+    cannot extend the attempt limit: a predicate that only classifies the
+    exception still cannot replace that final error with a synthetic loop
+    error.
+
+    Examples
+    --------
+    ``_retry_with_backoff(attempt_fn, retry_config=RetryConfig(attempts=3))``
     """
     max_attempts = retry_config.attempts
     strat = strategy if strategy is not None else _RetryStrategy()

@@ -92,9 +92,11 @@ class ReplyDelivery:
     -----
     Confirmation is bounded by the reply deadline. A client that keeps the
     pipe open past it has its probe read cancelled and drained, and delivery
-    raises :class:`ReplyTimeoutError`, which the worker records as a terminal
-    ``Timeout`` event. ``deliver`` returns ``False`` only when the client sends
-    more data instead of closing, leaving the reply unconfirmed.
+    raises :class:`ReplyTimeoutError`, a :class:`TimeoutError` subclass that the
+    serving layer reports as a ``response_dropped`` connection outcome with
+    category ``timeout`` (or as a shutdown when the server is stopping).
+    ``deliver`` returns ``False`` only when the client sends more data instead
+    of closing, leaving the reply unconfirmed.
     """
 
     def __init__(

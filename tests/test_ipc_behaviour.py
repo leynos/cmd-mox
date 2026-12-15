@@ -585,7 +585,7 @@ def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() ->
 
     with (
         EnvironmentManager() as env,
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
     ):
         assert env.shim_dir is not None, "Assertion failed"
         socket_path = env.socket_path
@@ -609,7 +609,7 @@ def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() ->
                     sum(
                         event.operation == "ipc.server.connection"
                         and event.outcome == "response_dropped"
-                        and event.error_category == "TimeoutError"
+                        and event.error_category == "timeout"
                         for event in events
                     )
                     == 2

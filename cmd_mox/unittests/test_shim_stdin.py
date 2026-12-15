@@ -76,7 +76,7 @@ def test_successful_stdin_capture_emits_bounded_completion(
         invocation = _create_invocation("shim", timeout=1.0)
 
     assert invocation.stdin == "secret payload", "non-TTY stdin was not captured"
-    [event] = events
+    [event] = _observability.stdin_capture_events(events)
     assert event.operation == "ipc.shim.stdin_read", "Wrong stdin event operation"
     assert event.outcome == "success", "capture completion was not recorded"
     assert event.strategy == "fallback", "capture completion lost its strategy"
@@ -259,7 +259,7 @@ def test_create_invocation_observes_stdin_failure_without_error_text(
     )
     assert "leak" not in diagnostic, "stdin exception details must not reach stderr"
     assert "leak" not in caplog.text, "stdin exception details must not reach logs"
-    [event] = events
+    [event] = _observability.stdin_capture_events(events)
     assert event.operation == "ipc.shim.stdin_read", "Wrong stdin event operation"
     assert event.outcome == "read_failed", "Stdin failure outcome was not recorded"
     assert event.error_category == "OSError", "Wrong stdin error category"

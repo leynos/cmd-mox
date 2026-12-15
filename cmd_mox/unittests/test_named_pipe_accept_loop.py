@@ -53,7 +53,7 @@ def test_serve_forever_spawns_handler_until_stopped(
 
     monkeypatch.setattr(state, "_spawn_handler_thread", fake_spawn)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         state.serve_forever()
 
     assert spawned == [handle], "the client was not dispatched to a handler"

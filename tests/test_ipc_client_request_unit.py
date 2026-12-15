@@ -460,7 +460,7 @@ def test_perform_request_emits_start_then_success_in_order(
 
     monkeypatch.setattr(ipc_client, "_dispatch_request", dispatch)
 
-    with _observability.capture_events() as captured:
+    with _observability.capture_ipc_events() as captured:
         result = ipc_client._perform_request(b"payload", "invocation", _context())
 
     events = list(captured)
@@ -491,7 +491,7 @@ def test_perform_request_emits_an_error_event_and_reraises(
     monkeypatch.setattr(ipc_client, "_dispatch_request", dispatch)
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(TimeoutError) as excinfo,
     ):
         ipc_client._perform_request(b"payload", "invocation", _context())
@@ -540,7 +540,7 @@ def test_perform_request_uses_the_client_event_operation(
     )
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(RuntimeError),
     ):
         ipc_client._perform_request(b"payload", "invocation", _context())

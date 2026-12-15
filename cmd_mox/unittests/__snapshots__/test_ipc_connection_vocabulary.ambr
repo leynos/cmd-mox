@@ -1,0 +1,38 @@
+# serializer version: 1
+# name: test_the_shared_vocabulary_matches_its_snapshot
+  dict({
+    'categories': list([
+      'ClientLimitReached',
+      'MessageTooLargeError',
+      'ServerStopping',
+      'ThreadStartFailed',
+      'peer_closed',
+      'timeout',
+      'transport_error',
+    ]),
+    'counter_categories': list([
+      'ClientLimitReached',
+      'MessageTooLargeError',
+      'PipeMessageTooLargeError',
+      'ServerStopped',
+      'ServerStopping',
+      'ThreadStartFailed',
+      'os_error',
+      'peer_closed',
+      'runtime_error',
+      'timeout',
+      'transport_error',
+      'type_error',
+      'unsupported_platform',
+      'value_error',
+      'windows_unsupported',
+    ]),
+    'outcomes': list([
+      'read_size_rejected',
+      'receive_closed',
+      'receive_timeout',
+      'rejected',
+      'response_dropped',
+    ]),
+  })
+# ---

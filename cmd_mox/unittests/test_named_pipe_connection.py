@@ -11,6 +11,7 @@ import logging
 
 import pytest
 
+from cmd_mox.ipc import named_pipe
 from cmd_mox.ipc.windows import (
     ERROR_BROKEN_PIPE,
     ERROR_IO_PENDING,
@@ -163,17 +164,19 @@ def test_handle_connection_error_reports_the_exact_failure(
 @pytest.mark.parametrize(
     ("winerror", "expected"),
     [
-        pytest.param(ERROR_BROKEN_PIPE, "BrokenPipe", id="broken-pipe"),
-        pytest.param(ERROR_NO_DATA, "NoData", id="no-data"),
-        pytest.param(UNEXPECTED_WINERROR, "PipeError", id="unexpected"),
-        pytest.param(None, "PipeError", id="no-winerror"),
+        pytest.param(ERROR_BROKEN_PIPE, True, id="broken-pipe"),
+        pytest.param(ERROR_NO_DATA, True, id="no-data"),
+        pytest.param(UNEXPECTED_WINERROR, False, id="unexpected"),
+        pytest.param(None, False, id="no-winerror"),
     ],
 )
-def test_pipe_error_category_maps_every_error_code(
-    winerror: int | None, expected: str
+def test_peer_close_detection_maps_every_error_code(
+    winerror: int | None, *, expected: bool
 ) -> None:
-    """Error codes map to the closed set of failure labels."""
-    assert build_state()._pipe_error_category(FakeWinError(winerror)) == expected
+    """Only the two disconnect codes count as the peer closing the pipe."""
+    assert named_pipe.serving.is_peer_close(FakeWinError(winerror)) is expected, (
+        f"winerror {winerror} should map to peer_close={expected}"
+    )
 
 
 def test_try_connect_pipe_awaits_a_pending_connection(

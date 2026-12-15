@@ -44,30 +44,30 @@ show code or behaviour that 0.3.0 no longer supports:
 
 ## Impact at a glance
 
-| Priority           | Area                                                                                          | Who is affected                                                        | What to do                                                                                      |
-| ------------------ | --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| Required           | [Python version](#1-move-to-python-312-or-newer)                                              | Suites still running on Python 3.11                                    | Run the suite on Python 3.12 or newer.                                                          |
-| Required if called | [Repeated argument expectations](#2-use-one-argument-expectation-per-double)                  | Tests that call `with_args()` twice on one command                     | Replace a second `with_args()` or `with_matching_args()` on one double with a `runs()` handler. |
-| Required if called | [`with_matching_args()` values](#3-pass-literal-strings-or-comparators-to-with_matching_args) | Tests that pass non-callable matchers other than strings               | Pass a string or a comparator in each position.                                                 |
-| Required if called | [`times()` counts](#4-pass-valid-counts-and-expect-spy-counts-to-be-verified)                 | Tests that set `times()` on spies, or pass unusual counts              | Pass a non-negative `int`; expect explicit spy counts to be verified.                           |
-| Required if called | [Ordering toggles](#5-apply-ordering-toggles-deliberately)                                    | Tests that call `double.expectation.in_order()` or `any_order()`       | Check tests that call `double.expectation.in_order()` or `any_order()`.                         |
-| Required if called | [`CommandDouble` attributes](#6-treat-commanddouble-as-a-plain-class)                         | Code that catches spy misuse, sets ad hoc attributes, or weakrefs      | Fix misspelt methods, ad hoc attributes, weak references, and caught spy misuse.                |
-| Required if called | [Handler environment](#7-read-with_env-values-from-the-invocation)                            | Handlers that read `with_env()` values from `os.environ`               | Read `with_env()` values from `invocation.env`.                                                 |
-| Required if called | [Standard input](#8-close-standard-input-before-waiting-for-a-command)                        | Code that runs commands with an open stdin pipe                        | Close or redirect a command's standard input.                                                   |
-| Required if called | [IPC payloads](#9-build-and-parse-payloads-with-cmd_moxipcwire)                               | Tools that build or parse IPC payloads by hand                         | Use the `cmd_mox.ipc.wire` functions.                                                           |
-| Required if called | [Passthrough handler errors](#10-catch-passthrough-handler-failures-by-their-real-class)      | Custom IPC servers with a `passthrough_handler`                        | Catch the handler's own exception class.                                                        |
-| Required if called | [Diagnostic text](#11-update-assertions-on-diagnostic-text)                                   | Tests that assert on the text of CmdMox errors                         | Update assertions that match masked values.                                                     |
-| Required if called | [Moved internal names](#12-stop-importing-moved-internal-names)                               | Code importing CmdMox private modules or the installed `tests` package | Import from the new private modules, or stop importing `tests`.                                 |
-| Review if enabled  | [IPC limits](#13-check-ipc-message-and-client-limits)                                         | Tools that send very large messages or hold many shims open            | Check custom IPC tools against the 8 MiB and 64-client limits.                                  |
-| Recommended        | [`create_shims`](#14-replace-create_shim_symlinks-with-create_shims)                          | Code that calls `create_shim_symlinks`                                 | Rename calls to `create_shim_symlinks`.                                                         |
-| Recommended        | [Platform override](#15-stop-using-the-platform-override)                                     | Code that sets `CMD_MOX_PLATFORM_OVERRIDE` or passes `platform=`       | Stop setting `CMD_MOX_PLATFORM_OVERRIDE` or passing `platform=`.                                |
-| Review if enabled  | [Fixture versions](#16-check-fixture-versions-and-validation)                                 | Users of pre-release record-mode fixtures                              | Pre-release record mode: fix fixtures that fail strict validation.                              |
-| Review if enabled  | [Fixture bytes](#17-check-fixture-encoding-and-durability)                                    | Users of pre-release record-mode fixtures                              | Pre-release record mode: re-save non-UTF-8 fixtures; allow for `0o600`.                         |
-| Review if enabled  | [Recorded environment](#18-re-record-fixtures-that-captured-host-data)                        | Users of pre-release record-mode fixtures                              | Pre-release record mode: re-record fixtures that captured host data.                            |
-| Review if enabled  | [Recording durations](#19-stop-expecting-zero-durations)                                      | Tests that assert on recorded durations                                | Pre-release record mode: stop expecting `duration_ms == 0`.                                     |
-| Review if enabled  | [Recording sessions](#20-start-sessions-before-finalizing-them)                               | Code that drives `RecordingSession` directly                           | Pre-release record mode: start sessions before finalizing them.                                 |
-| Required if called | [Removed double aliases](#21-replace-the-removed-double-aliases)                              | Code importing `StubCommand`, `MockCommand`, or `SpyCommand`           | Import `CommandDouble` and compare `double.kind` with `DoubleKind`.                             |
-| Required if called | [Response-policy imports](#22-import-policy-names-from-cmd_moxresponse_policy)                | Code importing policy names from `cmd_mox.response_strategy`           | Import them from `cmd_mox.response_policy`.                                                     |
+| Priority           | Area                                                                                                     | Who is affected                                                                      | What to do                                                                                             |
+| ------------------ | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| Required           | [Python version](#1-move-to-python-312-or-newer)                                                         | Suites still running on Python 3.11                                                  | Run the suite on Python 3.12 or newer.                                                                 |
+| Required if called | [Repeated argument expectations](#2-use-one-argument-expectation-per-double)                             | Tests that call `with_args()` twice on one command                                   | Replace a second `with_args()` or `with_matching_args()` on one double with a `runs()` handler.        |
+| Required if called | [`with_matching_args()` values](#3-pass-literal-strings-or-comparators-to-with_matching_args)            | Tests that pass non-callable matchers other than strings                             | Pass a string or a comparator in each position.                                                        |
+| Required if called | [`times()` counts](#4-pass-valid-counts-and-expect-spy-counts-to-be-verified)                            | Tests that set `times()` on spies, or pass unusual counts                            | Pass a non-negative `int`; expect explicit spy counts to be verified.                                  |
+| Required if called | [Ordering toggles](#5-apply-ordering-toggles-deliberately)                                               | Tests that call `double.expectation.in_order()` or `any_order()`                     | Check tests that call `double.expectation.in_order()` or `any_order()`.                                |
+| Required if called | [`CommandDouble` attributes](#6-treat-commanddouble-as-a-plain-class)                                    | Code that catches spy misuse, sets ad hoc attributes, or weakrefs                    | Fix misspelt methods, ad hoc attributes, weak references, and caught spy misuse.                       |
+| Required if called | [Handler environment](#7-read-with_env-values-from-the-invocation)                                       | Handlers that read `with_env()` values from `os.environ`                             | Read `with_env()` values from `invocation.env`.                                                        |
+| Required if called | [Standard input](#8-close-standard-input-before-waiting-for-a-command)                                   | Code that runs commands with an open stdin pipe                                      | Close or redirect a command's standard input.                                                          |
+| Required if called | [IPC payloads](#9-build-and-parse-payloads-with-cmd_moxipcwire)                                          | Tools that build or parse IPC payloads by hand                                       | Use the `cmd_mox.ipc.wire` functions.                                                                  |
+| Required if called | [Passthrough handler errors](#10-catch-passthrough-handler-failures-by-their-real-class)                 | Custom IPC servers with a `passthrough_handler`                                      | Catch the handler's own exception class.                                                               |
+| Required if called | [Diagnostic text](#11-update-assertions-on-diagnostic-text)                                              | Tests that assert on the text of CmdMox errors                                       | Update assertions that match masked values.                                                            |
+| Required if called | [Moved internal names](#12-stop-importing-moved-internal-names)                                          | Code importing CmdMox private modules or the installed `tests` package               | Import from the new private modules, or stop importing `tests`.                                        |
+| Review if enabled  | [IPC limits and observability](#13-check-ipc-message-and-client-limits-and-the-observability-vocabulary) | Tools that send very large messages, hold many shims open, or match event categories | Check custom IPC tools against the 8 MiB and 64-client limits; match the shared connection categories. |
+| Recommended        | [`create_shims`](#14-replace-create_shim_symlinks-with-create_shims)                                     | Code that calls `create_shim_symlinks`                                               | Rename calls to `create_shim_symlinks`.                                                                |
+| Recommended        | [Platform override](#15-stop-using-the-platform-override)                                                | Code that sets `CMD_MOX_PLATFORM_OVERRIDE` or passes `platform=`                     | Stop setting `CMD_MOX_PLATFORM_OVERRIDE` or passing `platform=`.                                       |
+| Review if enabled  | [Fixture versions](#16-check-fixture-versions-and-validation)                                            | Users of pre-release record-mode fixtures                                            | Pre-release record mode: fix fixtures that fail strict validation.                                     |
+| Review if enabled  | [Fixture bytes](#17-check-fixture-encoding-and-durability)                                               | Users of pre-release record-mode fixtures                                            | Pre-release record mode: re-save non-UTF-8 fixtures; allow for `0o600`.                                |
+| Review if enabled  | [Recorded environment](#18-re-record-fixtures-that-captured-host-data)                                   | Users of pre-release record-mode fixtures                                            | Pre-release record mode: re-record fixtures that captured host data.                                   |
+| Review if enabled  | [Recording durations](#19-stop-expecting-zero-durations)                                                 | Tests that assert on recorded durations                                              | Pre-release record mode: stop expecting `duration_ms == 0`.                                            |
+| Review if enabled  | [Recording sessions](#20-start-sessions-before-finalizing-them)                                          | Code that drives `RecordingSession` directly                                         | Pre-release record mode: start sessions before finalizing them.                                        |
+| Required if called | [Removed double aliases](#21-replace-the-removed-double-aliases)                                         | Code importing `StubCommand`, `MockCommand`, or `SpyCommand`                         | Import `CommandDouble` and compare `double.kind` with `DoubleKind`.                                    |
+| Required if called | [Response-policy imports](#22-import-policy-names-from-cmd_moxresponse_policy)                           | Code importing policy names from `cmd_mox.response_strategy`                         | Import them from `cmd_mox.response_policy`.                                                            |
 
 _Table 1: Obligations when moving from v0.2.0 to v0.3.0._
 
@@ -456,7 +456,7 @@ These names were never part of the documented API, but were importable:
   or `examples` packages. The 0.2.0 wheel installed a `tests` package by
   mistake; code that imported from it must vendor what it needs.
 
-## 13. Check IPC message and client limits
+## 13. Check IPC message and client limits, and the observability vocabulary
 
 In 0.2 neither transport limited message size or concurrency. In 0.3.0 both
 accept messages of at most 8 MiB and serve at most 64 clients at once. An
@@ -470,7 +470,24 @@ shared by reading the request and delivering the reply, and `accept_timeout` is
 the accept loop's polling interval rather than a limit on clients; on Unix it
 bounds how quickly an idle `stop()` is noticed. (0.3.0-beta2 replaces
 `TimeoutConfig` with scalar `timeout` and `accept_timeout` keywords; see the
-[IPC surface migration note](ipc-surface-migration-note.md).)
+[IPC surface migration note](ipc-surface-migration-note.md).) The budget is
+still not a single end-to-end deadline: the request read and the one reply
+delivery each draw on what remains of it, `accept_timeout` is the accept loop's
+poll interval, and `stop()` has no hard total bound while a handler runs past
+its budget.
+
+Observability is unified across the two transports. A connection outcome is a
+single `ipc.server.connection` event with the transport-neutral categories
+`timeout`, `peer_closed`, and `transport_error` in place of the previous
+per-transport exception and Win32 names, and those categories now appear in
+counter keys. The named-pipe worker keeps only its own lifecycle outcomes
+(`admitted`, `rejected`, `completed`, `read_size_rejected`), and the shim's
+stdin capture is a distinct `StdinCaptureEvent` rather than an `IPCEvent`. Any
+tooling that matched the old category strings (`TimeoutError`, `BrokenPipe`,
+`ReadTimeout`, `ServerStopped` on a connection event) should match the shared
+categories and, for a worker's own lifetime, the worker outcomes. Instance
+timeout and deadline semantics themselves are unchanged; their pending
+unification is tracked in issue #409.
 
 ## 14. Replace `create_shim_symlinks` with `create_shims`
 

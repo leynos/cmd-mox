@@ -399,6 +399,64 @@ exposure is deliberate and belongs to the documented boundary in the
 [design document](python-native-command-mocking-design.md#994-environment-values-in-error-diagnostics),
 which also lists every structured diagnostic covered by argument redaction.
 
+## Adding a comparator
+
+A comparator is the extension point for argument matching. The contract is
+structural rather than hierarchical: `Comparator` in `cmd_mox/comparators.py`
+is a `typing.Protocol` with a single `__call__(self, value: str) -> bool`
+method, and nothing inherits from it. Any callable that takes one argument
+string and returns a truthy value is a comparator, and `with_matching_args()`
+accepts it.
+
+The matching rules are worth restating because they decide how a new comparator
+behaves:
+
+- One matcher pairs with exactly one argument. The arity must match the call's
+  argument count, or the expectation is a mismatch.
+- The expression is evaluated with `bool()`, so a comparator may return any
+  object with an honest truth value.
+- A comparator that raises an `Exception` subclass is treated as a non-match
+  during matching. That exception is not propagated out of `matches()`;
+  `SystemExit` and `KeyboardInterrupt` are not caught at that boundary.
+- During verification, an exception is reported as
+  `arg[i]=... predicate <repr> raised <Error>: <message>`, so the failure
+  reason names the exception class and message.
+- A comparator used at a position the call or expectation marks sensitive is
+  masked: the diagnostic keeps only the exception class name, because the
+  argument and the matcher `repr` can both carry the secret.
+- Fail-fast rejection never invokes a comparator. `definite_mismatch_reason()`
+  checks literal arguments, matcher arity, literal matchers, and literal stdin,
+  so a comparator must remain pure and free of side effects that the replay
+  path depends on.
+
+Built-in comparators derive `__repr__` from `_ReprMixin`, which renders the
+class name followed by the public attributes sorted by name. A new comparator
+should either follow that convention or provide an explicit `__repr__`.
+
+To add one:
+
+1. Implement the class in `cmd_mox/comparators.py`, with a NumPy-style
+   docstring and a `__call__` whose return is a truth value.
+2. Add the name to `__all__` in `cmd_mox/comparators.py`, keeping the list
+   sorted.
+3. Export it from `cmd_mox/__init__.py` by adding it to the comparator import
+   and to `__all__`.
+4. Document it in `docs/users-guide.md` in both the
+   [flexible arguments](users-guide.md#flexible-arguments-with-comparators)
+   bullet list and the API reference's `Matchers (comparators)` list, with a
+   `tested-example` fence if it needs a worked example. The bullet list
+   introduces the built-ins with a count ("CmdMox ships six comparators"), so
+   update that number when adding one.
+5. Add unit tests to `tests/test_comparators.py` covering the match, the
+   non-match, the `repr`, and any exception behaviour.
+
+`tests/test_users_guide_public_api.py` enforces the user's guide half: every
+name exported in `cmd_mox.__all__` must appear in backticks inside the
+`api-reference` block. The check is presence only, so it verifies that the name
+is documented and not that the description is accurate. `Comparator` itself is
+deliberately not exported from `cmd_mox`, so a comparator is discovered through
+its call signature rather than by importing the protocol.
+
 ## Command double internals
 
 `CommandDouble` is a plain class with an explicit `__slots__` tuple. Earlier
@@ -873,6 +931,70 @@ uv run pytest cmd_mox/unittests/test_fixture_file.py \
 Run the focused tests again without `--snapshot-update` before committing so
 that the committed snapshots are verified rather than rewritten.
 
+## Where tests go
+
+Four locations hold tests, and each has a distinct role. `testpaths` in
+`pyproject.toml` names `cmd_mox/unittests/`, `tests/`, and `examples/`
+directly; the `features/` scenarios are collected through the bound
+`tests/test_*_bdd.py` modules rather than as a tree of their own.
+
+| Area                           | Responsibility                                                                                                          | Command     |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `cmd_mox/unittests/`           | Unit tests for one internal module or helper, shipped inside the package, with shared fakes in the same tree.           | `make test` |
+| `tests/`                       | Behavioural and integration tests: whole-controller flows, process-boundary tests, and contracts over repository files. | `make test` |
+| `features/` and `tests/steps/` | Gherkin scenarios and their step definitions, bound by `@scenario` in the `tests/test_*_bdd.py` modules.                | `make bdd`  |
+| `examples/`                    | Runnable examples of the public API, written from a reader's point of view rather than as unit tests.                   | `make test` |
+
+_Table 3: Test areas, their responsibilities, and the make targets that run
+them._
+
+Placement rules:
+
+- A test that exercises one internal function or helper belongs in
+  `cmd_mox/unittests/`. Tests there may import private names; tests elsewhere
+  should prefer the public surface.
+- A test that drives the controller, a shim, or a real child process belongs in
+  `tests/`. The tree root carries no `__init__.py`, so Pylint walks it as a
+  plain directory and the module ceiling applies to every module in it.
+- A user-visible workflow with more than a couple of steps belongs in a
+  `features/*.feature` file with its steps in `tests/steps/`, bound by a
+  `@scenario` in the matching `tests/test_*_bdd.py` module.
+- A snippet a reader would copy belongs in `examples/`, using
+  `examples/_utils.resolve_command()` so it also resolves on Windows.
+- Shared fakes and fixtures live beside the tree that uses them:
+  `cmd_mox/unittests/` holds the Windows, stdin, and named-pipe doubles, and
+  `tests/helpers/` holds the documentation, release, and IPC helpers.
+
+Discovery and targets:
+
+- `make test` runs the whole suite through `uv_gate` in the `dev` group, in
+  parallel with `pytest-xdist`.
+- `make bdd` runs the representative modules listed in `BDD_MODULES`; a version
+  bump can break step injection in every module while collection still passes,
+  so the gate executes scenarios rather than collecting them.
+- Tests that bind Unix domain sockets carry
+  `@pytest.mark.requires_unix_sockets`; the marker is skipped automatically
+  where Unix sockets are unavailable. Tests in `tests/` should also take the
+  `short_unix_socket_path` fixture, which `tests/conftest.py` provides, so the
+  path stays under the platform's length limit.
+- Tests that need a genuine Windows host are listed in `WINDOWS_SMOKE_ARGS` in
+  the `Makefile` and run through `make windows-smoke`. Everywhere else,
+  Windows-only code is exercised by injecting a stand-in module or backend, as
+  [Named-pipe backend selection](#named-pipe-backend-selection) describes.
+- Keep each module under the 800-line ceiling enforced for `tests/`; see
+  [the module ceiling paragraph](#pyprojecttoml-lint-configuration) for why
+  `cmd_mox/unittests/` is not linted for length.
+
+Documentation examples are not a separate test tree. Fenced blocks in the three
+gated documents are checked by the documentation example gate: `tested-example`
+fences are executed in a child interpreter and `fixture-example` fences are
+loaded, while `shell-example` and `illustrative-example` fences are published
+but not run. An example is therefore tested by placing it in one of those
+documents with the right marker rather than by copying it into a test module.
+The gate covers only those documents, so prose in this guide is not executed.
+See the [documentation example gate](#documentation-example-gate) section for
+the markers and the limits.
+
 ## Property-based testing
 
 The development dependency group includes
@@ -1053,6 +1175,99 @@ Test conventions introduced with the helper:
   imported, because the mutation trampoline cannot be imported from a child
   process outside the sandbox root.
 
+## Shim process startup
+
+`cmd_mox.shimgen` writes the entries and `cmd_mox.shim` is the script those
+entries run. `cmd_mox.shim_health` is the read-only classifier behind both
+paths, and `cmd_mox.shim_publish` performs the Windows launcher write.
+
+### Generation and registration
+
+`create_shims()` is the bulk path. `CmdMox._start_ipc_server()` calls it with
+the session's shim directory and the full command set when replay begins, and
+it replaces existing entries in that session-private directory. `ensure_shim()`
+is the late-registration path: `CmdMox.register_command()` calls it only while
+the controller is in `Phase.REPLAY` and the environment has a shim directory,
+so a double registered after replay still gets a usable entry without
+restarting the IPC server. A failed late registration discards only the name it
+added, so the same command can be registered again once the underlying problem
+is fixed.
+
+`ensure_shim()` validates the directory and command name, then classifies the
+existing entry through `inspect_shim()`. A `ShimHealth.HEALTHY` entry is reused
+untouched, a `ShimHealth.REPAIRABLE` one is rewritten, and a
+`ShimHealth.FOREIGN` one raises `FileExistsError`. The template is checked for
+existence and executability only on the repair path, so a healthy shim costs no
+writes. On Windows, health is an exact byte comparison against the launcher the
+generator would write now, so that byte sequence is the definition of a healthy
+entry.
+
+The write itself has two shapes. On POSIX the entry is a symlink to
+`SHIM_PATH`, which is the resolved path of `cmd_mox/shim.py`. On Windows it is a
+`name.cmd` batch launcher that runs `SHIM_PATH` with the current interpreter,
+and the launcher bytes are rebuilt from the current interpreter on each
+inspection and compared byte for byte.
+
+The two entry points apply different replacement policies. `create_shims()` is
+the bulk creator: in the session-private directory it replaces an existing
+entry without classifying it, so a symlink or a matching launcher is
+overwritten in place, and on POSIX an existing regular file still raises
+`FileExistsError`. `ensure_shim()` instead reuses a healthy entry and rewrites
+only a repairable one, which on POSIX includes a dangling or foreign-targeted
+symlink; a foreign entry raises. `create_shim_symlinks()` remains as a
+deprecated alias for `create_shims()`.
+
+### Execution
+
+`cmd_mox/shim.py` is the code every shim entry runs, in this order:
+
+1. The module performs its own standard-library imports first, including
+   `uuid`, before any bootstrap runs.
+2. It puts the package root on `sys.path`, so execution through a symlink in
+   the temporary shim directory still imports the installed package.
+3. In script mode the `if __name__ == "__main__"` guard loads
+   `bootstrap_shim_path` from `_shim_bootstrap.py` without importing the
+   package, and calls it before the package imports; an imported shim module
+   imports it directly instead. `main()` calls it again, and it is idempotent,
+   so the duplicate call does not mutate `sys.path` twice.
+4. `bootstrap_shim_path()` removes the package directory and any
+   `__editable__` markers from `sys.path` temporarily while it loads and caches
+   the standard-library `platform`, then restores the removed entries in a
+   `finally` block. Its job is to bind the standard-library `platform` into
+   `sys.modules` so the package's own `platform.py` cannot shadow it; it runs
+   after the module's top-level standard-library imports, so it does not govern
+   those.
+5. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
+   otherwise takes the executable name the shim was invoked under.
+6. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
+   monotonic deadline.
+7. `_create_invocation()` captures standard input under that deadline and
+   copies the environment into an `Invocation`.
+8. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
+   the reply sends the invocation through `_handle_passthrough()` and
+   `_run_real_command()`, and `report_passthrough_result()` returns the result.
+9. `_write_response()` applies the response environment, then writes `stdout`
+   and `stderr`, then raises `SystemExit` with the response's status.
+10. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
+    worker outlived its deadline does it flush the streams and call `os._exit()`
+    with the same status.
+
+The process-exit boundary is the distinction that matters for new code. A shim
+entered in-process keeps the caller's streams and never calls `os._exit()`;
+that is why `main()` can be tested directly. See
+[IPC deadlines and stdin reads](#ipc-deadlines-and-stdin-reads) for the
+deadline contract the shim carries, and
+[Shim path filtering](#shim-path-filtering) for the bootstrap query itself.
+
+Coverage is split by role. `cmd_mox/unittests/test_shim_generation.py`,
+`test_shim_health.py`, and `test_shim_paths.py` hold generation,
+classification, and path layout. `test_shim.py`, `test_shim_execution.py`,
+`test_shim_dispatch_deadline.py`, and `test_shim_stdin.py` hold in-process
+execution. `tests/test_shim_startup.py` and `tests/test_shim_timeout.py` drive
+`shim.main()` in-process, with `test_shim_startup.py` also spawning a shim as a
+child process for its stdlib-shadowing case. `tests/test_shim_stdin_timeout.py`
+starts the generated launcher as a child process.
+
 ## Shim path filtering
 
 `cmd_mox._shim_bootstrap._should_remove_path_entry` is the boolean query behind
@@ -1171,6 +1386,124 @@ feature files keep parsing. It deliberately changes nothing. Scenarios that
 need the Windows branch patch `cmd_mox._path_utils.IS_WINDOWS` instead. See
 [Behavioural test gate and pytest-bdd compatibility](#behavioural-test-gate-and-pytest-bdd-compatibility).
 
+## IPC architecture map
+
+The IPC package is a strict layering. `cmd_mox.domain` owns the
+transport-independent values (`Invocation`, `Response`, `PassthroughRequest`,
+and `PassthroughResult`), and `cmd_mox.ipc.wire` converts between those values
+and JSON-ready payloads. Model conversion belongs to the wire codec: everything
+above it speaks domain values, and the wire layer is the only place that builds
+or validates a model payload dictionary.
+
+Envelope handling is the exception. The client adds the `kind` and
+`correlation_id` fields around the wire payload, and the shared server core
+reads `kind` to select a handler and strips both envelope fields before the
+wire decoder sees the body. That envelope code lives in the client and in
+`_server_core`, not in `wire.py`.
+
+The client and the two server transports sit side by side over a shared core.
+`cmd_mox.ipc.client` sends a request and decodes the reply.
+`cmd_mox.ipc.server` and `cmd_mox.ipc.named_pipe` are sibling transports over
+`cmd_mox.ipc._server_core`, which owns the lifecycle scaffolding, the request
+pipeline, and dispatch. `cmd_mox.ipc._unix_server_base` resolves the platform's
+Unix server class lazily. `cmd_mox.ipc.windows` holds the package's single
+`pywin32` import guard, the pipe framing helpers, and the `NamedPipeBackend`
+port. The Win32 adapter injects itself into the named-pipe state; the client
+does not use that port, and binds the `windows` helpers directly.
+
+For screen readers: The diagram reads top to bottom as importer above imported.
+The wire codec imports the domain values. The client and the shared server core
+import the wire codec, and the core also imports the domain values. The Unix
+and named-pipe transports import the core and inherit their base server from
+it. The Unix transport imports the Unix base resolver. The client, the
+named-pipe transport, and the Win32 adapter import the Windows module. The
+named-pipe transport constructs and injects the Win32 adapter through
+`NamedPipeServer._create_backend`.
+
+```mermaid
+flowchart TD
+    accTitle: CmdMox IPC module layering
+    accDescr {
+      Import edges point from importer to imported. The wire codec imports
+      the domain values. The client and the shared server core import the
+      wire codec, and the core also imports the domain values. The Unix and
+      named-pipe transports import the core and inherit their base server
+      from it. The Unix transport imports the Unix base resolver. The
+      client, the named-pipe transport, and the Win32 adapter import the
+      Windows module. The named-pipe transport constructs and injects the
+      Win32 adapter through _create_backend.
+    }
+    DOM["cmd_mox.domain<br/>Invocation, Response,<br/>PassthroughRequest, PassthroughResult"]
+    WIRE["cmd_mox.ipc.wire<br/>JSON encode and strict decode"]
+    CLIENT["cmd_mox.ipc.client<br/>invoke_server,<br/>report_passthrough_result"]
+    SERVER["cmd_mox.ipc.server<br/>IPCServer, CallbackIPCServer"]
+    PIPE["cmd_mox.ipc.named_pipe<br/>NamedPipeServer,<br/>CallbackNamedPipeServer"]
+    CORE["cmd_mox.ipc._server_core<br/>_BaseIPCServer, _CallbackServerBase,<br/>request pipeline"]
+    UNIXBASE["cmd_mox.ipc._unix_server_base<br/>resolve_unix_server_base"]
+    WIN["cmd_mox.ipc.windows<br/>pywin32 guard, pipe helpers,<br/>NamedPipeBackend"]
+    BACKEND["cmd_mox.ipc._win32_named_pipe_backend<br/>Win32NamedPipeBackend"]
+
+    WIRE -- imports --> DOM
+    CLIENT -- imports --> WIRE
+    CORE -- imports --> WIRE
+    CORE -- imports --> DOM
+    SERVER -- "imports; inherits its base server" --> CORE
+    PIPE -- "imports; inherits its base server" --> CORE
+    SERVER -- imports --> UNIXBASE
+    CLIENT -- imports --> WIN
+    PIPE -- imports --> WIN
+    BACKEND -- imports --> WIN
+    PIPE -. "constructs and injects" .-> BACKEND
+```
+
+_Figure: Domain, wire, client, and the two transports over the shared server
+core, with the Unix base resolver and the Windows backend port._
+
+The public package surface is a separate concern from the layering.
+`cmd_mox.ipc.__init__` re-exports the domain values for compatibility and the
+supported client and server names; `tests/test_ipc_public_api.py` pins that
+`__all__` snapshot. The private modules are the extension seams described below.
+
+The runtime path through this stack is the same on both transports:
+
+1. The generated shim's `main()` calls `bootstrap_shim_path()`.
+2. `_resolve_command_name()` determines which command the shim represents.
+3. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
+   monotonic deadline from it.
+4. `_create_invocation()` captures standard input within that deadline and
+   copies the environment.
+5. `invoke_server()` encodes the invocation and sends it over the host's
+   transport.
+6. The server's `_request_pipeline()` parses, validates, and dispatches to
+   `handle_invocation`, and the controller's response travels back.
+7. A response carrying a passthrough directive sends the shim to the real
+   command; `report_passthrough_result()` returns the result to the server.
+8. `_write_response()` applies any response environment, writes the standard
+   streams, and exits with the response's status.
+
+Transport handling and dispatch stay apart: the transports own framing and
+connection limits, and the shared core owns parsing, validation, dispatch, and
+observability. Do not move payload dictionaries, `pywin32` constants, or socket
+operations across that boundary.
+
+Each transport has distinct deadline behaviour. On Unix the remaining budget is
+applied before each blocking socket operation. On Windows the client reuses the
+deadline the caller supplied; it computes one after encoding only when no
+deadline was supplied. The shim supplies its deadline from before stdin
+capture, so a Windows request, report, and passthrough share that original
+budget. The shared arithmetic lives in `cmd_mox/ipc/deadline.py`. For the rest
+of the contract, see:
+
+- [IPC deadlines and stdin reads](#ipc-deadlines-and-stdin-reads) for the
+  shared budget and the stdin capture strategies;
+- [IPC request dispatch](#ipc-request-dispatch) for the pipeline itself;
+- [Callback server construction](#callback-server-construction) for the shared
+  callback signature;
+- [Unix server-base selection](#unix-server-base-selection) for the lazy
+  resolver; and
+- [Named-pipe backend selection](#named-pipe-backend-selection) for the
+  injected Win32 port.
+
 ## IPC request dispatch
 
 The shared IPC request pipeline keeps transport handling separate from request
@@ -1205,26 +1538,30 @@ dispatch:
   configured handler still raises
   `RuntimeError("Unhandled passthrough result for {id}")`, so its category is
   `RuntimeError`.
-- Unix connection failures and refusals emit a bounded
+- Both transports report a connection through one shared,
+  transport-neutral vocabulary. `cmd_mox/ipc/_connection_events.py` emits an
   `ipc.server.connection` event with one of five outcomes: `receive_timeout`,
-  `receive_closed`, `response_dropped`, `read_size_rejected`, or `rejected`.
-  `read_size_rejected` reports a request over the 8 MiB budget, which is
-  refused before dispatch and answered with no response frame; `rejected`
-  reports either a 65th concurrent client (`ClientLimitReached`) or a worker
-  that could not start (`ThreadStartFailed`). Its `error_category` is one of
-  `ConnectionClosed`, `ConnectionError`, `OSError`, `TimeoutError`,
-  `MessageTooLargeError`, `ClientLimitReached`, or `ThreadStartFailed`;
-  exception messages are not included. The event carries a nonnegative
-  `duration_ms` only for a connection that had started being served; the two
-  admission refusals, capacity exhaustion and worker-start failure, have no
-  start time, so `duration_ms` is absent from the event and its log record.
-  `correlation_id` is included only when a validated request identifier is
-  available, and `message_size` only for a size rejection, which is logged but
-  never keyed. Connection counters vary only along the fixed `operation`,
-  `transport`, and `outcome` dimensions plus an approved `error_category`, so a
-  capacity refusal and a worker-start failure keep separate counters while
-  correlation identifiers and payload data never increase the number of counter
-  keys.
+  `receive_closed`, `response_dropped`, `read_size_rejected`, or `rejected`. Its
+  `error_category` is one of `timeout` (the connection budget expired),
+  `peer_closed` (the peer disconnected), `transport_error` (any other transport
+  failure), `MessageTooLargeError`, `ClientLimitReached`, `ThreadStartFailed`,
+  or `ServerStopping`. The Unix transport and the named-pipe transport map
+  their own failures onto this one set, so a timeout on either platform is the
+  same `(outcome, error_category)` pair. `read_size_rejected` reports a request
+  over the 8 MiB budget, refused before dispatch and answered with no response
+  frame; `rejected` reports a 65th concurrent client (`ClientLimitReached`), a
+  worker that could not start (`ThreadStartFailed`), or a client admitted after
+  shutdown began (`ServerStopping`). Exception messages are never included. The
+  event carries a nonnegative `duration_ms` only for a connection that had
+  started being served; the admission refusals have no start time, so
+  `duration_ms` is absent from the event and its log record. `correlation_id`
+  is included only when a validated request identifier is available, and
+  `message_size` only for a size rejection, which is logged but never keyed.
+  Connection counters vary only along the fixed `operation`, `transport`, and
+  `outcome` dimensions plus an approved `error_category`, and the connection
+  categories are retained in the counter key, so a Unix timeout and a Unix peer
+  close keep separate counters rather than collapsing into one. Correlation
+  identifiers and payload data never increase the number of counter keys.
 
 The private deadline helpers accept an optional monotonic clock callable and use
 `time.monotonic` when runtime callers omit it. The Unix request handler binds
@@ -1353,14 +1690,20 @@ module attribute rather than the process-wide `random` module. The Unix socket
 client and the named-pipe client both call this helper rather than
 re-implementing the retry loop.
 
-On the Unix server side, one per-connection deadline is anchored when the
-connection begins and shared by the request read and the reply delivery, so a
-slow reader cannot renew its budget mid-exchange. The Unix handler updates the
-socket timeout from that deadline before each receive and re-draws it
-immediately before the reply write and again before the flush; a spent reply
-budget takes the existing `response_dropped` path with the correlation
-identifier rather than attempting a second error reply. The independent
-30-second client read limit is gone.
+On the server side, one per-connection deadline is anchored when the connection
+begins and shared by the request read and the reply delivery, so a slow reader
+cannot renew its budget mid-exchange. The Unix handler updates the socket
+timeout from that deadline before each receive and re-draws it immediately
+before the reply write and again before the flush; a spent reply budget takes
+the `response_dropped`/`timeout` path with the correlation identifier rather
+than attempting a second error reply. The named-pipe worker anchors the same
+kind of deadline from `outer.timeout` when it starts serving, so its request
+read and reply delivery draw on one budget; there is no separate fixed read
+limit. `accept_timeout` is the accept loop's poll interval rather than part of
+the connection budget. Neither transport imposes an end-to-end deadline over
+the whole exchange: the read and the one reply delivery are each bounded by
+what remains of the per-connection budget, and a handler that spends the budget
+still runs to completion before the reply is withheld.
 
 On the named-pipe server the request read is bounded by a per-connection
 deadline from `outer.timeout`, but reply delivery gets its own budget from
@@ -1387,19 +1730,23 @@ a reply that fits the pipe buffer is completed by `WriteFile` before the client
 reads it, so a client that closes without reading is still reported as
 delivered. That is the guarantee a successful Unix flush gives too, and it is
 the strongest one the protocol carries. Data instead of a close leaves the
-reply unconfirmed and is reported as `PipeError`.
+reply unconfirmed and is reported as a `response_dropped`/`transport_error`
+connection event, matching the Unix path. A timeout or shutdown cancels and
+drains the pending operation before the buffer, overlapped structure and event
+are released: a budget expiry is a `response_dropped`/`timeout` connection
+event, while a stop is reported only on the worker's own lifecycle as a
+`ServerStopped` completion. A failure of the wait itself drains the operation
+too, so no pending I/O outlives the buffer it was given. A reply is written as
+a single message even past `PIPE_CHUNK_SIZE`, because a client stops reading at
+the first status that is not `ERROR_MORE_DATA`.
 
-Both the write and the probe read run through the shared overlapped helper in
-`cmd_mox/ipc/_overlapped_io.py`, bounded by the reply deadline and the shutdown
-event. A timeout cancels and drains the pending operation before the buffer,
-overlapped structure and event are released, and raises `ReplyTimeoutError`,
-which the worker records as a terminal `timeout` event labelled `ReplyTimeout`;
-a stop instead records a `completed` event labelled `ServerStopped`. A failure
-of the wait itself drains the operation too, so no pending I/O outlives the
-buffer it was given. A reply is written as a single message even past
-`PIPE_CHUNK_SIZE`, because a client stops reading at the first status that is
-not `ERROR_MORE_DATA`, and the writer checks that the completed write
-transferred the whole payload.
+The named-pipe worker's own events are a smaller vocabulary than the connection
+one. A worker emits `admitted`, `rejected`, `read_size_rejected`, or exactly
+one terminal `completed`; a timeout, a peer close, and a dropped reply are
+reported through the shared `ipc.server.connection` vocabulary instead, so they
+are directly comparable with the Unix transport. The worker event thus
+describes a worker's resource lifetime (it was admitted, refused, or completed)
+and never a connection's fate.
 
 `accept_timeout` is the accept loop's poll interval on both transports.
 `_BaseIPCServer` validates it with `validate_accept_timeout()`, which delegates
@@ -1497,28 +1844,29 @@ reports. The assertion on a forwarded exit code of `3` in
 future launcher change ever scrubs the status, that test fails on Windows.
 
 The shim emits bounded IPC observability events when stdin capture completes,
-times out, or fails, and when writing or flushing a response stream fails.
-These use the existing dependency-free observability seam and record fixed
-operation, outcome, and error-category values, elapsed duration, and a
-correlation identifier when one is available. The `ipc.shim.stdin_read` event
-also records the closed-set capture strategy (`poll`, `regular`, `win32`, or
-`fallback`), whether a reader worker was still alive when the capture ended,
-and how many abandoned workers remained registered. The strategy is reported at
-selection time, so a timed-out or failed capture still says which strategy was
-bounding it. Only the strategy joins the counter key; worker state stays in the
-structured record because its cardinality is not bounded. These events do not
-include exception messages or stream contents. If the deadline expires after
-stdin capture but before initial dispatch, the shim emits one
-`ipc.shim.ipc_request` event with outcome `deadline_expired` and does not
-dispatch the invocation. Its elapsed duration measures the dispatch budget
-check. If the original deadline expires while the real command runs, the shim
-emits an `ipc.shim.passthrough_report` event with outcome `deadline_expired`
-and does not dispatch a report. Its elapsed duration includes the real
-command's runtime. Failures after either dispatch are covered by
-`ipc.client.request` events, without a duplicate shim event. Unix server
-response writes use `ipc.server.connection` events. The seam writes structured
-logging records and keeps in-process counters; it does not export to an
-external collector.
+times out, or fails, and when writing or flushing a response stream fails. The
+stdin boundary is a separate event type. `ipc.shim.stdin_read` is a
+`StdinCaptureEvent`, not an `IPCEvent`, because it records dimensions no IPC
+emitter produces: the closed-set capture strategy (`poll`, `regular`, `win32`,
+or `fallback`), whether a reader worker was still alive when the capture ended,
+and how many abandoned workers remained registered. `IPCEvent` carries the
+operation, outcome, error-category, elapsed duration, and correlation
+identifier that the IPC and response-stream events share, and no longer carries
+the stdin-only fields. The strategy is reported at selection time, so a
+timed-out or failed capture still says which strategy was bounding it. Only the
+strategy joins the counter key; worker state stays in the structured record
+because its cardinality is not bounded. These events do not include exception
+messages or stream contents. If the deadline expires after stdin capture but
+before initial dispatch, the shim emits one `ipc.shim.ipc_request` event with
+outcome `deadline_expired` and does not dispatch the invocation. Its elapsed
+duration measures the dispatch budget check. If the original deadline expires
+while the real command runs, the shim emits an `ipc.shim.passthrough_report`
+event with outcome `deadline_expired` and does not dispatch a report. Its
+elapsed duration includes the real command's runtime. Failures after either
+dispatch are covered by `ipc.client.request` events, without a duplicate shim
+event. Server connection outcomes, on both transports, use
+`ipc.server.connection` events. The seam writes structured logging records and
+keeps in-process counters; it does not export to an external collector.
 
 `CommandDouble.matches` must reject an `Invocation` whose `command` differs from
 `CommandDouble.name`. It performs that command-name check before expectation
@@ -2415,7 +2763,7 @@ are required by the commands that read them:
 | `missing-pypi`       | `--index`                                                                              | Prints distribution names still absent from the latest PyPI index.                                                   |
 | `verify`             | `--index`, `--bundles`, `--github-files`, `--output`, `--verified-subjects`            | Confirms matching PyPI and GitHub digests and verified provenance coverage.                                          |
 
-_Table 3: Inputs and results for the release asset commands._
+_Table 4: Inputs and results for the release asset commands._
 
 The release workflow invokes the adapter as
 `python3 -m scripts.release_assets_cli`. Before trusting a current or retained
@@ -2468,7 +2816,7 @@ values:
 | Workflow filename | `release.yml` |
 | Environment name  | `pypi`        |
 
-_Table 4: GitHub Trusted Publishing settings for the `cmd-mox` project._
+_Table 5: GitHub Trusted Publishing settings for the `cmd-mox` project._
 
 For a local release build, run `make build-release`. The target uses `uv build`
 to create the source distribution first and then build the wheel from it in

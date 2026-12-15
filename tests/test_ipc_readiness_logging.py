@@ -67,7 +67,7 @@ def test_readiness_probe_logs_connection_close_at_info(
         root_logger.addHandler(observer)
         cleanup.callback(root_logger.removeHandler, observer)
         with (
-            _observability.capture_events() as events,
+            _observability.capture_ipc_events() as events,
             IPCServer(tmp_path / "ipc.sock", timeout=2),
         ):
             assert observer.connection_closed_logged.wait(timeout=2), (
@@ -80,7 +80,7 @@ def test_readiness_probe_logs_connection_close_at_info(
         for item in events
         if item.operation == "ipc.server.connection"
         and item.outcome == "receive_closed"
-        and item.error_category == "ConnectionClosed"
+        and item.error_category == "peer_closed"
     ]
     assert event.correlation_id is None, "Readiness probe must not carry correlation"
 

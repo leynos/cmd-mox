@@ -255,7 +255,7 @@ def test_unix_server_rejects_an_oversized_request_before_dispatch(
         return Response(stdout="handled")
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         IPCServer(
             short_unix_socket_path,
             timeout=read_timeout,
@@ -301,7 +301,7 @@ def test_process_request_refuses_beyond_the_client_limit(
     request = _FakeRequest()
 
     try:
-        with _observability.capture_events() as events:
+        with _observability.capture_ipc_events() as events:
             backend.process_request(request, "")
     finally:
         held.release()
@@ -327,7 +327,7 @@ def test_process_request_returns_the_permit_when_the_thread_cannot_start(
     monkeypatch.setattr(threading.Thread, "start", _fail_thread_start)
 
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         pytest.raises(RuntimeError, match="can't start new thread"),
     ):
         backend.process_request(request, "")
@@ -357,7 +357,7 @@ def test_accept_loop_closes_and_releases_after_a_thread_start_failure(
     monkeypatch.setattr(backend, "handle_error", record_error)
     monkeypatch.setattr(threading.Thread, "start", _fail_thread_start)
 
-    with _observability.capture_events() as events:
+    with _observability.capture_ipc_events() as events:
         backend._handle_request_noblock()
 
     assert request.close_calls == 1, "The accept loop did not close the socket"
@@ -531,7 +531,7 @@ def test_blocking_probe_refuses_a_second_stop() -> None:
 
 
 def _wait_for_readiness_probe(
-    backend: object, events: list[_observability.IPCEvent]
+    backend: object, events: cabc.Sequence[_observability.ObservabilityEvent]
 ) -> None:
     """Wait until the start-up probe is admitted and has returned its permit.
 
@@ -557,13 +557,15 @@ def _connect_invocations(socket_path: Path, count: int) -> cabc.Iterator[socket.
 
 
 def _assert_saturation_rejection(
-    events: list[_observability.IPCEvent],
+    events: cabc.Sequence[_observability.ObservabilityEvent],
 ) -> None:
     """Check exactly one admission refusal was recorded with its category."""
     [rejection] = [
         item
         for item in events
-        if item.operation == "ipc.server.connection" and item.outcome == "rejected"
+        if isinstance(item, _observability.IPCEvent)
+        and item.operation == "ipc.server.connection"
+        and item.outcome == "rejected"
     ]
     assert rejection.error_category == "ClientLimitReached", "Wrong bounded category"
     assert rejection.transport == "unix", "Admission refusal omitted its transport"
@@ -576,7 +578,7 @@ def test_unix_server_refuses_client_65_and_admits_after_a_permit_returns(
     probe = _BlockingProbe()
     clients: list[socket.socket] = []
     with (
-        _observability.capture_events() as events,
+        _observability.capture_ipc_events() as events,
         IPCServer(
             short_unix_socket_path,
             timeout=_WAIT_TIMEOUT,
