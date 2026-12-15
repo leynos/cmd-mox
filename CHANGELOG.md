@@ -6,9 +6,10 @@
 
 - Rename `InvocationMatcher`'s `strict` keyword to `strict_matching`, so one
   name spans `ReplaySession`, the matcher, and the internal wiring; `strict`
-  stays as a deprecated alias that emits a `DeprecationWarning`, and supplying
-  both names raises `TypeError`. The fluent `CommandDouble.replay(strict=...)`
-  keyword keeps its documented spelling ([#431]).
+  stays as a deprecated alias that emits a `DeprecationWarning`. Supplying both
+  names, or neither, raises `TypeError`; the keyword was required before, so it
+  stays required. The fluent `CommandDouble.replay(strict=...)` keyword keeps
+  its documented spelling ([#431]).
 
 ### Removed
 
