@@ -1159,13 +1159,13 @@ that fits the pipe buffer is completed by `WriteFile` before the client reads
 it, so a client that closes without reading is still reported as delivered,
 matching what a successful Unix flush guarantees. Unexpected data leaves the
 reply unconfirmed and is reported as `PipeError`; a timeout raises
-`ReplyTimeout` and is reported as a terminal `timeout` worker event labelled
-`ReplyTimeout`, while a stop is reported as `ServerStopped`. Both operations
-run through `cmd_mox/ipc/_overlapped_io.py`, which cancels and drains the
-pending operation before the buffer is released. On the Unix transport a budget
-spent during dispatch withholds the reply while leaving the handler's side
-effects committed: the socket timeout is re-drawn before the reply write and
-again before the flush, and a spent budget takes the existing
+`ReplyTimeoutError` and is reported as a terminal `timeout` worker event
+labelled `ReplyTimeout`, while a stop is reported as `ServerStopped`. Both
+operations run through `cmd_mox/ipc/_overlapped_io.py`, which cancels and
+drains the pending operation before the buffer is released. On the Unix
+transport a budget spent during dispatch withholds the reply while leaving the
+handler's side effects committed: the socket timeout is re-drawn before the
+reply write and again before the flush, and a spent budget takes the existing
 `response_dropped` path. The named-pipe transport is different — dispatch
 cannot exhaust the reply budget, because delivery starts its own
 `REPLY_TIMEOUT_SECONDS` budget after the handler returns.

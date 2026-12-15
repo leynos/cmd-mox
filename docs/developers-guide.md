@@ -1392,11 +1392,11 @@ reply unconfirmed and is reported as `PipeError`.
 Both the write and the probe read run through the shared overlapped helper in
 `cmd_mox/ipc/_overlapped_io.py`, bounded by the reply deadline and the shutdown
 event. A timeout cancels and drains the pending operation before the buffer,
-overlapped structure and event are released, and raises `ReplyTimeout`, which
-the worker records as a terminal `timeout` event labelled `ReplyTimeout`; a
-stop instead records a `completed` event labelled `ServerStopped`. A failure of
-the wait itself drains the operation too, so no pending I/O outlives the buffer
-it was given. A reply is written as a single message even past
+overlapped structure and event are released, and raises `ReplyTimeoutError`,
+which the worker records as a terminal `timeout` event labelled `ReplyTimeout`;
+a stop instead records a `completed` event labelled `ServerStopped`. A failure
+of the wait itself drains the operation too, so no pending I/O outlives the
+buffer it was given. A reply is written as a single message even past
 `PIPE_CHUNK_SIZE`, because a client stops reading at the first status that is
 not `ERROR_MORE_DATA`, and the writer checks that the completed write
 transferred the whole payload.

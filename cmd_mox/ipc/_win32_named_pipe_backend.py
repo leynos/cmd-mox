@@ -364,12 +364,11 @@ class Win32NamedPipeBackend(NamedPipeBackend):
             None,
         )
         try:
-            # ``getattr`` rather than attribute access: the constant is
-            # documented but absent from some pywin32 builds, and message mode
-            # is the documented value 2 in every build that omits it.
+            # The constant is bound at construction, so it is present here; a
+            # build that omitted it would already have failed in ``__init__``.
             self._win32pipe.SetNamedPipeHandleState(
                 handle,
-                getattr(self._win32pipe, "PIPE_READMODE_MESSAGE", 2),
+                self.PIPE_READMODE_MESSAGE,
                 None,
                 None,
             )

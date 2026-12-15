@@ -42,6 +42,7 @@ from ._named_pipe_reply import ReplyDelivery, ReplyTimeoutError
 from ._overlapped_io import (
     OverlappedCancelled,
     PipeIoSession,
+    PipeWriteError,
     read_overlapped_chunk,
 )
 from ._server_core import (
@@ -538,6 +539,18 @@ class _NamedPipeState:
             # The request was handled, so the worker ends here rather than
             # escaping with an exception; only delivery was refused.
             emit_worker_event(self._reply_timeout_event(exc, started))
+        except PipeWriteError:
+            # A short reply write means the peer received a truncated message.
+            # Report it as a pipe failure rather than letting it escape the
+            # worker with no terminal event.
+            logger.exception("Named pipe reply write was short")
+            emit_worker_event(
+                WorkerEvent(
+                    "completed",
+                    error_category="PipeError",
+                    duration_ms=_observability.elapsed_ms(started),
+                )
+            )
         except self._backend.error as exc:
             if exc.winerror not in {ERROR_BROKEN_PIPE, ERROR_NO_DATA}:
                 logger.exception("Named pipe handler failed")

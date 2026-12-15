@@ -165,6 +165,19 @@ The retry loop is an implementation detail of the client.
 - Message kinds, wire payloads, server behaviour, and the record, replay, and
   controller APIs are unchanged.
 
+## Windows timeout behaviour
+
+The Windows named-pipe client no longer runs each I/O phase on a helper thread
+with `CancelSynchronousIo` and a fixed one-second cancellation grace. It now
+issues, waits, cancels, and drains the overlapped operation on the calling
+thread, through `cmd_mox/ipc/_overlapped_io.py`. A timeout is therefore
+reported once the cancelled operation drains, rather than at the deadline plus
+the grace: the drain itself waits (unbounded) for the kernel to settle the
+operation, so a slow completion can still push the report past the deadline.
+The error type is unchanged: `invoke_server` and `report_passthrough_result`
+still raise `TimeoutError` on expiry, and the reply phase raises the new
+`ReplyTimeoutError`, which is a `TimeoutError` subclass.
+
 ## Migration checklist
 
 - [ ] Replace `cmd_mox.ipc.models` imports with `cmd_mox.ipc`.

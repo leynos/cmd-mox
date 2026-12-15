@@ -374,7 +374,10 @@ def _raw_peer_thread(
             )
             win32file.WriteFile(handle, request)
             sent.set()
-            release.wait(5.0)
+            # Hold the pipe open and unread until the test releases us. The
+            # bound only guards against a hung test; every assertion completes
+            # far sooner, and the finally below still closes the handle.
+            release.wait(30.0)
         finally:
             win32file.CloseHandle(handle)
 

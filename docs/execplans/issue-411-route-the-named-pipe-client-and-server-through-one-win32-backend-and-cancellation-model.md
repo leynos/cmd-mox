@@ -124,7 +124,15 @@ client) and only then releases its slot.
       shutdown wording to "bounded by `self.timeout`", and documented why the
       non-reading-peer test releases the peer only after the drain (holding it
       open while asserting worker exit would deadlock).
-- [ ] Mark ready, final review round, merge.
+- [x] PR marked ready (head `ae60279`), CI green.
+- [x] CodeRabbit round 5: caught a real gap — a short reply write raised
+      `PipeWriteError`, which escaped the worker's except chain leaving an
+      `admitted` event with no terminal event; now reported as a `PipeError`
+      completion. Removed a dead `getattr` fallback in `open_pipe`, corrected
+      `ReplyTimeout` -> `ReplyTimeoutError` in the docs, added a Windows
+      timeout-behaviour section to the migration note, and lengthened the raw
+      peer's hold so it cannot close on a wait timeout.
+- [ ] Final review round, merge.
 
 ## Surprises & discoveries
 
