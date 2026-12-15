@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+import sys
 import typing as typ
 import warnings
 
@@ -459,6 +460,31 @@ class TestInvocationMatcherKeywordSurface:
             matcher = InvocationMatcher(strict=strict)
 
         assert matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is expected
+
+    @pytest.mark.parametrize("mode", ["strict", "fuzzy"])
+    def test_strict_keyword_warns_exactly_once_at_the_call_site(
+        self, mode: str
+    ) -> None:
+        """The alias emits one ``DeprecationWarning`` attributed to the caller.
+
+        The plan requires exactly one warning per alias call, located at the
+        caller rather than inside the matcher, so a future second warning or a
+        wrong ``stacklevel`` is caught.
+        """
+        strict = mode == "strict"
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            InvocationMatcher(strict=strict)
+
+        deprecations = [
+            warning
+            for warning in caught
+            if issubclass(warning.category, DeprecationWarning)
+        ]
+        assert len(deprecations) == 1, "the alias should warn exactly once"
+        assert deprecations[0].filename == sys._getframe().f_code.co_filename, (
+            "the warning should be attributed to this caller"
+        )
 
     def test_omitting_both_keywords_is_rejected(self) -> None:
         """With neither keyword the matcher stays required, raising ``TypeError``."""
