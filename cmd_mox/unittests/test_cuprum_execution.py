@@ -43,33 +43,41 @@ _LAUNCH_PATHS = [
 ]
 
 
-def _run(
-    code: str,
-    *,
-    stdin: str = "",
-    env: dict[str, str] | None = None,
-    timeout: float = 30,
-    cuprum_available: bool = True,
-) -> CommandOutcome:
+@dc.dataclass(frozen=True, slots=True)
+class _RunOptions:
+    """The launch inputs a test varies, kept together as one argument.
+
+    Bundling them keeps :func:`_run` within CodeScene's argument limit while
+    each call site still names only the inputs it cares about.
+    """
+
+    stdin: str = ""
+    env: dict[str, str] | None = None
+    timeout: float = 30
+    cuprum_available: bool = True
+
+
+def _run(code: str, options: _RunOptions | None = None) -> CommandOutcome:
     """Run *code* through the launcher in a fresh Python child.
 
-    ``cuprum_available`` selects the launch path explicitly, the same flag the
-    shim threads from :func:`warm`, so a test can exercise the standard-library
-    fallback without patching module state.
+    ``options.cuprum_available`` selects the launch path explicitly, the same
+    flag the shim threads from :func:`warm`, so a test can exercise the
+    standard-library fallback without patching module state.
 
     Returns
     -------
     CommandOutcome
         The captured outcome from the launcher.
     """
+    options = options or _RunOptions()
     return run_command(
         LaunchRequest(
             executable=Path(sys.executable),
             arguments=["-c", code],
-            stdin=stdin,
-            env=env or _PATH,
-            timeout=timeout,
-            cuprum_available=cuprum_available,
+            stdin=options.stdin,
+            env=options.env or _PATH,
+            timeout=options.timeout,
+            cuprum_available=options.cuprum_available,
         )
     )
 
@@ -156,8 +164,7 @@ def test_run_command_supplies_stdin(*, cuprum_available: bool) -> None:
     """The supplied stdin reaches the child unchanged, on either launch path."""
     outcome = _run(
         "import sys; sys.stdout.write(sys.stdin.read().upper())",
-        stdin="mixed Case",
-        cuprum_available=cuprum_available,
+        _RunOptions(stdin="mixed Case", cuprum_available=cuprum_available),
     )
 
     assert outcome.stdout == "MIXED CASE", "the child did not receive its stdin"
@@ -166,7 +173,9 @@ def test_run_command_supplies_stdin(*, cuprum_available: bool) -> None:
 @pytest.mark.parametrize("cuprum_available", _LAUNCH_PATHS)
 def test_run_command_preserves_nonzero_exit(*, cuprum_available: bool) -> None:
     """A non-zero child exit is returned, not raised, on either launch path."""
-    outcome = _run("import sys; sys.exit(7)", cuprum_available=cuprum_available)
+    outcome = _run(
+        "import sys; sys.exit(7)", _RunOptions(cuprum_available=cuprum_available)
+    )
 
     assert outcome.exit_code == 7, "the exit status was not preserved"
 
@@ -198,7 +207,7 @@ def test_run_command_translates_stdin_bytes_on_windows() -> None:
     """
     outcome = _run(
         "import sys; sys.stdout.write(repr(sys.stdin.buffer.read()))",
-        stdin="a\nb",
+        _RunOptions(stdin="a\nb"),
     )
 
     assert outcome.stdout == repr(b"a\r\nb")
@@ -358,8 +367,10 @@ def test_run_command_applies_exact_environment(
     outcome = _run(
         "import os; print(os.getenv('ONLY_THIS'), os.getenv('PATH'), "
         "os.getenv('CMOX_TEST_SENTINEL'))",
-        env={"ONLY_THIS": "yes", "PATH": "/usr/bin"},
-        cuprum_available=cuprum_available,
+        _RunOptions(
+            env={"ONLY_THIS": "yes", "PATH": "/usr/bin"},
+            cuprum_available=cuprum_available,
+        ),
     )
 
     assert outcome.stdout == "yes /usr/bin None\n", (
@@ -402,7 +413,7 @@ def test_run_command_raises_permission_error(tmp_path: Path) -> None:
 def test_run_command_raises_timeout_error() -> None:
     """A timeout surfaces as a ``TimeoutError`` subclass carrying the duration."""
     with pytest.raises(TimeoutError) as excinfo:
-        _run("import time; time.sleep(10)", timeout=0.3)
+        _run("import time; time.sleep(10)", _RunOptions(timeout=0.3))
 
     assert getattr(excinfo.value, "timeout", None) == pytest.approx(0.3)
 

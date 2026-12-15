@@ -386,9 +386,10 @@ structure, so the shim's exit-code contract is visibly in one place.
 Counting production Python only, excluding the vendored guides, the lockfile
 and tests:
 
-- **Added:** `cmd_mox/_cuprum_execution.py`, 338 lines (it grew from ~155 when
+- **Added:** `cmd_mox/_cuprum_execution.py`, 417 lines (it grew from ~155 when
   the system-Python fallback, the stdin newline translation, the import-cost
-  deadline helper, and the fallback observability were added in review).
+  deadline helper, and the import and launch observability were added in
+  review).
 - **Changed:** `cmd_mox/command_runner.py`, +121/−119 lines. The three dead
   `CommandRunner` methods (`run`, `_prepare_environment`, `_execute_command`)
   were deleted; the Skylos tier flagged them once `execute_command` stopped
@@ -399,12 +400,13 @@ and tests:
 - **Changed:** `cmd_mox/shim.py`, +29/−3 lines. The passthrough branch warms
   Cuprum, extends its anchored deadline by the import duration, and threads the
   launch-backend availability into `execute_command`.
-- **Net production delta:** **+366** lines across the three Cuprum-specific
-  files (+338 adapter, +2 `command_runner.py`, +26 `shim.py`), most of it the
-  documented adapter, its fallback, and its type-checking imports. A small
-  helper (`_observability.record`, a stream-safe counterpart to `emit`) was
-  added to `cmd_mox/ipc/_observability.py` so the fallback can be recorded
-  without a logger that could reach the child's streams.
+- **Net production delta:** **+473** lines across the four Cuprum-specific
+  files (+417 adapter, +2 `command_runner.py`, +26 `shim.py`, +28
+  `_observability.py`), most of it the documented adapter, its fallback, its
+  type-checking imports, and its bounded events. `_observability.record`, a
+  stream-safe counterpart to `emit`, was added so the adapter's events can be
+  counted without a logger that could reach the child's streams, and the
+  passthrough error categories were added to its counter vocabulary.
 
 Dependencies and mechanisms:
 
