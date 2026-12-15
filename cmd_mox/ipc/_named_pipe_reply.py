@@ -181,7 +181,9 @@ class ReplyDelivery:
         except self._backend.error as exc:
             winerror = getattr(exc, "winerror", None)
             if winerror in _PEER_CLOSED:
-                # A synchronous close is confirmation only inside the budget.
+                # A close is confirmation only inside the budget. A synchronous
+                # close carries no wait that already accepted it, so this is the
+                # check that enforces the deadline on it.
                 session.require_budget(deadline)
                 return True
             if winerror == ERROR_MORE_DATA:
