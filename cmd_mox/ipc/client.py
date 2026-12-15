@@ -575,9 +575,10 @@ def invoke_server(
     Both transports share one absolute deadline across connecting, writing the
     request, and reading the reply, so retries and connection attempts cannot
     extend the caller's budget. On Windows an expired request cancels and
-    drains its overlapped I/O on the calling thread before the timeout is
-    reported; the report lands once that drain returns, so it can trail the
-    deadline by the (unbounded) drain time.
+    drains its overlapped I/O on the calling thread. The drain polls for a
+    short grace, so a cooperative cancellation reports the timeout promptly; a
+    driver that ignores the cancellation can delay the report until the
+    operation settles, because the buffer must outlive it.
 
     Parameters
     ----------
@@ -614,9 +615,10 @@ def report_passthrough_result(
 
     Both transports share one absolute deadline across connecting, writing the
     report, and reading the acknowledgement. On Windows an expired report
-    cancels and drains its overlapped I/O on the calling thread before the
-    timeout is reported; the report lands once that drain returns, so it can
-    trail the deadline by the (unbounded) drain time.
+    cancels and drains its overlapped I/O on the calling thread. The drain
+    polls for a short grace, so a cooperative cancellation reports the timeout
+    promptly; a driver that ignores the cancellation can delay the report until
+    the operation settles, because the buffer must outlive it.
 
     Parameters
     ----------

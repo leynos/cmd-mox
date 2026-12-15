@@ -14,7 +14,11 @@ import pytest
 
 from cmd_mox.ipc import _observability
 from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
-from cmd_mox.ipc.windows import ERROR_IO_PENDING, ERROR_MORE_DATA
+from cmd_mox.ipc.windows import (
+    ERROR_IO_INCOMPLETE,
+    ERROR_IO_PENDING,
+    ERROR_MORE_DATA,
+)
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
     FakeEventHandle,
@@ -173,6 +177,47 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(  # ruff: ignore[too-many
     assert watched_event == operation_event, "the wait did not watch the read's event"
     assert operation_event is not stop_handle, "the wait watched one handle twice"
     assert file_fake.closed == [operation_event], "the overlapped event leaked"
+
+
+def test_the_drain_falls_back_to_a_blocking_wait_after_the_grace() -> None:
+    """A poll that never completes escalates to a blocking wait before release.
+
+    Windows requires the OVERLAPPED and buffer to stay valid until the operation
+    completes, so once the non-blocking grace expires the drain must wait for
+    terminal completion rather than freeing memory the kernel might still touch.
+    """
+    from cmd_mox.ipc import _overlapped_io
+
+    polls: list[str] = []
+    blocks: list[str] = []
+    now = [0.0]
+
+    class _Backend:
+        """Backend whose non-blocking poll never completes."""
+
+        error = FakeWinError
+
+        def cancel_io(self, _handle: object, _overlapped: object) -> None:
+            """Record the cancellation."""
+
+        def poll_overlapped_result(self, _handle: object, _overlapped: object) -> int:
+            """Advance the test clock, report the operation still pending."""
+            polls.append("poll")
+            now[0] += 10.0
+            raise FakeWinError(ERROR_IO_INCOMPLETE)
+
+        def get_overlapped_result(self, _handle: object, _overlapped: object) -> int:
+            """Report terminal completion from the blocking wait."""
+            blocks.append("block")
+            return 0
+
+    backend = typ.cast("_overlapped_io.NamedPipeBackend", _Backend())
+    in_flight = _overlapped_io._InFlight(object(), object(), object())
+
+    _overlapped_io._cancel_and_drain(backend, in_flight, clock=lambda: now[0])
+
+    assert polls, "the drain never polled before blocking"
+    assert blocks == ["block"], "the drain freed the buffer without a blocking wait"
 
 
 def test_blocked_client_read_times_out_and_cleans_up(

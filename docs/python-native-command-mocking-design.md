@@ -1145,16 +1145,16 @@ fresh budget, and running the real passthrough command is not interrupted even
 though its duration is charged to the same budget. On Windows, a blocked stdin
 read is cancelled with `CancelSynchronousIo` and joined within a bounded grace
 of about one second; an overlapped pipe operation is cancelled and then drained
-with `get_overlapped_result(wait=True)`, whose wait is unbounded, so a pipe
-timeout is reported once that drain returns rather than at a fixed grace.
+with a drain that polls for a short grace then falls back to a blocking
+`get_overlapped_result(wait=True)`: a cooperative cancellation reports the pipe
+timeout promptly, and an uncooperative one delays the report until the
+operation settles rather than freeing its buffer early.
 
 The named-pipe transport previously bounded each client read with a fixed
 30-second limit independent of the configured timeout; that limit is removed.
-The request read is bounded by a per-connection deadline from `outer.timeout`,
-while reply delivery gets its own budget from `REPLY_TIMEOUT_SECONDS` and the
-shutdown event. Decoupling the two means a slow handler cannot deny a reply to
-a client that is still reading, and a stop is never blocked by a client that
-has stopped reading.
+One per-connection deadline from `outer.timeout` now bounds both the request
+read and reply delivery, so a slow reader cannot renew its budget mid-exchange,
+and the shutdown event ends a reply wait when the server stops.
 
 Reply delivery no longer relies on `FlushFileBuffers`. On a server-side pipe
 handle that call does wait until the client has read the buffered data, but it
@@ -1174,10 +1174,11 @@ effects committed. The Unix handler applies the same per-connection budget: the
 socket timeout is re-drawn before the reply write and again before the flush,
 and a spent budget takes the `response_dropped` path. On Windows both the reply
 write and the probe read run through `cmd_mox/ipc/_overlapped_io.py`, which on
-expiry or shutdown cancels the pending operation and then drains it with a
-bounded poll: Win32 does not guarantee that a cancellation completes the
-operation, so the drain gives up after a short grace rather than blocking the
-worker (and delaying the handle release) while the peer keeps the pipe open.
+expiry or shutdown cancels the pending operation and then drains it. The drain
+polls for a short grace so a cooperative cancellation settles promptly, then
+falls back to a blocking wait: Win32 requires the `OVERLAPPED` and its buffer
+to stay valid until the operation completes, so freeing them under an
+uncooperative driver would be unsafe.
 
 `accept_timeout` is the accept loop's poll interval on both transports. Unix
 passes it to `serve_forever` instead of assigning `server.timeout`, bounded to

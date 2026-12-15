@@ -5,7 +5,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS (PR #533, ready for review)
+Status: IN PROGRESS (PR #533, ready, CI green, merging)
 
 Branch:
 `issue-411-route-the-named-pipe-client-and-server-through-one-win32-backend-and-cancellation-model`
@@ -154,7 +154,11 @@ client) and only then releases its slot.
       is now bounded: `cancel_io` then a short `poll_overlapped_result` grace
       (`GetOverlappedResult` with the wait flag clear, reporting
       `ERROR_IO_INCOMPLETE` while pending), after which the caller proceeds.
-- [ ] Final review round, merge.
+- [x] CI green on the merged, bounded-drain branch (Linux QA, Windows smoke,
+      build-dist, CodeScene, Gecko). A transient `pygments` registry download
+      and a mdtablefix drift on the developer guide were the only failures;
+      both are environmental/formatting, now resolved.
+- [ ] Final CodeRabbit review round, merge.
 
 ## Surprises & discoveries
 

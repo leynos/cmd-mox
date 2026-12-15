@@ -175,25 +175,30 @@ def require_budget(deadline: float, *, clock: _Clock | None = None) -> float:
 #: Upper bound on the cancellation drain. Win32 does not guarantee that a
 #: cancellation request completes a pending operation, so a drain that blocked
 #: in ``GetOverlappedResult`` could wait indefinitely while the peer keeps the
-#: pipe open. Bounding it lets the request report its timeout and release the
-#: handle; the operation then settles once the peer closes, and a later close
-#: of the handle aborts whatever remains.
+#: How long the drain polls non-blockingly before it falls back to a blocking
+#: wait. A cancellation that the driver honours completes inside this grace, so
+#: the caller reports its timeout promptly. A driver that ignores the
+#: cancellation is not allowed to leak the ``OVERLAPPED`` and buffer, so the
+#: drain then waits for terminal completion rather than releasing memory the
+#: kernel might still write into.
 _DRAIN_GRACE_SECONDS: typ.Final[float] = 1.0
 
 
 def _cancel_and_drain(
     backend: NamedPipeBackend, in_flight: _InFlight, *, clock: _Clock | None = None
 ) -> None:
-    """Cancel a pending operation and wait, bounded, for it to settle.
+    """Cancel a pending operation and wait for it to settle.
 
-    The drain guarantees the kernel has stopped writing into the buffer before
-    the caller releases it, in the common case where cancellation completes the
-    operation at once. ``CancelIoEx`` is not guaranteed to complete an operation
-    that a driver does not support cancelling, so the wait is bounded: after the
-    grace the drain gives up rather than blocking the caller (and delaying the
-    handle release) indefinitely. Each call may fail harmlessly - the operation
-    can complete between the timeout and the cancellation - so both errors are
-    suppressed.
+    Windows requires the ``OVERLAPPED`` structure and its buffer to stay valid
+    until the operation completes, so the drain must not release them while the
+    operation could still be pending. ``CancelIoEx`` is only guaranteed to
+    complete an operation that a driver supports cancelling. The drain
+    therefore polls non-blockingly for a short grace - which is where a
+    cooperative cancellation settles, letting the caller report promptly - and
+    then falls back to a blocking wait so an uncooperative driver cannot cause
+    the buffer to be freed underneath the kernel. Either call may fail
+    harmlessly (the operation can complete between the timeout and the
+    cancellation), so both errors are suppressed.
     """
     with contextlib.suppress(backend.error):
         backend.cancel_io(in_flight.handle, in_flight.overlapped)
@@ -207,10 +212,15 @@ def _cancel_and_drain(
                 # Still pending; sleep a little and poll again within the grace.
                 time.sleep(0.005)
                 continue
-            # Completed-now errors (a broken pipe, a cancelled status, the
-            # operation is already gone) all mean the buffer is settled.
+            # A completed-now error (broken pipe, cancelled status, gone) means
+            # the operation is settled.
             return
         return
+    # The grace expired without completion: wait for the kernel to settle the
+    # operation so its buffer and overlapped structure are freed only once they
+    # are no longer in use.
+    with contextlib.suppress(backend.error):
+        backend.get_overlapped_result(in_flight.handle, in_flight.overlapped)
 
 
 def _issue(

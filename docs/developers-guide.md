@@ -1711,7 +1711,8 @@ its budget mid-exchange. The shutdown event is the other way out of the wait,
 so a client that has stopped reading cannot block shutdown forever:
 `_stop_backend` joins the clients with `join_clients(self.timeout)`, and each
 worker cancels and drains its pending write before it releases the slot. The
-drain is itself bounded (see below), so the join returns within that timeout.
+drain polls briefly then blocks until the kernel settles the write (the buffer
+must outlive the operation), so the join may wait for that settlement.
 
 Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
 from the connection handler: `_NamedPipeState._deliver_reply` builds a
@@ -2044,10 +2045,13 @@ event, issues the operation, treats `ERROR_IO_PENDING` (returned _or_ raised)
 as still in flight, waits on the operation event and, on the server, the
 shutdown event for the remaining budget, and on expiry or shutdown cancels the
 operation with `cancel_io` and drains it before the buffer is released. The
-drain is bounded: it polls `poll_overlapped_result` (a non-blocking
-`GetOverlappedResult`) for a short grace, because Win32 does not guarantee that
-a cancellation completes the operation, so an uncancellable operation cannot
-block the caller or delay the handle release. The event is closed on every path.
+drain polls `poll_overlapped_result` (a non-blocking `GetOverlappedResult`) for
+a short grace, which is where a cooperative cancellation settles and the caller
+reports promptly. Win32 requires the `OVERLAPPED` and its buffer to stay valid
+until the operation completes, so if the grace expires with the operation still
+pending the drain falls back to a blocking `get_overlapped_result` rather than
+freeing memory the kernel might still touch: an uncooperative driver can delay
+the report, but cannot corrupt memory. The event is closed on every path.
 `read_overlapped_chunk` and `write_overlapped_message` build the request read,
 reply write, reply probe read, and client write on top of it, and
 `write_overlapped_message` checks that the completed write transferred the
@@ -2057,13 +2061,12 @@ The client used to run its I/O on a helper thread and cancel a blocked
 `ReadFile` with `CancelSynchronousIo`, which meant a thread per operation, an
 outcome dict, and a sentinel. It now issues, waits, cancels, and drains on the
 calling thread like the server, so the two ends share one cancellation model
-and no worker can be left holding the handle. The timeout is reported once the
-cancelled operation drains: `_cancel_and_drain` calls `get_overlapped_result`
-with `wait=True`, so the report trails the deadline by the drain time, which is
-itself unbounded because it waits for the kernel to settle the operation.
-`OverlappedCancelled` is the single cancellation signal; the transport reports
-its arrival as `ReplyTimeout`, `ReadTimeout`, or the shared `TimeoutError`
-depending on the phase.
+and no worker can be left holding the handle. `_cancel_and_drain` polls for a
+short grace so a cooperative cancellation reports the timeout promptly, then
+falls back to a blocking `get_overlapped_result`: an uncooperative driver
+delays the report but cannot have its buffer freed underneath it.
+`OverlappedCancelled` is the single cancellation signal; the transport
+translates it to the shared `TimeoutError` at its boundary.
 
 The real adapter is tested too. `Win32NamedPipeBackend` would otherwise be
 uncovered on POSIX, because every transport test injects the fake, and an
