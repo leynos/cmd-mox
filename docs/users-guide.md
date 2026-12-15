@@ -1271,10 +1271,10 @@ def test_replay_answers_from_the_fixture(cmd_mox, tmp_path):
 `.replay()` takes one option, `strict` (default `True`); pass `strict=False`
 for fuzzy matching. `strict` is the documented name on the fluent API; the
 underlying `ReplaySession` and `InvocationMatcher` call the same flag
-`strict_matching`, so a session you construct yourself uses that spelling. It
-is valid on spies only, cannot be combined with `passthrough()`, and can be
-called once per double; the attached session is available as `replay_session`,
-and `has_replay_session` says whether there is one.
+`strict_matching`, so a directly constructed session uses that spelling. It is
+valid on spies only, cannot be combined with `passthrough()`, and can be called
+once per double; the attached session is available as `replay_session`, and
+`has_replay_session` says whether there is one.
 
 ### Strict and fuzzy matching
 
@@ -1815,7 +1815,8 @@ The record-and-replay API lives in `cmd_mox.record` (`RecordingSession`,
 `Scrubber`, and `filter_env_subset`), and the IPC layer in `cmd_mox.ipc` and
 `cmd_mox.ipc.wire`. `InvocationMatcher(strict_matching=...)` is the advanced
 selector behind replay; its former `strict` keyword is a deprecated alias that
-emits a `DeprecationWarning`.
+emits a `DeprecationWarning`. Supply exactly one of `strict_matching` and
+`strict`; supplying both, or neither, raises `TypeError`.
 
 Response-strategy policy names (`ResponseStrategy`, `apply_expectation_env`, and
 `select_response_strategy`) live in `cmd_mox.response_policy`;

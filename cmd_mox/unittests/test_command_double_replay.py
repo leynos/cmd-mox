@@ -86,10 +86,12 @@ class TestReplayFluentAPI:
         )
         spy = mox.spy("git").replay(fixture_path, strict=strict)
         session = spy.replay_session
-        assert session is not None
+        assert session is not None, "replay() should attach a replay session"
 
         live = Invocation(command="git", args=["status"], stdin="", env={})
-        assert (session.match(live) is not None) is expects_match
+        assert (session.match(live) is not None) is expects_match, (
+            f"strict={strict} should match is {expects_match}"
+        )
 
     def test_replay_does_not_accept_allow_unmatched(self, tmp_path: Path) -> None:
         """§9.8.3: partial fixtures use ReplaySession(..., allow_unmatched=True).

@@ -12,7 +12,9 @@ whom. Sections 1 to 15 affect suites upgrading from the 0.2.0 release. Record
 and replay are new in 0.3.0, so sections 16 to 20 matter only to users of
 pre-release record-mode builds from `main`. Sections 21 and 22 affect suites
 that adopted the beta1 `StubCommand`, `MockCommand`, or `SpyCommand` aliases or
-imported response-policy names through `cmd_mox.response_strategy`.
+imported response-policy names through `cmd_mox.response_strategy`. Section 23
+affects code that constructs `InvocationMatcher` directly, which is an
+advanced-use export.
 
 CmdMox 0.3.0 also adds features that need no migration: record and replay
 fixtures, fail-fast mode for mismatched mock calls, verification that survives
@@ -52,6 +54,8 @@ show code or behaviour that 0.3.0 no longer supports:
 - `migration-passthrough-error-before` and `migration-passthrough-error-after`:
   need a running IPC server whose passthrough handler raises.
 - `migration-double-aliases-before`: imports a name that 0.3.0-beta2 removed.
+- `migration-matcher-strict-before`: passes the deprecated `strict=` keyword,
+  which still works but emits a `DeprecationWarning`.
 - `migration-policy-import-before`: imports names that 0.3.0-beta2 removed from
   `cmd_mox.response_strategy`.
 
@@ -81,6 +85,7 @@ show code or behaviour that 0.3.0 no longer supports:
 | Review if enabled  | [Recording sessions](#20-start-sessions-before-finalizing-them)                                          | Code that drives `RecordingSession` directly                                         | Pre-release record mode: start sessions before finalizing them.                                        |
 | Required if called | [Removed double aliases](#21-replace-the-removed-double-aliases)                                         | Code importing `StubCommand`, `MockCommand`, or `SpyCommand`                         | Import `CommandDouble` and compare `double.kind` with `DoubleKind`.                                    |
 | Required if called | [Response-policy imports](#22-import-policy-names-from-cmd_moxresponse_policy)                           | Code importing policy names from `cmd_mox.response_strategy`                         | Import them from `cmd_mox.response_policy`.                                                            |
+| Recommended        | [Matcher strict keyword](#23-rename-invocationmatcherstrict-to-strict_matching)                          | Code that constructs `InvocationMatcher` directly                                    | Rename `strict=` to `strict_matching=`.                                                                |
 
 _Table 1: Obligations when moving from v0.2.0 to v0.3.0._
 
@@ -746,6 +751,37 @@ def test_policy_names_are_imported_from_the_policy_module():
     assert callable(select_response_strategy)
 ```
 
+## 23. Rename `InvocationMatcher(strict=...)` to `strict_matching`
+
+`InvocationMatcher`'s keyword-only mode flag is now `strict_matching`, the same
+name `ReplaySession` uses. The old `strict` keyword still works but emits
+`DeprecationWarning: InvocationMatcher(strict=…) is deprecated; use
+strict_matching=… instead`;
+supplying both names, or neither, raises `TypeError`.
+`CommandDouble.replay(strict=...)` is unchanged, so only code that constructs
+`InvocationMatcher` directly needs to migrate.
+
+### Before
+
+<!-- illustrative-example: migration-matcher-strict-before -->
+
+```python
+from cmd_mox.record import InvocationMatcher
+
+matcher = InvocationMatcher(strict=True)
+```
+
+### After
+
+<!-- tested-example: migration-matcher-strict -->
+
+```python
+from cmd_mox.record import InvocationMatcher
+
+matcher = InvocationMatcher(strict_matching=True)
+assert isinstance(matcher, InvocationMatcher)
+```
+
 ## What does not need to change
 
 These stay exactly as they were in 0.2:
@@ -794,6 +830,8 @@ These stay exactly as they were in 0.2:
   imports with `CommandDouble` and `DoubleKind` or `.kind`.
 - [ ] 22. Import `ResponseStrategy`, `apply_expectation_env`, and
   `select_response_strategy` from `cmd_mox.response_policy`.
+- [ ] 23. Rename `InvocationMatcher(strict=...)` to
+  `InvocationMatcher(strict_matching=...)`.
 - [ ] Run the suite again; it should pass without CmdMox warnings.
 
 ## Common errors and fixes
@@ -833,6 +871,10 @@ These stay exactly as they were in 0.2:
   `DeprecationWarning: create_shim_symlinks is deprecated; use create_shims instead`
   - **Fix:** rename the call
     ([section 14](#14-replace-create_shim_symlinks-with-create_shims)).
+- **Error:** `DeprecationWarning:` `InvocationMatcher(strict=…)
+  is deprecated; use strict_matching=… instead`
+  - **Fix:** rename the keyword to `strict_matching=`
+    ([section 23](#23-rename-invocationmatcherstrict-to-strict_matching)).
 - **Error:** `ImportError: cannot import name 'MockCommand' from 'cmd_mox'`
   - **Fix:** import `CommandDouble` and compare `double.kind` with `DoubleKind`
     ([section 21](#21-replace-the-removed-double-aliases)).

@@ -444,7 +444,9 @@ class TestInvocationMatcherKeywordSurface:
             warnings.simplefilter("error", DeprecationWarning)
             matcher = InvocationMatcher(strict_matching=strict_matching)
 
-        assert matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is expected
+        assert (
+            matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is expected
+        ), f"strict_matching={strict_matching} should match is {expected}"
 
     @pytest.mark.parametrize(
         "mode_case",
@@ -459,7 +461,9 @@ class TestInvocationMatcherKeywordSurface:
         with pytest.warns(DeprecationWarning, match="strict_matching"):
             matcher = InvocationMatcher(strict=strict)
 
-        assert matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is expected
+        assert (
+            matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is expected
+        ), f"deprecated strict={strict} should match is {expected}"
 
     @pytest.mark.parametrize("mode", ["strict", "fuzzy"])
     def test_strict_keyword_warns_exactly_once_at_the_call_site(
