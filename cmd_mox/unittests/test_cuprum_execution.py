@@ -354,46 +354,41 @@ def test_partial_cuprum_install_falls_back_instead_of_raising(
     )
 
 
-def test_fallback_records_one_launch_event_without_logging() -> None:
-    """Taking the fallback records one launch event and writes no logging.
+def test_fallback_records_one_launch_event_without_logging(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Taking the fallback records one launch event and never logs.
 
     The event goes to the in-process observability registry, never through a
     logger: a shim runs in the launched command's process, so a configured
     handler could route a log record to stderr and corrupt the command's
-    output. This asserts both that the launch event names the fallback path and
-    that no logging record is emitted.
+    output. This spies on the seam's own ``_LOGGER.info`` rather than a root
+    handler, because ``emit`` logs at INFO and a default root handler filters
+    that level out; spying catches the call regardless of level, so replacing
+    ``record`` with ``emit`` would fail this test.
     """
-    import logging
-
     from cmd_mox import _cuprum_execution
     from cmd_mox.ipc import _observability
 
-    records: list[logging.LogRecord] = []
+    logged: list[tuple[object, ...]] = []
 
-    class _Capture(logging.Handler):
-        """Collect every record routed through the root logger."""
+    def spy_info(*args: object, **kwargs: object) -> None:
+        """Record any call to the seam's INFO logger."""
+        logged.append((*args, kwargs))
 
-        def emit(self, record: logging.LogRecord) -> None:
-            """Store one log record for later assertion."""
-            records.append(record)
+    monkeypatch.setattr(_observability._LOGGER, "info", spy_info)
 
-    handler = _Capture()
-    root = logging.getLogger()
-    root.addHandler(handler)
-    try:
-        with _observability.capture_events() as events:
-            _cuprum_execution.run_command(
-                LaunchRequest(
-                    executable=Path(sys.executable),
-                    arguments=["-c", "import sys; sys.stdout.write('ok')"],
-                    stdin="",
-                    env=_PATH,
-                    timeout=30,
-                    cuprum_available=False,
-                )
+    with _observability.capture_events() as events:
+        _cuprum_execution.run_command(
+            LaunchRequest(
+                executable=Path(sys.executable),
+                arguments=["-c", "import sys; sys.stdout.write('ok')"],
+                stdin="",
+                env=_PATH,
+                timeout=30,
+                cuprum_available=False,
             )
-    finally:
-        root.removeHandler(handler)
+        )
 
     launch_events = [
         event
@@ -402,7 +397,7 @@ def test_fallback_records_one_launch_event_without_logging() -> None:
     ]
     assert len(launch_events) == 1, "the launch did not record exactly one event"
     assert launch_events[0].outcome == "fallback", "the launch path was mislabelled"
-    assert records == [], "the launch must not emit a logging record"
+    assert logged == [], f"the launch logged through the seam logger: {logged}"
 
 
 @pytest.mark.parametrize("cuprum_available", _LAUNCH_PATHS)
@@ -519,19 +514,18 @@ def _byte_invalid_under(encoding: str) -> bytes:
     bytes
         One byte the encoding cannot decode strictly.
 
-    Raises
-    ------
-    AssertionError
-        If the encoding decodes every byte from 0x80 to 0xff, so the test
-        cannot be written against it.
+    Notes
+    -----
+    When the encoding maps every byte from 0x80 to 0xff (for example
+    ISO-8859-1), no undecodable byte exists, so the caller's assertion cannot
+    be exercised and the caller is skipped.
     """
     for candidate in range(0x80, 0x100):
         try:
             bytes([candidate]).decode(encoding, "strict")
         except UnicodeDecodeError:
             return bytes([candidate])
-    msg = f"{encoding} decodes every high byte; cannot exercise strict decoding"
-    raise AssertionError(msg)
+    pytest.skip(f"{encoding} decodes every high byte; strict decoding is untestable")
 
 
 def test_run_command_rejects_undecodable_output(tmp_path: Path) -> None:
@@ -618,7 +612,9 @@ def test_import_failure_records_a_bounded_category(
     ]
     assert len(import_events) == 1, "the import did not record exactly one event"
     event = import_events[0]
-    assert event["outcome"] == "unavailable"
+    assert event["outcome"] == "unavailable", (
+        f"a failed import was reported as {event['outcome']!r}, not 'unavailable'"
+    )
     assert event["error_category"] == "module_not_found", (
         "a missing module did not map to its bounded category"
     )
@@ -630,10 +626,17 @@ def test_import_error_category_is_bounded() -> None:
     """Every import failure maps to a fixed category, message never inspected."""
     from cmd_mox._cuprum_execution import _import_error_category
 
-    assert _import_error_category(ModuleNotFoundError("x")) == "module_not_found"
-    assert _import_error_category(ImportError("x")) == "import_error"
-    assert _import_error_category(OSError("x")) == "os_error"
-    assert _import_error_category(ValueError("x")) == "other"
+    cases = [
+        (ModuleNotFoundError("x"), "module_not_found"),
+        (ImportError("x"), "import_error"),
+        (OSError("x"), "os_error"),
+        (ValueError("x"), "other"),
+    ]
+    for exc, expected in cases:
+        actual = _import_error_category(exc)
+        assert actual == expected, (
+            f"{type(exc).__name__} mapped to {actual!r}, expected {expected!r}"
+        )
 
 
 def test_import_is_deferred(tmp_path: Path) -> None:

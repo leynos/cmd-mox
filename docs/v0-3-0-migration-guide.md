@@ -30,6 +30,10 @@ equivalent standard-library launch, so passthrough keeps working. The
 [passthrough section](users-guide.md#run-the-real-command-with-passthrough) of
 the user's guide describes both.
 
+If the project also constrains Cuprum itself, relax that constraint first. A
+pin such as `cuprum>=0.1.0, <0.2.0` excludes the `0.2.0b3` pre-release, so the
+two requirements cannot resolve together until the upper bound admits `0.2.0b3`.
+
 CmdMox 0.3.0 is currently in beta. Installers skip pre-releases unless asked,
 so request it explicitly with `python -m pip install "cmd-mox>=0.3.0b1"` or
 `uv add --dev "cmd-mox>=0.3.0b1"`; the same requirement keeps working once

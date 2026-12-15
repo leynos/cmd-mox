@@ -185,13 +185,22 @@ def _execution_context(api: _CuprumApi, env: dict[str, str]) -> CuprumContext:
     ``subprocess.run(text=True)`` so the text contract is unchanged.
 
     ``ProcessGroupPolicy.INHERIT`` is the default and is kept here. ``OWN_GROUP``
-    would reap a timed-out command's descendants, but it also starts the child
-    in a new session, which detaches it from the caller's controlling terminal:
-    a passthrough command that opens ``/dev/tty`` or prompts would fail, and a
+    would reap a timed-out command's descendants, but it raises on Windows
+    (POSIX process groups do not exist there), and on POSIX it reaches only
+    descendants that stay in the owned group. It also starts the child in a new
+    session, which detaches it from the caller's controlling terminal: a
+    passthrough command that opens ``/dev/tty`` or prompts would fail, and a
     terminal ``SIGINT`` or ``SIGHUP`` would no longer reach it. The launch this
     replaces (``subprocess.run``) inherited the session, so ``INHERIT`` preserves
     the observable behaviour. The trade-off is documented in
     ``docs/developers-guide.md``.
+
+    ``cancel_grace`` is set to zero. Cuprum otherwise waits up to half a second
+    after ``SIGTERM`` before sending ``SIGKILL``, so a child that ignores
+    ``SIGTERM`` would outlive the deadline the previous ``subprocess.run`` path
+    enforced. That extra time is charged to the shim's shared IPC budget and can
+    starve the result report, so the timeout terminates the child at the
+    deadline, as before.
 
     Returns
     -------
@@ -204,6 +213,7 @@ def _execution_context(api: _CuprumApi, env: dict[str, str]) -> CuprumContext:
         encoding=locale.getpreferredencoding(do_setlocale=False),
         errors="strict",
         process_group=api.process_group_policy.INHERIT,
+        cancel_grace=0.0,
     )
 
 

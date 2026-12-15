@@ -1317,8 +1317,16 @@ Implementation constraints for anyone editing this path:
   observable contract unchanged.
 - **Session and terminal.** The adapter keeps `ProcessGroupPolicy.INHERIT` on
   every platform, so the child keeps the caller's session and controlling
-  terminal. `OWN_GROUP` reaps descendants but detaches the terminal; do not
-  switch without deciding terminal detachment is acceptable.
+  terminal. `OWN_GROUP` is not a drop-in alternative: it raises on Windows,
+  where POSIX process groups do not exist, and on POSIX it reaches only
+  descendants that stay in the owned group. It also starts the child in a new
+  session, detaching it from the terminal; do not switch without deciding both
+  costs are acceptable.
+- **Cancel grace is zero.** Cuprum otherwise waits up to half a second after
+  `SIGTERM` before `SIGKILL`, so a child that ignores `SIGTERM` would outlive
+  the deadline `subprocess.run` enforced, and that time is charged to the
+  shim's shared IPC budget. `_execution_context` sets `cancel_grace=0.0` to
+  terminate at the deadline, as before.
 
 `tests/test_cuprum_passthrough.py` drives real Cuprum commands and pipelines
 against CmdMox shims, covering the opposite direction from the adapter, and a
