@@ -204,23 +204,31 @@ def _cancel_and_drain(
         backend.cancel_io(in_flight.handle, in_flight.overlapped)
     resolved = _monotonic(clock)
     deadline = resolved() + _DRAIN_GRACE_SECONDS
-    while remaining_or_none(deadline, clock=resolved) is not None:
-        try:
-            backend.poll_overlapped_result(in_flight.handle, in_flight.overlapped)
-        except backend.error as exc:
-            if getattr(exc, "winerror", None) == ERROR_IO_INCOMPLETE:
-                # Still pending; sleep a little and poll again within the grace.
-                time.sleep(0.005)
-                continue
-            # A completed-now error (broken pipe, cancelled status, gone) means
-            # the operation is settled.
+    settled = False
+    try:
+        while remaining_or_none(deadline, clock=resolved) is not None:
+            try:
+                backend.poll_overlapped_result(in_flight.handle, in_flight.overlapped)
+            except backend.error as exc:
+                if getattr(exc, "winerror", None) == ERROR_IO_INCOMPLETE:
+                    # Still pending; sleep a little and poll again in the grace.
+                    time.sleep(0.005)
+                    continue
+                # A completed-now error (broken pipe, cancelled status, gone)
+                # means the operation is settled.
+                settled = True
+                return
+            settled = True
             return
-        return
-    # The grace expired without completion: wait for the kernel to settle the
-    # operation so its buffer and overlapped structure are freed only once they
-    # are no longer in use.
-    with contextlib.suppress(backend.error):
-        backend.get_overlapped_result(in_flight.handle, in_flight.overlapped)
+    finally:
+        # The grace expired without completion, or an interrupt (Ctrl+C) cut the
+        # poll loop short: in either case the kernel may still hold the buffer,
+        # so wait for the operation to settle before the caller frees it. The
+        # finally runs on the interrupt path too, so memory safety never depends
+        # on the loop finishing normally.
+        if not settled:
+            with contextlib.suppress(backend.error):
+                backend.get_overlapped_result(in_flight.handle, in_flight.overlapped)
 
 
 def _issue(

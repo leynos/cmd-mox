@@ -67,10 +67,13 @@ client) and only then releases its slot.
 - Removing the client's `CancelSynchronousIo` path replaces a fixed
   cancellation grace with an unbounded drain: the timeout is still reported
   only after the cancelled operation settles, just without a separate worker to
-  join. The client docstrings and the migration note must say the report is the
-  deadline plus the drain time, not immediate.
-- A separate reply budget changes the earlier "one shared deadline" contract;
-  the design document and developer guide must be corrected.
+  join. The client docstrings and the migration note say the report follows the
+  drain; the drain polls briefly then blocks until the kernel settles the
+  operation, so the report can trail the deadline.
+- ~~A separate reply budget changes the earlier "one shared deadline"
+  contract.~~ **Superseded by the merge with #417**: the branch now keeps the
+  shared per-connection deadline, so reply delivery draws on the same budget as
+  the request read.
 
 ## Progress
 
@@ -167,6 +170,15 @@ client) and only then releases its slot.
       then blocks in `get_overlapped_result` so the buffer is freed only after
       terminal completion; added a fallback test and corrected the docs that
       still said the drain was unbounded or gave up.
+- [x] CodeRabbit then caught a real data-loss edge: a synchronous `ReadFile`
+      returning `ERROR_MORE_DATA` lost its continuation status because
+      `run_overlapped` took the count from `get_overlapped_result`, which
+      cannot replay that status, so the reader stopped at a full buffer.
+      `run_overlapped` now returns `(status, transferred)`. The remaining
+      "drain can block" and "Ctrl+C during drain" notes describe the same
+      inherent trade: a cancelled operation's buffer must outlive it, so a
+      driver that refuses to cancel delays the report; the code prefers memory
+      safety over a prompt report there.
 - [ ] Final CodeRabbit review round, merge.
 
 ## Surprises & discoveries
