@@ -178,6 +178,12 @@ for production.
       the stale "terminal Timeout event" sentences in `named_pipe.py` and
       `_named_pipe_reply.py` now describe the `response_dropped`/`timeout`
       connection event and the worker's `completed`.
+- [x] (2026-12-15) CodeScene flagged `test_named_pipe_reply.py` for low
+      cohesion after the strengthened disconnect assertion added a fourth
+      responsibility cluster. The synchronous-completion cases and their
+      fake-clock backend double moved to
+      `test_named_pipe_reply_synchronous.py`; the same 22 cases now run across
+      the two modules and `cs delta origin/main` reports no issues.
 - [ ] PR merged once at equilibrium. CI is green on the final head `9855da8`
       (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, CodeScene);
       the intervening documentation commits carry `[skip ci]` and were validated
