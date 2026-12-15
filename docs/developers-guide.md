@@ -1368,9 +1368,10 @@ deadline from `outer.timeout`, but reply delivery gets its own budget from
 one slow handler deny a reply to a client that is still reading; a separate
 budget bounds the reply on its own terms and still lets the handler use its
 full share of the exchange. The shutdown event is the other way out of the
-wait, so a stop is never blocked by a client that has stopped reading, though
-the worker still cancels and drains the pending write before it releases the
-slot.
+wait, so a client that has stopped reading cannot block shutdown forever:
+`_stop_backend` joins the clients with `join_clients(self.timeout)`, and each
+worker cancels and drains its pending write before it releases the slot, so the
+join is bounded by that timeout even if a drain is still in flight.
 
 Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
 from the connection handler: `_NamedPipeState._deliver_reply` builds a

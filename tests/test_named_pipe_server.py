@@ -429,15 +429,19 @@ def test_a_peer_that_sends_without_reading_holds_its_slot_only_until_the_deadlin
         server.stop()
         elapsed = time.monotonic() - started
     finally:
+        # Release the peer only now: a worker stuck draining its reply write is
+        # waiting for the peer to read or close, so holding the peer open while
+        # asserting worker exit would deadlock. Closing it lets the drain settle,
+        # and the second stop joins the worker that drain released.
         release.set()
         peer.join(5.0)
         server.stop()
 
     assert released == ["cmd"], "the handler did not run"
     # ``stop()`` joins client workers within its own ``timeout``; the reply
-    # deadline and the shutdown event are what bound the worker stuck writing to
-    # the peer, so the join returns well under the test's ceiling. A second stop
-    # finding no live worker confirms the slot really was released.
+    # deadline and the shutdown event end the I/O wait so the join returns well
+    # under the test's ceiling. After the peer closes, a second stop finds no
+    # live worker, confirming the first bounded stop released the slot.
     assert elapsed < 5.0, "stop() waited past its bound for a non-reading peer"
     stopped_again = time.monotonic()
     server.stop()

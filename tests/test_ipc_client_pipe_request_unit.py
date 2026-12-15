@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from cmd_mox.ipc import client, windows
+from cmd_mox.ipc import _overlapped_io, client, windows
 from cmd_mox.ipc.client import RetryConfig, _ConnectionContext
 from cmd_mox.ipc.windows import ERROR_IO_PENDING
 from cmd_mox.unittests._named_pipe_fakes import (
@@ -185,7 +185,7 @@ def test_send_pipe_request_times_out_when_the_write_stalls(
 def test_send_pipe_request_reuses_the_context_deadline_verbatim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A supplied future deadline is honoured and never recomputed."""
+    """A supplied future deadline is honoured and used by both I/O phases."""
     handle = object()
     file_fake = FakeWin32File(
         create_file_result=handle,
@@ -198,6 +198,36 @@ def test_send_pipe_request_reuses_the_context_deadline_verbatim(
         "compute_deadline",
         lambda *_a, **_k: pytest.fail("a supplied deadline was recomputed"),
     )
+    # Record the deadline each phase is bounded by, so a phase that substitutes
+    # a fresh one-second budget for the supplied 200.0 is caught.
+    phase_deadlines: dict[str, float] = {}
+    real_write = client.write_overlapped_message
+    real_read = client.read_overlapped_chunk
+
+    def spy_write(
+        session: _overlapped_io.PipeIoSession,
+        h: object,
+        payload: bytes,
+        *,
+        deadline: float,
+    ) -> None:
+        """Record the write phase's deadline, then perform the real write."""
+        phase_deadlines["write"] = deadline
+        real_write(session, h, payload, deadline=deadline)
+
+    def spy_read(
+        session: _overlapped_io.PipeIoSession,
+        h: object,
+        *,
+        chunk_size: int,
+        deadline: float,
+    ) -> tuple[int, bytes]:
+        """Record the read phase's deadline, then perform the real read."""
+        phase_deadlines["read"] = deadline
+        return real_read(session, h, chunk_size=chunk_size, deadline=deadline)
+
+    monkeypatch.setattr(client, "write_overlapped_message", spy_write)
+    monkeypatch.setattr(client, "read_overlapped_chunk", spy_read)
     monkeypatch.setattr(client.time, "monotonic", lambda: 100.0)
 
     result = client._send_pipe_request(
@@ -205,6 +235,9 @@ def test_send_pipe_request_reuses_the_context_deadline_verbatim(
     )
 
     assert result == b"reply", "the supplied deadline was replaced"
+    assert phase_deadlines == {"write": 200.0, "read": 200.0}, (
+        "a phase did not receive the supplied deadline"
+    )
     assert closed_pipe_handles(file_fake) == [handle], (
         "the handle was not closed exactly once"
     )

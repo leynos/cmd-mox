@@ -119,7 +119,12 @@ client) and only then releases its slot.
       longer relabels an expired deadline; qualified the worker-release
       guarantee in the purpose section; strengthened the non-reading-peer test
       with an idempotent-second-stop release check.
-- [ ] Re-run CI, mark ready, merge.
+- [x] CodeRabbit round 4 (3 findings): restored a test assertion that each
+      I/O phase receives the supplied deadline, corrected the developer-guide
+      shutdown wording to "bounded by `self.timeout`", and documented why the
+      non-reading-peer test releases the peer only after the drain (holding it
+      open while asserting worker exit would deadlock).
+- [ ] Mark ready, final review round, merge.
 
 ## Surprises & discoveries
 
