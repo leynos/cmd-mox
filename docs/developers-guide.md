@@ -1657,7 +1657,10 @@ it as the keyword-only `backend` argument of `_NamedPipeState`, while
 injection points: neither endpoint imports a `pywin32` module at run time. The
 adapter, in `cmd_mox/ipc/_win32_named_pipe_backend.py`, binds the guarded
 module bindings onto the instance in `__init__` and forwards each port method
-to exactly one pywin32 call. Construction reads the bindings rather than the
+to the pywin32 calls it names. Most methods are a single forward; the two that
+open a handle are composites: `create_file` forwards one `CreateFile`, and
+`open_pipe` forwards `CreateFile` then `SetNamedPipeHandleState`, subject to
+the message-read-mode switch. Construction reads the bindings rather than the
 class body because they are `None` off Windows, where the module must still
 import. `open_pipe` opens with `FILE_FLAG_OVERLAPPED` and switches the handle
 to message read mode, and it closes the handle if the mode change fails so a

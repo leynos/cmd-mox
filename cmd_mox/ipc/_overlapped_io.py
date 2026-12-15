@@ -282,12 +282,15 @@ def run_overlapped(
         # Creating the structure can consume the budget; never issue I/O
         # without it.
         session.require_budget(deadline)
-        if _issue(backend, start, overlapped) == ERROR_IO_PENDING:
+        pending = _issue(backend, start, overlapped) == ERROR_IO_PENDING
+        if pending:
+            # The wait already accepted this completion only because it landed
+            # inside the budget, so it is not re-checked here.
             _await_completion(session, in_flight, deadline)
-        # A synchronous completion can land after a delayed pre-check, and a
-        # completion that only just made the deadline must not be reported as
-        # one that missed it.
-        session.require_budget(deadline)
+        else:
+            # A synchronous completion can land after a delayed pre-check; it
+            # must not be reported as one that missed the deadline.
+            session.require_budget(deadline)
         return backend.get_overlapped_result(handle, overlapped)
     finally:
         # Closing must not mask a failure already propagating from the body.

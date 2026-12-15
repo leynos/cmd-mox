@@ -15,7 +15,7 @@ import pytest
 
 from cmd_mox.ipc import _observability, named_pipe
 from cmd_mox.ipc._named_pipe_reply import ReplyTimeoutError
-from cmd_mox.ipc._overlapped_io import OverlappedCancelled
+from cmd_mox.ipc._overlapped_io import OverlappedCancelled, PipeWriteError
 from cmd_mox.ipc._server_core import _RequestResult
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
@@ -231,7 +231,9 @@ def test_deliver_reply_injects_the_transport_collaborators(
 
     monkeypatch.setattr(named_pipe, "compute_deadline", compute)
 
-    assert state._deliver_reply(handle, b"payload") is True
+    assert state._deliver_reply(handle, b"payload") is True, (
+        "the delivery did not confirm"
+    )
 
     init = records[0]
     assert init[0] == "init", "the delivery was not constructed"
@@ -327,6 +329,39 @@ def test_serve_one_request_reads_with_the_server_deadline(
     assert dispatches == [(handle, b"raw")], "dispatch lost the request"
     [completed] = _worker_events(events, "completed")
     assert completed.error_category == "PipeError", "the dispatch result was dropped"
+    assert completed.duration_ms is not None, "the completion lost its duration"
+
+
+def test_serve_one_request_reports_a_short_reply_write(
+    patch_win32: PatchWin32,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A short reply write is reported as a PipeError, not left unrecorded.
+
+    ``PipeWriteError`` is a ``RuntimeError``, not a Win32 error, so without an
+    explicit clause it would escape the worker and leave its ``admitted`` event
+    with no terminal event.
+    """
+    caplog.set_level(logging.DEBUG, logger="cmd_mox.ipc.named_pipe")
+    patch_win32()
+    state = build_state()
+    monkeypatch.setattr(state, "_read_request", lambda _handle, _deadline: b"raw")
+    monkeypatch.setattr(
+        named_pipe, "_request_pipeline", lambda *_args: _request_result(b"reply")
+    )
+
+    def short_write(*_args: object, **_kwargs: object) -> bool:
+        """Simulate a write that transferred fewer bytes than the payload."""
+        raise PipeWriteError(written=1, expected=5)
+
+    monkeypatch.setattr(state, "_deliver_reply", short_write)
+
+    with _observability.capture_events() as events:
+        state._serve_one_request(object(), time.perf_counter())
+
+    [completed] = _worker_events(events, "completed")
+    assert completed.error_category == "PipeError", "a short write was misreported"
     assert completed.duration_ms is not None, "the completion lost its duration"
 
 
