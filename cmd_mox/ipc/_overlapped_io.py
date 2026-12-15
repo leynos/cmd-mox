@@ -286,7 +286,7 @@ def run_overlapped(
     *,
     start: _StartOperation,
     deadline: float,
-) -> int:
+) -> tuple[int, int]:
     """Issue one overlapped operation and run it to completion.
 
     Parameters
@@ -302,8 +302,12 @@ def run_overlapped(
 
     Returns
     -------
-    int
-        The bytes the completed operation transferred.
+    tuple[int, int]
+        The completion status and the bytes transferred. A synchronous
+        completion keeps the status ``start`` returned, so an immediate
+        ``ERROR_MORE_DATA`` continuation is not lost; ``get_overlapped_result``
+        reports only the byte count for a completed operation and cannot
+        reproduce that status.
 
     Raises
     ------
@@ -325,16 +329,20 @@ def run_overlapped(
         # Creating the structure can consume the budget; never issue I/O
         # without it.
         session.require_budget(deadline)
-        pending = _issue(backend, start, overlapped) == ERROR_IO_PENDING
-        if pending:
+        status = _issue(backend, start, overlapped)
+        if status == ERROR_IO_PENDING:
             # The wait already accepted this completion only because it landed
             # inside the budget, so it is not re-checked here.
             _await_completion(session, in_flight, deadline)
-        else:
-            # A synchronous completion can land after a delayed pre-check; it
-            # must not be reported as one that missed the deadline.
-            session.require_budget(deadline)
-        return backend.get_overlapped_result(handle, overlapped)
+            # A pending operation completed normally; its status is success and
+            # the byte count comes from collection.
+            return 0, backend.get_overlapped_result(handle, overlapped)
+        # A synchronous completion can land after a delayed pre-check; it must
+        # not be reported as one that missed the deadline. The byte count still
+        # comes from collection, but the status is the one ``start`` returned,
+        # which is what preserves an immediate ``ERROR_MORE_DATA``.
+        session.require_budget(deadline)
+        return status, backend.get_overlapped_result(handle, overlapped)
     finally:
         # Closing must not mask a failure already propagating from the body.
         with contextlib.suppress(backend.error):
@@ -377,7 +385,7 @@ def read_overlapped_chunk(
     session.require_budget(deadline)
     buffer = backend.allocate_read_buffer(chunk_size)
     try:
-        transferred = run_overlapped(
+        status, transferred = run_overlapped(
             session,
             handle,
             start=lambda overlapped: backend.read_file(handle, buffer, overlapped),
@@ -386,10 +394,15 @@ def read_overlapped_chunk(
     except backend.error as exc:
         if getattr(exc, "winerror", None) != ERROR_MORE_DATA:
             raise
-        # ERROR_MORE_DATA means the buffer filled and the message continues; a
-        # filled buffer is by definition ``chunk_size`` bytes.
+        # A pending read whose collection raises ERROR_MORE_DATA means the
+        # buffer filled and the message continues; a filled buffer is by
+        # definition ``chunk_size`` bytes.
         return ERROR_MORE_DATA, bytes(memoryview(buffer)[:chunk_size])
-    return 0, bytes(memoryview(buffer)[:transferred])
+    if status == ERROR_MORE_DATA:
+        # An immediate ERROR_MORE_DATA keeps its continuation status, so the
+        # reader does not stop at a full buffer.
+        return ERROR_MORE_DATA, bytes(memoryview(buffer)[:chunk_size])
+    return status, bytes(memoryview(buffer)[:transferred])
 
 
 def write_overlapped_message(
@@ -425,7 +438,7 @@ def write_overlapped_message(
         If *deadline* expires or the session's stop event is signalled first.
     """  # ruff: ignore[docstring-extraneous-exception] - OverlappedCancelled is raised by run_overlapped and stays caller-visible
     backend = session.backend
-    transferred = run_overlapped(
+    _status, transferred = run_overlapped(
         session,
         handle,
         start=lambda overlapped: backend.write_file(handle, payload, overlapped),

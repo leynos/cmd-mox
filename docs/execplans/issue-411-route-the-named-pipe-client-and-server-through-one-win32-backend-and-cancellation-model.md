@@ -31,12 +31,12 @@ of test fakes.
 After this change both endpoints run every overlapped operation through one
 helper, `cmd_mox/ipc/_overlapped_io.py`, over one `NamedPipeBackend` port with
 no raw module views. The client issues, waits, cancels, and drains on its own
-thread, so no worker can linger holding the handle; the timeout is reported
-once the cancelled operation drains, so it can trail the deadline by that
-(unbounded) drain time. Server reply delivery gets its own budget and a
-`ReplyTimeoutError`, separate from the request read deadline, so a slow handler
-cannot withhold a reply from a client that is still reading, and a peer that
-stops reading cannot pin a worker past the reply deadline or a shutdown — the
+thread, so no worker can linger holding the handle. The drain polls for a short
+grace, so a cooperative cancellation reports the timeout promptly; a driver
+that ignores the cancellation delays the report until the operation settles,
+because the buffer must outlive it. Server reply delivery shares the
+per-connection deadline with the request read, and the shutdown event ends the
+wait, so a peer that stops reading cannot pin a worker past the deadline — the
 deadline or the shutdown event ends the I/O wait, after which the worker
 cancels and drains the pending operation (the drain is unbounded, as for the
 client) and only then releases its slot.
@@ -151,13 +151,22 @@ client) and only then releases its slot.
       cancelling on its own thread, an operation that a driver refuses to
       cancel could block the unbounded `get_overlapped_result(wait=True)` drain,
       delaying the timeout report and the handle close indefinitely. The drain
-      is now bounded: `cancel_io` then a short `poll_overlapped_result` grace
+      is now `cancel_io` then a short `poll_overlapped_result` grace
       (`GetOverlappedResult` with the wait flag clear, reporting
-      `ERROR_IO_INCOMPLETE` while pending), after which the caller proceeds.
+      `ERROR_IO_INCOMPLETE` while pending). If the grace expires still pending,
+      the drain blocks in `get_overlapped_result` rather than freeing the
+      buffer under the kernel, so a cooperative cancellation reports promptly
+      and an uncooperative one delays the report until the operation settles.
 - [x] CI green on the merged, bounded-drain branch (Linux QA, Windows smoke,
       build-dist, CodeScene, Gecko). A transient `pygments` registry download
       and a mdtablefix drift on the developer guide were the only failures;
       both are environmental/formatting, now resolved.
+- [x] CodeRabbit then found that a drain which gave up at its grace could
+      free the OVERLAPPED/buffer while Windows still referenced them. The drain
+      now polls for the grace (prompt timeout for a cooperative cancellation)
+      then blocks in `get_overlapped_result` so the buffer is freed only after
+      terminal completion; added a fallback test and corrected the docs that
+      still said the drain was unbounded or gave up.
 - [ ] Final CodeRabbit review round, merge.
 
 ## Surprises & discoveries

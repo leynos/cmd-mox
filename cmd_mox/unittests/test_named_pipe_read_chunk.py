@@ -294,6 +294,30 @@ def test_read_chunk_treats_a_more_data_completion_as_a_continuation(
     assert event_fake.waits == [], "a synchronous completion was waited on"
 
 
+def test_read_chunk_keeps_an_immediate_more_data_status(
+    patch_win32: PatchWin32,
+) -> None:
+    """A synchronous ``ERROR_MORE_DATA`` from ``ReadFile`` is not lost.
+
+    ``GetOverlappedResult`` reports only a byte count for a completed read and
+    cannot reproduce the immediate continuation status, so the status must come
+    from ``ReadFile`` itself. A reader that saw ``0`` here would stop at a full
+    buffer and truncate the message.
+    """
+    event_fake = FakeWin32Event()
+    patch_win32(
+        FakeWin32File(reads=[ScriptedRead(data=b"hi", status=ERROR_MORE_DATA)]),
+        win32event=event_fake,
+    )
+    state = build_state()
+
+    status, data = state._read_chunk(object(), time.monotonic() + 5.0, 2)
+
+    assert status == ERROR_MORE_DATA, "the immediate continuation status was lost"
+    assert data == b"hi", "a filled buffer must be returned in full"
+    assert event_fake.waits == [], "a synchronous completion was waited on"
+
+
 def test_read_chunk_treats_a_pending_readfile_error_as_a_pending_read(
     patch_win32: PatchWin32,
 ) -> None:

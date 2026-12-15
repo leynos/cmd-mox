@@ -369,7 +369,7 @@ def test_poll_overlapped_result_does_not_wait(
     assert result is _SENTINEL, "the byte count was not returned"
     assert modules.calls == [
         ("win32file", "GetOverlappedResult", (handle, overlapped, False))
-    ]
+    ], "the poll did not forward the handle, overlapped, and a cleared wait flag"
 
 
 def test_cancel_io_names_the_handle_and_overlapped(
