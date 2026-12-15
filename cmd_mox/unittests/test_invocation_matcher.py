@@ -460,16 +460,27 @@ class TestInvocationMatcherKeywordSurface:
 
         assert matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is expected
 
-    def test_omitting_the_keyword_defaults_to_strict_matching(self) -> None:
-        """With no keyword, the matcher is strict, matching ``ReplaySession``."""
-        matcher = InvocationMatcher()
+    def test_omitting_both_keywords_is_rejected(self) -> None:
+        """With neither keyword the matcher stays required, raising ``TypeError``."""
+        with pytest.raises(TypeError, match="strict_matching"):
+            InvocationMatcher()
 
-        assert matcher.matches(_DIVERGENT_INVOCATION, _DIVERGENT_RECORDING) is False
+    @pytest.mark.parametrize(
+        "both_supplied",
+        [(True, True), (False, False)],
+        ids=["both-true", "both-false"],
+    )
+    def test_supplying_both_keywords_is_rejected(
+        self, both_supplied: tuple[bool, bool]
+    ) -> None:
+        """Passing both names is ambiguous and raises ``TypeError``.
 
-    def test_supplying_both_keywords_is_rejected(self) -> None:
-        """Passing both names is ambiguous and raises ``TypeError``."""
+        This holds even when the two values agree, so a caller never has to
+        guess which name won.
+        """
+        strict_matching, strict = both_supplied
         with pytest.raises(TypeError, match="strict"):
-            InvocationMatcher(strict_matching=True, strict=True)
+            InvocationMatcher(strict_matching=strict_matching, strict=strict)
 
 
 class TestInvocationMatcherDiscriminatingCases:
