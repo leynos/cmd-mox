@@ -80,6 +80,12 @@ class LaunchRequest:
         Fully merged child environment.
     timeout : float
         Execution deadline in seconds.
+    cuprum_available : bool
+        Whether to launch through Cuprum. The shim passes the flag it got from
+        :func:`warm`; ``False`` runs the standard-library fallback. Carried here
+        rather than as a separate ``run_command`` argument so the launch
+        decision travels with the request and callers stay within a small
+        argument list.
     """
 
     executable: Path
@@ -87,6 +93,7 @@ class LaunchRequest:
     stdin: str
     env: dict[str, str]
     timeout: float
+    cuprum_available: bool = True
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -292,31 +299,26 @@ def _fallback(request: LaunchRequest) -> CommandOutcome:
     return _run_without_cuprum(request)
 
 
-def run_command(
-    request: LaunchRequest, *, cuprum_available: bool = True
-) -> CommandOutcome:
+def run_command(request: LaunchRequest) -> CommandOutcome:
     """Run one real command and return its captured outcome.
 
-    The launch runs through Cuprum when it is available, and through the
-    standard library otherwise, so a shim started under a system Python outside
-    the virtual environment still runs the real command (see the module
-    docstring).
+    The launch runs through Cuprum when ``request.cuprum_available`` is set,
+    and through the standard library otherwise, so a shim started under a system
+    Python outside the virtual environment still runs the real command (see the
+    module docstring).
 
     Parameters
     ----------
     request : LaunchRequest
-        The executable, arguments, stdin, environment and deadline.
-    cuprum_available : bool
-        Whether to launch through Cuprum. The shim passes the ``available`` flag
-        from :func:`warm`, so the import decision is made once and threaded
-        explicitly rather than read from module state.
+        The executable, arguments, stdin, environment, deadline and the Cuprum
+        availability flag the shim passed from :func:`warm`.
 
     Returns
     -------
     CommandOutcome
         Decoded output and the child's exit status.
     """
-    if not cuprum_available:
+    if not request.cuprum_available:
         return _fallback(request)
     try:
         from cuprum import StdinInput

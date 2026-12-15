@@ -74,6 +74,7 @@ from cmd_mox._shim_failures import (  # ruff: ignore[module-import-not-at-top-of
     _write_response_stream,
 )
 from cmd_mox.command_runner import (  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+    LaunchOptions,
     execute_command,
     prepare_environment,
     resolve_command_with_override,
@@ -747,8 +748,7 @@ def _run_real_command(
         resolved,
         invocation,
         env,
-        timeout=directive.timeout,
-        cuprum_available=cuprum_available,
+        LaunchOptions(timeout=directive.timeout, cuprum_available=cuprum_available),
     )
 
 

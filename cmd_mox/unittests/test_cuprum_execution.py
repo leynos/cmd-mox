@@ -12,6 +12,7 @@ measured against the library rather than against a mock of it.
 
 from __future__ import annotations
 
+import dataclasses as dc
 import locale
 import os
 import subprocess
@@ -88,7 +89,7 @@ def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
     input, and their ``CommandOutcome`` must match in stdout, stderr and exit
     code.
     """
-    request = LaunchRequest(
+    base = LaunchRequest(
         executable=Path(sys.executable),
         arguments=["-c", code],
         stdin=stdin,
@@ -96,8 +97,8 @@ def test_cuprum_and_fallback_paths_agree(code: str, stdin: str) -> None:
         timeout=30,
     )
 
-    via_cuprum = run_command(request, cuprum_available=True)
-    via_fallback = run_command(request, cuprum_available=False)
+    via_cuprum = run_command(dc.replace(base, cuprum_available=True))
+    via_fallback = run_command(dc.replace(base, cuprum_available=False))
 
     assert via_cuprum == via_fallback, (
         f"the launch paths disagree for {code!r}: {via_cuprum} != {via_fallback}"
@@ -271,8 +272,8 @@ def test_fallback_emits_one_bounded_info_record(
             stdin="",
             env=_PATH,
             timeout=30,
-        ),
-        cuprum_available=False,
+            cuprum_available=False,
+        )
     )
 
     records = [r for r in caplog.records if r.name == _cuprum_execution.__name__]
@@ -356,12 +357,12 @@ def test_fallback_timeout_maps_to_124_with_a_real_child(tmp_path: Path) -> None:
         "import sys\n"
         "from pathlib import Path\n"
         "sys.path.insert(0, SHADOW)\n"
-        "from cmd_mox.command_runner import execute_command\n"
+        "from cmd_mox.command_runner import LaunchOptions, execute_command\n"
         "from cmd_mox.ipc import Invocation\n"
         "inv = Invocation(command='sleepy', "
         "args=['-c', 'import time; time.sleep(10)'], stdin='', env={})\n"
         "resp = execute_command(Path(sys.executable), inv, {'PATH': '/usr/bin'}, "
-        "timeout=0.3)\n"
+        "LaunchOptions(timeout=0.3))\n"
         "ok = resp.exit_code == 124 and 'timeout after 0.3 seconds' in resp.stderr\n"
         "sys.exit(0 if ok else 5)\n"
     )

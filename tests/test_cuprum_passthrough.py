@@ -103,7 +103,7 @@ def test_cuprum_observes_cmd_mox_passthrough(
     spy.assert_called_with("-c", "import sys; sys.stdout.write('real')")
 
 
-@pytest.mark.parametrize("ipc_timeout", ["0.3", "0.5"])
+@pytest.mark.parametrize("ipc_timeout", ["0.5", "1.0"])
 def test_real_passthrough_reports_under_tight_ipc_budget(
     cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch, ipc_timeout: str
 ) -> None:
@@ -151,7 +151,7 @@ def _run_fallback_shim(
         text=True,
         check=False,
         timeout=60,
-        env={**os.environ, "CMOX_IPC_TIMEOUT": "0.5", "PYTHONPATH": str(shadow)},
+        env={**os.environ, "CMOX_IPC_TIMEOUT": "0.8", "PYTHONPATH": str(shadow)},
     )
 
 

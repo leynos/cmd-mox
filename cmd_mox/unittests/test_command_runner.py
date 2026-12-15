@@ -10,6 +10,7 @@ import pytest
 
 from cmd_mox._cuprum_execution import CommandOutcome, LaunchRequest
 from cmd_mox.command_runner import (
+    LaunchOptions,
     execute_command,
     resolve_command_path,
     resolve_command_with_override,
@@ -179,9 +180,7 @@ def test_execute_command_delegates_to_passthrough_adapter(
     """execute_command forwards its arguments to the Cuprum adapter unchanged."""
     captured: dict[str, object] = {}
 
-    def fake_run(
-        request: LaunchRequest, *, cuprum_available: bool = True
-    ) -> CommandOutcome:
+    def fake_run(request: LaunchRequest) -> CommandOutcome:
         """Capture the launch request and return a configured outcome."""
         captured.update(
             resolved=request.executable,
@@ -189,7 +188,7 @@ def test_execute_command_delegates_to_passthrough_adapter(
             stdin=request.stdin,
             env=request.env,
             timeout=request.timeout,
-            cuprum_available=cuprum_available,
+            cuprum_available=request.cuprum_available,
         )
         return CommandOutcome(stdout="ok", stderr="", exit_code=0)
 
@@ -197,7 +196,10 @@ def test_execute_command_delegates_to_passthrough_adapter(
 
     invocation = Invocation(command="missing", args=["a"], stdin="x", env={})
     response = execute_command(
-        Path("/bin/true"), invocation, env={"VAR": "x"}, timeout=7.5
+        Path("/bin/true"),
+        invocation,
+        {"VAR": "x"},
+        LaunchOptions(timeout=7.5),
     )
 
     assert response.stdout == "ok"
@@ -283,7 +285,10 @@ def test_execute_command_translates_adapter_failures(
 
     invocation = Invocation(command=scenario.command, args=[], stdin="", env={})
     response = execute_command(
-        Path("/bin/true"), invocation, env={"PATH": "/test/bin"}, timeout=30
+        Path("/bin/true"),
+        invocation,
+        {"PATH": "/test/bin"},
+        LaunchOptions(timeout=30),
     )
 
     assert response.exit_code == scenario.exit_code
@@ -314,7 +319,10 @@ def test_execute_command_formats_timeout_from_exception(
 
     invocation = Invocation(command="sleepy", args=[], stdin="", env={})
     response = execute_command(
-        Path("/bin/true"), invocation, env={"PATH": "/test/bin"}, timeout=timeout
+        Path("/bin/true"),
+        invocation,
+        {"PATH": "/test/bin"},
+        LaunchOptions(timeout=timeout),
     )
 
     assert response.exit_code == 124
@@ -340,7 +348,10 @@ def test_execute_command_maps_fallback_timeout_to_124(
 
     invocation = Invocation(command="sleepy", args=[], stdin="", env={})
     response = execute_command(
-        Path("/bin/true"), invocation, env={"PATH": "/test/bin"}, timeout=2.5
+        Path("/bin/true"),
+        invocation,
+        {"PATH": "/test/bin"},
+        LaunchOptions(timeout=2.5),
     )
 
     assert response.exit_code == 124

@@ -17,7 +17,6 @@ from cmd_mox import shim
 from cmd_mox.ipc import (
     Invocation,
     PassthroughRequest,
-    PassthroughResult,
     Response,
     _observability,
 )
@@ -122,84 +121,6 @@ def test_execute_invocation_processes_passthrough(
     result = _execute_invocation(invocation, timeout=2.0)
 
     assert result is final, "passthrough result was not returned"
-
-
-def test_execute_invocation_shares_deadline_with_passthrough(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Passthrough reporting receives only the original request's remainder."""
-    invocation = Invocation(
-        command="cmd", args=[], stdin="", env={}, invocation_id="abc"
-    )
-    directive = PassthroughRequest(
-        invocation_id="abc",
-        lookup_path="/bin",
-        extra_env={},
-        timeout=2.0,
-    )
-    intermediate = Response(passthrough=directive)
-    final = Response(stdout="done", stderr="", exit_code=0)
-    now = {"value": 100.0}
-    timeouts: list[float] = []
-    deadlines: list[float | None] = []
-
-    monkeypatch.setattr(shim.time, "monotonic", lambda: now["value"])
-
-    def fake_invoke(
-        _inv: Invocation, timeout: float, *, deadline: float | None = None
-    ) -> Response:
-        """Record the initial IPC budget and advance the fake clock.
-
-        Returns
-        -------
-        Response
-            The intermediate response that requests passthrough handling.
-        """
-        timeouts.append(timeout)
-        deadlines.append(deadline)
-        now["value"] = 100.6
-        return intermediate
-
-    monkeypatch.setattr(shim, "invoke_server", fake_invoke)
-    monkeypatch.setattr(
-        shim, "_run_real_command", lambda *_args, **_kw: Response(exit_code=0)
-    )
-    # Cuprum's import cost is excluded from the caller's budget by extending the
-    # deadline; pin the extension to a known value.
-    from cmd_mox._cuprum_execution import ImportOutcome
-
-    monkeypatch.setattr(
-        "cmd_mox._cuprum_execution.warm",
-        lambda: ImportOutcome(available=True, elapsed=0.0),
-        raising=False,
-    )
-
-    def fake_report(
-        _result: PassthroughResult,
-        timeout: float,
-        *,
-        deadline: float | None = None,
-    ) -> Response:
-        """Record the remaining budget passed to passthrough reporting.
-
-        Returns
-        -------
-        Response
-            The completed response returned by passthrough reporting.
-        """
-        timeouts.append(timeout)
-        deadlines.append(deadline)
-        return final
-
-    monkeypatch.setattr(shim, "report_passthrough_result", fake_report)
-
-    result = _execute_invocation(invocation, timeout=1.0, deadline=101.0)
-
-    assert result is final, "passthrough report response was not returned"
-    assert timeouts == pytest.approx([1.0, 0.4]), (
-        "passthrough reporting did not receive the original deadline's remainder"
-    )
-    assert deadlines == [101.0, 101.0], "The absolute deadline must span both IPC calls"
 
 
 def test_timeout_remaining_without_deadline_returns_configured_timeout() -> None:

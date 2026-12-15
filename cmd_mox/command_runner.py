@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses as dc
 import os
 import shutil
 import subprocess
@@ -102,15 +103,79 @@ def prepare_environment(
     return {"PATH": original_path} | invocation_env | extra_env
 
 
-def execute_command(  # ruff: ignore[too-many-arguments] - keyword-only execution context; splitting would fragment the shim's translation boundary
+def _translate_launch_failure(
+    exc: BaseException, command: str, env: dict[str, str], timeout: float
+) -> Response:
+    """Translate a launch failure to the shim's exit-code contract.
+
+    Both timeout types map to 124: Cuprum raises its own ``TimeoutExpired`` (a
+    ``TimeoutError``), and the system-Python fallback raises
+    ``subprocess.TimeoutExpired``, which is *not* a ``TimeoutError``. A missing
+    program maps to 127, and any other failure to 126, so the shim always emits
+    a ``Response`` and never a traceback.
+
+    Returns
+    -------
+    Response
+        The conventional error response for ``exc``.
+    """
+    match exc:
+        case TimeoutError() | subprocess.TimeoutExpired():
+            # ``%g`` keeps sub-second timeouts legible (0.5 -> "0.5") while
+            # sparing whole numbers a spurious ".0" suffix (5.0 -> "5").
+            duration = typ.cast("float", getattr(exc, "timeout", timeout))
+            return Response(
+                stderr=f"{command}: timeout after {duration:g} seconds",
+                exit_code=124,
+                env=dict(env),
+            )
+        case FileNotFoundError():
+            return Response(
+                stderr=f"{command}: not found", exit_code=127, env=dict(env)
+            )
+        case PermissionError():
+            return Response(stderr=f"{command}: {exc}", exit_code=126, env=dict(env))
+        case OSError():
+            return Response(
+                stderr=f"{command}: execution failed: {exc}",
+                exit_code=126,
+                env=dict(env),
+            )
+        case _:
+            return Response(
+                stderr=f"{command}: unexpected error: {exc}",
+                exit_code=126,
+                env=dict(env),
+            )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LaunchOptions:
+    """Execution options shared by every passthrough launch.
+
+    Attributes
+    ----------
+    timeout : float
+        Deadline in seconds for the launch.
+    cuprum_available : bool
+        Whether to launch through Cuprum. The shim sets this from
+        ``_cuprum_execution.warm``; ``False`` runs the standard-library
+        fallback. Bundling it with the timeout keeps ``execute_command`` to a
+        small argument list and threads the launch-backend decision without a
+        re-import.
+    """
+
+    timeout: float
+    cuprum_available: bool = True
+
+
+def execute_command(
     resolved_path: Path,
     invocation: Invocation,
     env: dict[str, str],
-    *,
-    timeout: float,
-    cuprum_available: bool = True,
+    options: LaunchOptions,
 ) -> Response:
-    """Execute *resolved_path* using *invocation* parameters.
+    """Execute *resolved_path* using *invocation* parameters and *options*.
 
     The real launch runs through Cuprum, the repository's preferred external
     command execution abstraction; :mod:`cmd_mox._cuprum_execution` performs
@@ -125,12 +190,8 @@ def execute_command(  # ruff: ignore[too-many-arguments] - keyword-only executio
         Invocation supplying arguments and standard input.
     env : dict[str, str]
         Fully merged child environment.
-    timeout : float
-        Deadline in seconds for the launch.
-    cuprum_available : bool, optional
-        Whether to launch through Cuprum. The shim passes the flag it got from
-        ``_cuprum_execution.warm``; ``False`` runs the standard-library
-        fallback. Defaults to ``True`` for direct callers that have not warmed.
+    options : LaunchOptions
+        The deadline and the launch-backend availability flag.
 
     Returns
     -------
@@ -147,45 +208,20 @@ def execute_command(  # ruff: ignore[too-many-arguments] - keyword-only executio
         arguments=invocation.args,
         stdin=invocation.stdin,
         env=env,
-        timeout=timeout,
+        timeout=options.timeout,
+        cuprum_available=options.cuprum_available,
     )
     try:
-        outcome = _cuprum_execution.run_command(
-            request, cuprum_available=cuprum_available
-        )
-    except (TimeoutError, subprocess.TimeoutExpired) as exc:
-        # Both timeout types must map to 124. Cuprum raises its own
-        # ``TimeoutExpired`` (a ``TimeoutError``); the system-Python fallback
-        # raises ``subprocess.TimeoutExpired``, which is *not* a ``TimeoutError``
-        # and would otherwise be caught as a generic failure and reported 126.
-        # ``%g`` keeps sub-second timeouts legible (0.5 -> "0.5") while
-        # sparing whole numbers a spurious ".0" suffix (5.0 -> "5").
-        timeout = typ.cast("float", getattr(exc, "timeout", timeout))
-        return Response(
-            stderr=f"{invocation.command}: timeout after {timeout:g} seconds",
-            exit_code=124,
-            env=dict(env),
-        )
-    except FileNotFoundError:
-        return Response(
-            stderr=f"{invocation.command}: not found", exit_code=127, env=dict(env)
-        )
-    except PermissionError as exc:
-        return Response(
-            stderr=f"{invocation.command}: {exc}", exit_code=126, env=dict(env)
-        )
-    except OSError as exc:
-        return Response(
-            stderr=f"{invocation.command}: execution failed: {exc}",
-            exit_code=126,
-            env=dict(env),
-        )
-    except Exception as exc:  # ruff: ignore[blind-except] - passthrough boundary: the shim must always emit a Response, never a traceback
-        return Response(
-            stderr=f"{invocation.command}: unexpected error: {exc}",
-            exit_code=126,
-            env=dict(env),
-        )
+        outcome = _cuprum_execution.run_command(request)
+    except (
+        TimeoutError,
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+        PermissionError,
+        OSError,
+        Exception,  # ruff: ignore[blind-except] - passthrough boundary: the shim must always emit a Response, never a traceback
+    ) as exc:
+        return _translate_launch_failure(exc, invocation.command, env, options.timeout)
     return Response(
         stdout=outcome.stdout,
         stderr=outcome.stderr,
