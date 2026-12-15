@@ -332,6 +332,7 @@ def _recording_backend(
         allocate_read_buffer=bytearray,
         read_file=_raise_no_data,
         get_overlapped_result=lambda _h, _o: len(b"reply"),
+        poll_overlapped_result=lambda _h, _o: len(b"reply"),
         cancel_io=cancel,
         close_handle=lambda _h: None,
     )

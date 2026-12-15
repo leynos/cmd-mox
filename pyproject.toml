@@ -475,6 +475,12 @@ reason = "One identical line appears twice in one module: session.require_budget
 [[tool.duplication_gate.allow]]
 members = ["cmd_mox/ipc/_named_pipe_limits.py", "cmd_mox/ipc/_overlapped_io.py"]
 reason = "Two independent internal cancellation signals share a trivial one-field constructor: PipeReadCancelled is the serving layer contract (a read was cancelled by the deadline or a stop), and OverlappedCancelled is the shared overlapped-I/O helper contract. They live in different modules on purpose - _named_pipe_limits stays importable with no transport dependency, while _overlapped_io depends on the Win32 backend port - so neither can own the other class. Merging them would drag one module across that boundary or give the platform-neutral limits module a Win32 dependency. The shared lines are a setter of a timed_out bool, not behaviour. nose reports the fragment unnamed, so the keys are path-only."
+[[tool.duplication_gate.allow]]
+members = ["cmd_mox/ipc/_win32_named_pipe_backend.py::get_overlapped_result", "cmd_mox/ipc/_win32_named_pipe_backend.py::poll_overlapped_result"]
+reason = "Two named port operations that differ only in the GetOverlappedResult wait flag: get_overlapped_result blocks for completion, poll_overlapped_result returns at once so a bounded cancellation drain can detect a still-pending operation. They are separate methods because the port declares them as distinct capabilities and the fake and callers select one by meaning, not by a boolean argument. Their shared body is one delegation to a private _overlapped_result helper; merging them would push the wait flag back into every caller. The matched text is the method signature and docstring shape, not omitted behaviour."
+[[tool.duplication_gate.allow]]
+unit = "cmd_mox/ipc/_win32_named_pipe_backend.py"
+reason = "One line repeats twice in this module: return self._overlapped_result(handle, overlapped, wait=...). It is the body of the two port operations get_overlapped_result and poll_overlapped_result, which differ only by the wait flag and are kept as distinct methods (see their registered exception). The single shared line is a delegation, not behaviour. nose reports the fragment unnamed, so the key is path-only and also covers any future single-line repetition wholly inside this module."
 [tool.df12_skylos]
 roots = ["cmd_mox"]
 python = "3.14"

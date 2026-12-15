@@ -165,7 +165,7 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(  # ruff: ignore[too-many
     assert file_fake.cancel_calls == [(handle, overlapped)], (
         "the pending read was not cancelled in place"
     )
-    assert file_fake.overlapped_results == [(handle, overlapped, True)], (
+    assert file_fake.overlapped_results == [(handle, overlapped, False)], (
         "the cancelled read was not drained before release"
     )
     [(watched_handles, _all, _ms)] = event_fake.waits

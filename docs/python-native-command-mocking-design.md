@@ -1172,9 +1172,12 @@ reported on the worker lifecycle as a `ServerStopped` completion. A budget
 spent during dispatch withholds the reply while leaving the handler's side
 effects committed. The Unix handler applies the same per-connection budget: the
 socket timeout is re-drawn before the reply write and again before the flush,
-and a spent budget takes the `response_dropped` path. Both operations run
-through `cmd_mox/ipc/_overlapped_io.py`, which cancels and drains the pending
-operation before the buffer is released.
+and a spent budget takes the `response_dropped` path. On Windows both the reply
+write and the probe read run through `cmd_mox/ipc/_overlapped_io.py`, which on
+expiry or shutdown cancels the pending operation and then drains it with a
+bounded poll: Win32 does not guarantee that a cancellation completes the
+operation, so the drain gives up after a short grace rather than blocking the
+worker (and delaying the handle release) while the peer keeps the pipe open.
 
 `accept_timeout` is the accept loop's poll interval on both transports. Unix
 passes it to `serve_forever` instead of assigning `server.timeout`, bounded to

@@ -1705,16 +1705,13 @@ the whole exchange: the read and the one reply delivery are each bounded by
 what remains of the per-connection budget, and a handler that spends the budget
 still runs to completion before the reply is withheld.
 
-On the named-pipe server the request read is bounded by a per-connection
-deadline from `outer.timeout`, but reply delivery gets its own budget from
-`REPLY_TIMEOUT_SECONDS`. Anchoring delivery to the request deadline would let
-one slow handler deny a reply to a client that is still reading; a separate
-budget bounds the reply on its own terms and still lets the handler use its
-full share of the exchange. The shutdown event is the other way out of the
-wait, so a client that has stopped reading cannot block shutdown forever:
-`_stop_backend` joins the clients with `join_clients(self.timeout)`, and each
-worker cancels and drains its pending write before it releases the slot, so the
-join is bounded by that timeout even if a drain is still in flight.
+On the named-pipe server, one per-connection deadline from `outer.timeout`
+bounds both the request read and reply delivery, so a slow reader cannot renew
+its budget mid-exchange. The shutdown event is the other way out of the wait, so
+a client that has stopped reading cannot block shutdown forever: `_stop_backend`
+joins the clients with `join_clients(self.timeout)`, and each worker cancels and
+drains its pending write before it releases the slot. The drain is itself
+bounded (see below), so the join returns within that timeout.
 
 Named-pipe reply delivery lives in `cmd_mox/ipc/_named_pipe_reply.py`, separate
 from the connection handler: `_NamedPipeState._deliver_reply` builds a
@@ -2046,8 +2043,12 @@ module-global dependency the seam exists to remove.
 event, issues the operation, treats `ERROR_IO_PENDING` (returned _or_ raised)
 as still in flight, waits on the operation event and, on the server, the
 shutdown event for the remaining budget, and on expiry or shutdown cancels the
-operation with `cancel_io` and drains it with `get_overlapped_result` before
-the buffer is released. The event is closed on every path.
+operation with `cancel_io` and drains it before the buffer is released. The
+drain is bounded: it polls `poll_overlapped_result` (a non-blocking
+`GetOverlappedResult`) for a short grace, because Win32 does not guarantee that
+a cancellation completes the operation, so an uncancellable operation cannot
+block the caller or delay the handle release. The event is closed on every
+path.
 `read_overlapped_chunk` and `write_overlapped_message` build the request read,
 reply write, reply probe read, and client write on top of it, and
 `write_overlapped_message` checks that the completed write transferred the

@@ -352,6 +352,26 @@ def test_get_overlapped_result_waits_for_completion(
     ]
 
 
+def test_poll_overlapped_result_does_not_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Polling reports a still-pending operation without blocking.
+
+    The bounded cancellation drain polls with the wait flag clear, so a
+    cancellation that does not complete the operation cannot stall the caller.
+    """
+    modules = _StubModules()
+    backend = modules.install(monkeypatch)
+    handle, overlapped = object(), object()
+
+    result = backend.poll_overlapped_result(handle, overlapped)
+
+    assert result is _SENTINEL, "the byte count was not returned"
+    assert modules.calls == [
+        ("win32file", "GetOverlappedResult", (handle, overlapped, False))
+    ]
+
+
 def test_cancel_io_names_the_handle_and_overlapped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -167,6 +167,27 @@ class FakeNamedPipeBackend(NamedPipeBackend):
         return self._file_fake.GetOverlappedResult(handle, overlapped, True)  # ruff: ignore[boolean-positional-value-in-call] - mirrors pywin32's positional flag
 
     @typ.override
+    def poll_overlapped_result(self, handle: object, overlapped: object) -> int:
+        """Report the scripted operation as completed without blocking.
+
+        The fake never models a still-pending poll, so a bounded drain always
+        settles on the first poll.
+
+        Parameters
+        ----------
+        handle:
+            The handle the overlapped operation was issued on.
+        overlapped:
+            The overlapped structure tracking that operation.
+
+        Returns
+        -------
+        int
+            The bytes the scripted read transferred, or zero for a connect.
+        """
+        return self._file_fake.GetOverlappedResult(handle, overlapped, False)  # ruff: ignore[boolean-positional-value-in-call] - mirrors pywin32's positional flag
+
+    @typ.override
     def cancel_io(self, handle: object, overlapped: object) -> None:
         """Record the cancellation of *overlapped* on *handle*.
 

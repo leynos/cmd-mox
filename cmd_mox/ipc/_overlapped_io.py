@@ -27,10 +27,16 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses as dc
+import time
 import typing as typ
 
 from .deadline import _monotonic, remaining_or_none, wait_with_budget
-from .windows import ERROR_IO_PENDING, ERROR_MORE_DATA, NamedPipeBackend
+from .windows import (
+    ERROR_IO_INCOMPLETE,
+    ERROR_IO_PENDING,
+    ERROR_MORE_DATA,
+    NamedPipeBackend,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -166,18 +172,45 @@ def require_budget(deadline: float, *, clock: _Clock | None = None) -> float:
     return left
 
 
-def _cancel_and_drain(backend: NamedPipeBackend, in_flight: _InFlight) -> None:
-    """Cancel a pending operation and wait for it to settle.
+#: Upper bound on the cancellation drain. Win32 does not guarantee that a
+#: cancellation request completes a pending operation, so a drain that blocked
+#: in ``GetOverlappedResult`` could wait indefinitely while the peer keeps the
+#: pipe open. Bounding it lets the request report its timeout and release the
+#: handle; the operation then settles once the peer closes, and a later close
+#: of the handle aborts whatever remains.
+_DRAIN_GRACE_SECONDS: typ.Final[float] = 1.0
 
-    Draining with ``GetOverlappedResult`` before the caller releases the buffer
-    guarantees the kernel is no longer writing into it. Either call may fail:
-    the operation can complete between the timeout and the cancellation, which
-    is exactly the race this helper exists to absorb.
+
+def _cancel_and_drain(
+    backend: NamedPipeBackend, in_flight: _InFlight, *, clock: _Clock | None = None
+) -> None:
+    """Cancel a pending operation and wait, bounded, for it to settle.
+
+    The drain guarantees the kernel has stopped writing into the buffer before
+    the caller releases it, in the common case where cancellation completes the
+    operation at once. ``CancelIoEx`` is not guaranteed to complete an operation
+    that a driver does not support cancelling, so the wait is bounded: after the
+    grace the drain gives up rather than blocking the caller (and delaying the
+    handle release) indefinitely. Each call may fail harmlessly - the operation
+    can complete between the timeout and the cancellation - so both errors are
+    suppressed.
     """
     with contextlib.suppress(backend.error):
         backend.cancel_io(in_flight.handle, in_flight.overlapped)
-    with contextlib.suppress(backend.error):
-        backend.get_overlapped_result(in_flight.handle, in_flight.overlapped)
+    resolved = _monotonic(clock)
+    deadline = resolved() + _DRAIN_GRACE_SECONDS
+    while remaining_or_none(deadline, clock=resolved) is not None:
+        try:
+            backend.poll_overlapped_result(in_flight.handle, in_flight.overlapped)
+        except backend.error as exc:
+            if getattr(exc, "winerror", None) == ERROR_IO_INCOMPLETE:
+                # Still pending; sleep a little and poll again within the grace.
+                time.sleep(0.005)
+                continue
+            # Completed-now errors (a broken pipe, a cancelled status, the
+            # operation is already gone) all mean the buffer is settled.
+            return
+        return
 
 
 def _issue(
@@ -231,7 +264,7 @@ def _await_completion(
         )
     finally:
         if completed != backend.WAIT_OBJECT_0:
-            _cancel_and_drain(backend, in_flight)
+            _cancel_and_drain(backend, in_flight, clock=session._resolved_clock())
     if completed == backend.WAIT_OBJECT_0:
         return
     raise OverlappedCancelled(timed_out=completed == backend.WAIT_TIMEOUT)

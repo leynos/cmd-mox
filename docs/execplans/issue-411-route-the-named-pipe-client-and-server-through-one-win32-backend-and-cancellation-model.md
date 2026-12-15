@@ -147,6 +147,13 @@ client) and only then releases its slot.
       shared connection deadline. Dropped the now-redundant
       `REPLY_TIMEOUT_SECONDS`/`ReplyTimeout` category. Full suite green (3474
       passed).
+- [x] CodeRabbit on the merged commit found a major issue: with the client now
+      cancelling on its own thread, an operation that a driver refuses to
+      cancel could block the unbounded `get_overlapped_result(wait=True)` drain,
+      delaying the timeout report and the handle close indefinitely. The drain
+      is now bounded: `cancel_io` then a short `poll_overlapped_result` grace
+      (`GetOverlappedResult` with the wait flag clear, reporting
+      `ERROR_IO_INCOMPLETE` while pending), after which the caller proceeds.
 - [ ] Final review round, merge.
 
 ## Surprises & discoveries

@@ -53,6 +53,7 @@ ERROR_MORE_DATA: typ.Final[int] = 234
 ERROR_PIPE_CONNECTED: typ.Final[int] = 535
 ERROR_OPERATION_ABORTED: typ.Final[int] = 995
 ERROR_IO_PENDING: typ.Final[int] = 997
+ERROR_IO_INCOMPLETE: typ.Final[int] = 996
 ERROR_FILE_NOT_FOUND: typ.Final[int] = 2
 
 logger = logging.getLogger(__name__)
@@ -273,6 +274,33 @@ class NamedPipeBackend(typ.Protocol):
         -------
         int
             The number of bytes the completed operation transferred.
+        """
+        ...
+
+    def poll_overlapped_result(self, handle: object, overlapped: object) -> int:
+        """Report whether *overlapped* completed, without waiting.
+
+        After a cancellation request, a bounded drain polls this until the
+        operation settles or a grace expires, rather than blocking forever in
+        :meth:`get_overlapped_result`. A still-pending operation raises the
+        backend's error carrying ``ERROR_IO_INCOMPLETE``.
+
+        Parameters
+        ----------
+        handle:
+            The handle the overlapped operation was issued on.
+        overlapped:
+            The overlapped structure tracking that operation.
+
+        Returns
+        -------
+        int
+            The bytes the completed operation transferred.
+
+        Raises
+        ------
+        pywintypes.error
+            With ``ERROR_IO_INCOMPLETE`` while the operation is still pending.
         """
         ...
 
@@ -518,13 +546,7 @@ def _read_pipe_chunk(
     *,
     error: type[PyWinErrorProtocol],
 ) -> tuple[int, bytes] | None:
-    """Read one pipe chunk and handle peer disconnection.
-
-    Returns
-    -------
-    tuple[int, bytes] | None
-        The ``(status, data)`` pair, or ``None`` when the peer disconnected.
-    """
+    """Read one chunk, returning ``None`` when the peer disconnected."""
     try:
         return read_chunk(chunk_size)
     except error as exc:
@@ -598,6 +620,7 @@ def read_pipe_message(
 __all__ = sorted([
     "ERROR_BROKEN_PIPE",
     "ERROR_FILE_NOT_FOUND",
+    "ERROR_IO_INCOMPLETE",
     "ERROR_IO_PENDING",
     "ERROR_MORE_DATA",
     "ERROR_NO_DATA",

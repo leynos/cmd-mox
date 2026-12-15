@@ -141,23 +141,34 @@ class Win32NamedPipeBackend(NamedPipeBackend):
     def get_overlapped_result(self, handle: object, overlapped: object) -> int:
         """Wait for *overlapped* to complete and return the bytes transferred.
 
-        Parameters
-        ----------
-        handle:
-            The handle the overlapped operation was issued on.
-        overlapped:
-            The overlapped structure tracking that operation.
-
         Returns
         -------
         int
             The number of bytes the completed operation transferred.
         """
-        # GetOverlappedResult(handle, overlapped, wait).
         return self._win32file.GetOverlappedResult(
             handle,
             overlapped,
             True,  # ruff: ignore[boolean-positional-value-in-call] - pywin32 takes this flag positionally
+        )
+
+    @typ.override
+    def poll_overlapped_result(self, handle: object, overlapped: object) -> int:
+        """Report whether *overlapped* completed, without waiting.
+
+        Forwards ``GetOverlappedResult`` with the wait flag clear, so a
+        still-pending operation raises ``pywintypes.error`` carrying
+        ``ERROR_IO_INCOMPLETE`` rather than blocking.
+
+        Returns
+        -------
+        int
+            The bytes the completed operation transferred.
+        """
+        return self._win32file.GetOverlappedResult(
+            handle,
+            overlapped,
+            False,  # ruff: ignore[boolean-positional-value-in-call] - pywin32 takes this flag positionally
         )
 
     @typ.override

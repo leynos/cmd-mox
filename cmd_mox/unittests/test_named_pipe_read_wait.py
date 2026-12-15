@@ -58,6 +58,7 @@ class _BackendTrace:
                 "read_file",
                 "cancel_io",
                 "get_overlapped_result",
+                "poll_overlapped_result",
                 "close_handle",
             )
         }
@@ -87,11 +88,18 @@ class _BackendTrace:
         return self._originals["cancel_io"](handle, overlapped)
 
     def _get_overlapped_result(self, handle: object, overlapped: object) -> int:
-        """Record the drain and prove the production buffer is still alive."""
+        """Record the success-path drain and prove the buffer is still alive."""
         self.order.append("drain")
         assert self.live, "no buffer was allocated before the drain"
         assert self.live[0]() is not None, "the buffer was released before the drain"
         return self._originals["get_overlapped_result"](handle, overlapped)
+
+    def _poll_overlapped_result(self, handle: object, overlapped: object) -> int:
+        """Record the bounded cancellation drain and prove the buffer is alive."""
+        self.order.append("drain")
+        assert self.live, "no buffer was allocated before the drain"
+        assert self.live[0]() is not None, "the buffer was released before the drain"
+        return self._originals["poll_overlapped_result"](handle, overlapped)
 
     def _close_handle(self, handle: object) -> None:
         """Record the event release."""
