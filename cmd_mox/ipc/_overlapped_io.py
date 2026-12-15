@@ -341,8 +341,9 @@ def run_overlapped(
         session.require_budget(deadline)
         status = _issue(backend, start, overlapped)
         if status == ERROR_IO_PENDING:
-            # The wait already accepted this completion only because it landed
-            # inside the budget, so it is not re-checked here.
+            # _await_completion owns the buffer from the moment it is called: its
+            # first action is to begin its own guarded wait, whose finally drains
+            # the operation on expiry, shutdown, a failed wait, or an interrupt.
             _await_completion(session, in_flight, deadline)
             # A pending operation completed normally; its status is success and
             # the byte count comes from collection.
