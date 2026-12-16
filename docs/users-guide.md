@@ -13,7 +13,7 @@ question.
 | Reader                             | Start here                                                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | New to CmdMox                      | [Getting started](#getting-started), then [Choose a double](#choose-a-double)                                |
-| Writing everyday tests             | [Describe the calls you expect](#describe-the-calls-you-expect) and [Respond to calls](#respond-to-calls)    |
+| Writing everyday tests             | [Describe expected calls](#describe-expected-calls) and [Respond to calls](#respond-to-calls)                |
 | Testing code with awkward plumbing | [Run commands the way the code does](#run-commands-the-way-the-code-does)                                    |
 | Capturing real behaviour once      | [Passthrough](#run-the-real-command-with-passthrough), then [Record and replay](#record-and-replay-fixtures) |
 | Something is not working           | [Troubleshooting](#troubleshooting)                                                                          |
@@ -22,8 +22,8 @@ question.
 
 _Table 1: Where to start in this guide._
 
-Every Python example in this guide is executed by the CmdMox test suite, so
-each one can be copied into a project as it stands.
+The CmdMox test suite runs the Python examples in this guide unless an example
+is marked otherwise.
 
 ## Getting started
 
@@ -192,7 +192,7 @@ read the `mox.stubs`, `mox.mocks`, and `mox.spies` mappings. The
 [0.3.0 migration guide](v0-3-0-migration-guide.md) maps the old imports to the
 new ones.
 
-## Describe the calls you expect
+## Describe expected calls
 
 ### Exact arguments
 
@@ -1225,9 +1225,10 @@ produces are pure ASCII. A fixture edited by hand in another encoding, such as
 `.replay(fixture_path)` attaches a fixture to a spy. The file is loaded at
 once, so a missing file, malformed JSON, or an unsupported schema version fails
 the test during set-up rather than halfway through. During the test, CmdMox
-answers each call from the best-matching unused recording before falling back
-to the spy's own `returns()` or `runs()` configuration. Replayed calls still
-appear in `spy.invocations` and in the journal.
+answers each call from the best-matching unused recording. An unmatched call
+fails in strict mode. Only fuzzy mode falls back to the spy's own `returns()`
+or `runs()` configuration. Replayed calls still appear in `spy.invocations` and
+in the journal.
 
 <!-- tested-example: guide-replay -->
 
