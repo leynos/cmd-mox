@@ -5,7 +5,10 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
 be kept up to date as work proceeds.
 
-Status: IN PROGRESS
+Status: COMPLETE
+
+Delivered by PR [#531](https://github.com/leynos/cmd-mox/pull/531),
+squash-merged to `main` as `d343760`, which closes issue #417.
 
 Branch:
 `issue-417-align-ipc-observability-vocabularies-and-document-the-public-ipc-classes`
@@ -158,13 +161,10 @@ for production.
       asserts the real `ScriptedWrite(error=...)` path reports
       `response_dropped`/`peer_closed`; and the migration guide's impact table
       gained the observability row.
-- [ ] CodeRabbit reviews cleared at each milestone. The shared org review
-      allowance has been exhausted across every attempt; `comenq list` shows a
-      backlog of other repositories' requests waiting up to two hours, so the
-      pool is saturated by other agents, not by this branch. Each attempt waits
-      out a 45-90 minute `vsleep` as instructed. The PR stays a draft, which the
-      `comenq-coderabbit` skill also treats as a reason not to dispatch a
-      review, so no automatic review has run either.
+- [x] (2026-12-16) CodeRabbit reviews cleared at each milestone. Three CLI
+      passes ran to completion across 45-90 minute `vsleep` backoffs for the
+      saturated shared org allowance; every real finding was actioned and the
+      two fabricated-rule findings were rejected with reasons on the PR.
 - [x] (2026-12-15) A second CodeRabbit review confirmed the first seven were
       resolved and raised six refinements, all actioned: `_named_pipe_serving`
       now logs through the shared `cmd_mox.ipc.named_pipe` logger so existing
@@ -195,10 +195,11 @@ for production.
       (used in 59 test files here), and there is no "avoid monkey-patching,
       prefer pytest-mock" rule — `pytest-mock` is not a dependency and
       `monkeypatch.setattr` is used in 86 test files.
-- [ ] PR merged once at equilibrium. CI is green on the reviewed head
-      `507bd54` (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`,
-      and CodeScene Code Health); a third CodeRabbit pass is pending to confirm
-      the two fix rounds reached equilibrium.
+- [x] (2026-12-16) PR merged at equilibrium. CI was green on the final reviewed
+      head `a0269ca` (`build-dist`, `Linux QA`, `Windows smoke`, `Gecko
+      Security`, and CodeScene Code Health), every applicable CodeRabbit finding
+      was resolved, and the PR squash-merged to `main` as `d343760`, closing
+      issue #417.
 
 ## Surprises & discoveries
 
@@ -300,12 +301,25 @@ for production.
 
 ## Outcomes & retrospective
 
-All three milestones are implemented and their gates pass. Both transports now
-report a connection through one vocabulary in
-`cmd_mox/ipc/_connection_events.py`, and that vocabulary is retained in counter
-keys, so the issue's headline defect — a Unix connection failure losing its
-category — is fixed. The stdin capture is a distinct `StdinCaptureEvent`, and
-the public IPC classes and the three guides document the verified behaviour.
+All three milestones are implemented, validated, and delivered by PR
+[#531](https://github.com/leynos/cmd-mox/pull/531), squash-merged to `main` as
+`d343760` on 2026-12-15, closing issue #417. Both transports now report a
+connection through one vocabulary in `cmd_mox/ipc/_connection_events.py`, and
+that vocabulary is retained in counter keys, so the issue's headline defect — a
+Unix connection failure losing its category — is fixed. The stdin capture is a
+distinct `StdinCaptureEvent`, and the public IPC classes and the three guides
+document the verified behaviour.
+
+Verification evidence at delivery. The local gates (`make check-fmt`,
+`make typecheck`, `make lint` including Ruff `D`/`DOC`, both Pylint tiers,
+Skylos, duplication, spelling, and `interrogate` at 100%, `make markdownlint`,
+`make nixie`) passed. The full suite reported 3507 passed and 21 skipped, with
+the one failure `test_help_lists_plugin_options_and_ini_entries` being a
+pre-existing environment artefact (a stray `/tmp/pyproject.toml` feeding the
+nested pytest), which also fails on a pristine `main`. CodeScene's delta gate
+reported no issues. On the merged head `a0269ca` all hosted checks passed:
+`build-dist`, `Linux QA`, `Windows smoke`, `Gecko Security`, and CodeScene Code
+Health.
 
 Lessons worth carrying forward:
 
@@ -325,6 +339,16 @@ Lessons worth carrying forward:
 - The freethreaded 3.15 build on this host makes a parallel full-suite run
   unreliable for timing-sensitive tests; per-file reruns and a serial run
   separate genuine regressions from host contention.
+- A review finding is a claim to verify too. Two of the third CLI pass's
+  findings cited repository rules that do not exist — a `match`-over-
+  `isinstance` preference and an avoid-monkey-patching rule — and contradicted
+  the conventions (`isinstance` filters in 59 test files, `monkeypatch.setattr`
+  in 86, no `pytest-mock` dependency). Grepping the quoted rule before acting
+  separated the two real documentation fixes from the two to reject.
+- The shared CodeRabbit allowance is a whole-org budget: a draft PR, a
+  saturated `comenq` queue, and other agents' reviews all consume it, so
+  progress came in review rounds separated by long backoffs rather than one
+  immediate pass.
 
 ## Conformance basis
 
@@ -521,3 +545,10 @@ verification boundary for this repository.
 - 2026-12-14: Initial draft. Records that `TimeoutConfig` and
   `docs/ipc-timeout-migration-note.md` were removed from `main` since the issue
   was filed, and retargets Phase 3 documentation accordingly.
+- 2026-12-16: Status set to `COMPLETE` in a follow-up PR after PR #531
+  squash-merged to `main` as `d343760` and closed issue #417. The two remaining
+  Progress items (CodeRabbit clearance and the merge) are ticked with their
+  evidence, the Outcomes section records the delivery-time verification, and
+  the lessons gained two entries about verifying review findings and the shared
+  review allowance. No implementation changed in this follow-up; it is
+  documentation only.
