@@ -27,7 +27,8 @@
   Documentation, performance, API, and engineering findings from adopting
   Cuprum v0.2.0-beta3.
 - [Fake Capabilities Design](./cmd-mox-fake-capabilities-design.md):
-  Durable fixture writes and reusable helpers for stateful command fakes.
+  Durable fixture writes, stateful command helpers, and proposed scripted
+  stream and process fakes.
 - [RFC 001](./rfcs/rfc-0001-act-execution-environment.md): Proposed container
   execution environment and Act integration for workflow command doubles.
 - [WSL Testing](./wsl-testing.md): Configure the uv cache so the quality gates
