@@ -508,7 +508,7 @@ def stdin_capture_events(
 
 
 @contextlib.contextmanager
-def capture_events() -> cabc.Iterator[list[ObservabilityEvent]]:
+def capture_events() -> cabc.Generator[list[ObservabilityEvent]]:
     """Collect every event emitted while the context is active.
 
     The yielded list is appended to as events are emitted, so tests can assert
@@ -534,7 +534,7 @@ def capture_events() -> cabc.Iterator[list[ObservabilityEvent]]:
 
 
 @contextlib.contextmanager
-def capture_ipc_events() -> cabc.Iterator[list[IPCEvent]]:
+def capture_ipc_events() -> cabc.Generator[list[IPCEvent]]:
     """Collect IPC events emitted while the context is active.
 
     A test that exercises IPC behaviour reaches for this, so it reads the

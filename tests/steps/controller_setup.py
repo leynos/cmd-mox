@@ -36,7 +36,7 @@ def _controller_context(
     *,
     fail_fast: bool = False,
     max_journal_entries: int | None = None,
-) -> cabc.Iterator[CmdMox]:
+) -> cabc.Generator[CmdMox]:
     """Yield a controller configured by the given options and tear it down."""
     mox = CmdMox(fail_fast=fail_fast, max_journal_entries=max_journal_entries)
     try:

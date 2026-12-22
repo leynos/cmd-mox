@@ -35,7 +35,7 @@ def test_removed_alias_named_import_fails(module_name: str, alias: str) -> None:
     """A named import of a removed alias raises ImportError."""
     namespace: dict[str, object] = {}
     with pytest.raises(ImportError, match=alias):
-        exec(  # ruff: ignore[exec-builtin] - named import under test
+        exec(  # ruff: ignore[exec] - named import under test
             f"from {module_name} import {alias}",
             namespace,
         )
@@ -46,7 +46,7 @@ def test_removed_alias_named_import_fails(module_name: str, alias: str) -> None:
 def test_star_import_binds_no_removed_aliases() -> None:
     """A star import binds only public exports, never the removed aliases."""
     namespace: dict[str, object] = {}
-    exec(  # ruff: ignore[exec-builtin] - star import under test
+    exec(  # ruff: ignore[exec] - star import under test
         "from cmd_mox import *",
         namespace,
     )

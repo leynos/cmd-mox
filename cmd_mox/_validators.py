@@ -78,7 +78,7 @@ def _validate_finite_minimum(
         If *value* is a bool or not a real number.
     ValueError
         If *value* is not finite or is on the wrong side of *minimum*.
-    """  # ruff: ignore[docstring-extraneous-exception] - _validate_numeric raises these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - _validate_numeric raises these caller-visible failures
     comparator = ">" if exclusive else ">="
     _validate_numeric(
         value,
@@ -107,7 +107,7 @@ def validate_positive_finite_timeout(timeout: float) -> None:
         If *timeout* is not a real number.
     ValueError
         If *timeout* is not finite and strictly positive.
-    """  # ruff: ignore[docstring-extraneous-exception] - _validate_finite_minimum raises these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - _validate_finite_minimum raises these caller-visible failures
     _validate_finite_minimum(timeout, name="timeout", minimum=0.0, exclusive=True)
 
 
@@ -189,7 +189,7 @@ def validate_retry_attempts(attempts: int) -> None:
         If *attempts* is not an integer.
     ValueError
         If *attempts* is less than one.
-    """  # ruff: ignore[docstring-extraneous-exception] - _validate_int_minimum raises these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - _validate_int_minimum raises these caller-visible failures
     _validate_int_minimum(attempts, name="attempts", minimum=1)
 
 
@@ -207,7 +207,7 @@ def validate_expectation_count(count: int) -> None:
         If *count* is a bool or not an integer.
     ValueError
         If *count* is negative.
-    """  # ruff: ignore[docstring-extraneous-exception] - _validate_int_minimum raises these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - _validate_int_minimum raises these caller-visible failures
     _validate_int_minimum(count, name="count", minimum=0)
 
 
@@ -225,7 +225,7 @@ def validate_retry_backoff(backoff: float) -> None:
         If *backoff* is not a real number.
     ValueError
         If *backoff* is negative or not finite.
-    """  # ruff: ignore[docstring-extraneous-exception] - _validate_finite_minimum raises these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - _validate_finite_minimum raises these caller-visible failures
     _validate_finite_minimum(backoff, name="backoff", minimum=0.0, exclusive=False)
 
 
@@ -244,7 +244,7 @@ def validate_retry_jitter(jitter: float) -> None:
     ValueError
         If *jitter* is outside the inclusive range from zero to one or is not
         finite.
-    """  # ruff: ignore[docstring-extraneous-exception] - _validate_numeric raises these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - _validate_numeric raises these caller-visible failures
     _validate_numeric(
         jitter,
         name="jitter",

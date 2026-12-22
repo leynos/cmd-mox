@@ -364,7 +364,7 @@ def _worker_value[T](outcome: dict[str, object]) -> T:
     ------
     BaseException
         Whatever the worker captured, re-raised on the caller's thread.
-    """  # ruff: ignore[docstring-extraneous-exception] - the stored worker-thread exception is re-raised verbatim and stays caller-visible
+    """  # ruff: ignore[extraneous-docstring-exception] - the stored worker-thread exception is re-raised verbatim and stays caller-visible
     error = outcome.get("error")
     if isinstance(error, BaseException):
         raise error
@@ -521,7 +521,7 @@ def _read_win32(capture: _Capture) -> str:
 class _Win32File(_bounded_thread._Win32File, typ.Protocol):
     """``win32file`` surface used by both the reader and the canceller."""
 
-    def ReadFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def ReadFile(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self, handle: object, size: int
     ) -> tuple[int, bytes]:
         """Read up to *size* bytes from *handle*."""

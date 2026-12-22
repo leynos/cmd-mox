@@ -76,7 +76,7 @@ class _VerificationRuntime:
             been entered.
         MissingEnvironmentError
             If the shim directory or socket path is unavailable.
-        """  # ruff: ignore[docstring-extraneous-exception] - _require_replay_environment propagates this caller-visible failure.
+        """  # ruff: ignore[extraneous-docstring-exception] - _require_replay_environment propagates this caller-visible failure.
         self._require_phase(Phase.RECORD, "replay")
         if not self._entered:
             msg = (

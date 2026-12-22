@@ -447,7 +447,7 @@ def test_interleaved_writers_use_distinct_temporaries(
         """Write through the paused seam as writer A."""
         try:
             module.atomic_write_json(target, {"writer": "a"})
-        except BaseException as exc:  # ruff: ignore[blind-except] - re-raised in the main thread below
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - re-raised in the main thread below
             failures.append(exc)
 
     monkeypatch.setattr(module, "_create_temporary", recording_create)

@@ -219,7 +219,7 @@ def execute_command(
         FileNotFoundError,
         PermissionError,
         OSError,
-        Exception,  # ruff: ignore[blind-except] - passthrough boundary: the shim must always emit a Response, never a traceback
+        Exception,  # ruff: ignore[catch-exception-or-base-exception] - passthrough boundary: the shim must always emit a Response, never a traceback
     ) as exc:
         return _translate_launch_failure(exc, invocation.command, env, options.timeout)
     return Response(

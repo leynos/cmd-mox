@@ -52,7 +52,7 @@ def publish_launcher(
         If *launcher* already exists.
     OSError
         If the launcher cannot be written or published.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by publication helpers
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by publication helpers
     descriptor, temp_name = tempfile.mkstemp(
         dir=directory, prefix=_LAUNCHER_TEMP_PREFIX, suffix=".tmp"
     )

@@ -140,7 +140,7 @@ class ReplaySession:
             If the fixture file does not exist.
         ValueError
             If the fixture is not valid JSON or fails schema validation.
-        """  # ruff: ignore[docstring-extraneous-exception] - FixtureFile.load propagates these caller-visible failures.
+        """  # ruff: ignore[extraneous-docstring-exception] - FixtureFile.load propagates these caller-visible failures.
         if self._fixture is not None:
             msg = "Fixture already loaded; load() may only be called once"
             raise LifecycleError(msg)
@@ -192,7 +192,7 @@ class ReplaySession:
         LifecycleError
             If :meth:`load` has not been called successfully.
 
-        """  # ruff: ignore[docstring-extraneous-exception] - _ensure_loaded propagates this caller-visible failure.
+        """  # ruff: ignore[extraneous-docstring-exception] - _ensure_loaded propagates this caller-visible failure.
         fixture = self._ensure_loaded()
 
         with self._lock:
@@ -229,7 +229,7 @@ class ReplaySession:
         VerificationError
             If any recordings were not consumed and
             ``allow_unmatched`` is ``False``.
-        """  # ruff: ignore[docstring-extraneous-exception] - _ensure_loaded propagates this caller-visible failure.
+        """  # ruff: ignore[extraneous-docstring-exception] - _ensure_loaded propagates this caller-visible failure.
         fixture = self._ensure_loaded()
 
         if self._allow_unmatched:

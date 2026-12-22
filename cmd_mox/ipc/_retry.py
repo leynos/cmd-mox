@@ -74,7 +74,7 @@ class RetryConfig:
             If a field has the wrong type.
         ValueError
             If a field is outside its documented range.
-        """  # ruff: ignore[docstring-extraneous-exception] - the validators raise these caller-visible failures
+        """  # ruff: ignore[extraneous-docstring-exception] - the validators raise these caller-visible failures
         validate_retry_attempts(self.attempts)
         validate_retry_backoff(self.backoff)
         validate_retry_jitter(self.jitter)
@@ -271,7 +271,7 @@ def _retry_with_backoff[T](
     while True:
         try:
             return func(attempt)
-        except Exception as exc:  # ruff: ignore[blind-except] - generic retry helper: *func* is caller-supplied and may raise anything
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - generic retry helper: *func* is caller-supplied and may raise anything
             context = _RetryContext(
                 attempt=attempt,
                 max_attempts=max_attempts,

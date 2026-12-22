@@ -96,7 +96,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
     # These keyword-only options form one cohesive public API; grouping them
     # into an options object would fragment every caller's construction site.
     # @codescene(disable:"Excess Number of Function Arguments") 2026-11-12
-    def __init__(  # ruff: ignore[too-many-arguments] - cohesive keyword-only options; splitting them would fragment the public constructor
+    def __init__(  # ruff: ignore[too-many-parameters] - cohesive keyword-only options; splitting them would fragment the public constructor
         self,
         *,
         verify_on_exit: bool = True,
@@ -275,7 +275,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         verify_error: Exception | None = None
         try:
             self.verify()
-        except Exception as err:  # ruff: ignore[blind-except] - user verifiers may raise anything; defer it so teardown still completes
+        except Exception as err:  # ruff: ignore[catch-exception-or-base-exception] - user verifiers may raise anything; defer it so teardown still completes
             verify_error = err
         if verify_error is None:
             return
@@ -329,7 +329,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             If late registration during replay finds a foreign entry at the
             shim path. It is listed separately from :class:`OSError` for
             callers that distinguish the collision.
-        """  # ruff: ignore[docstring-extraneous-exception] - the uniqueness validator and ensure_shim raise these caller-visible failures
+        """  # ruff: ignore[extraneous-docstring-exception] - the uniqueness validator and ensure_shim raise these caller-visible failures
         self._validate_command_registration(name)
         was_registered = name in self._commands
         self._commands.add(name)
@@ -441,7 +441,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         FileExistsError
             If late registration during :class:`Phase.REPLAY` finds a foreign
             entry at the shim path. See :meth:`register_command`.
-        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
+        """  # ruff: ignore[extraneous-docstring-exception] - _get_double raises the kind change, and register_command raises the delegated failures
         return self._get_double(command_name, DoubleKind.STUB)
 
     def mock(self, command_name: str) -> CommandDouble:
@@ -470,7 +470,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         FileExistsError
             If late registration during :class:`Phase.REPLAY` finds a foreign
             entry at the shim path. See :meth:`register_command`.
-        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
+        """  # ruff: ignore[extraneous-docstring-exception] - _get_double raises the kind change, and register_command raises the delegated failures
         return self._get_double(command_name, DoubleKind.MOCK)
 
     def spy(self, command_name: str) -> CommandDouble:
@@ -499,7 +499,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         FileExistsError
             If late registration during :class:`Phase.REPLAY` finds a foreign
             entry at the shim path. See :meth:`register_command`.
-        """  # ruff: ignore[docstring-extraneous-exception] - _get_double raises the kind change, and register_command raises the delegated failures
+        """  # ruff: ignore[extraneous-docstring-exception] - _get_double raises the kind change, and register_command raises the delegated failures
         return self._get_double(command_name, DoubleKind.SPY)
 
     def replay(self) -> None:
@@ -524,7 +524,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             Windows while shims are created.
         OSError
             If shim creation or binding the IPC endpoint fails.
-        """  # ruff: ignore[docstring-extraneous-exception] - _check_replay_preconditions and _start_ipc_server raise these caller-visible failures
+        """  # ruff: ignore[extraneous-docstring-exception] - _check_replay_preconditions and _start_ipc_server raise these caller-visible failures
         if self._phase is Phase.REPLAY and self._entered:
             logger.debug("replay() called while already in REPLAY phase; ignoring")
             return
@@ -605,7 +605,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         Mocks are always count-checked. A spy is count-checked only after an
         explicit :meth:`CommandDouble.times_called` call, and an ordered stub
         takes part in ordered verification without being count-checked.
-        """  # ruff: ignore[docstring-extraneous-exception] - every check delegates its raise to a verifier or finalizer helper
+        """  # ruff: ignore[extraneous-docstring-exception] - every check delegates its raise to a verifier or finalizer helper
         self._check_verify_preconditions()
         try:
             self._run_verifiers()
@@ -621,11 +621,11 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
         first_error: BaseException | None = None
         try:
             self._finalize_verification()
-        except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - both finalizers must always run, so capture any failure and re-raise the first
             first_error = exc
         try:
             self._finalize_recording_sessions()
-        except BaseException as exc:  # ruff: ignore[blind-except] - both finalizers must always run, so capture any failure and re-raise the first
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - both finalizers must always run, so capture any failure and re-raise the first
             if first_error is None:
                 first_error = exc
         if first_error is not None:

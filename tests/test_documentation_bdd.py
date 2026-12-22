@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from pytest_bdd import scenario
 
-from tests.steps import *  # ruff: ignore[undefined-local-with-import-star] - pytest-bdd registers step definitions through star imports
+from tests.steps import *  # ruff: ignore[star-import] - pytest-bdd registers step definitions through star imports
 
 FEATURES_DIR = Path(__file__).resolve().parent.parent / "features"
 

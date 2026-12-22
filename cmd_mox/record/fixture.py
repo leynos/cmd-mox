@@ -392,7 +392,7 @@ class RecordedInvocation:
         ------
         ValueError
             If a required field is missing or has the wrong type.
-        """  # ruff: ignore[docstring-extraneous-exception] - _schema helpers raise this caller-visible error.
+        """  # ruff: ignore[extraneous-docstring-exception] - _schema helpers raise this caller-visible error.
         recording = _require_object(data, path)
         return cls(
             sequence=_require_int(recording, "sequence", path=path),
@@ -461,7 +461,7 @@ class FixtureMetadata:
         ------
         ValueError
             If a required field is missing or has the wrong type.
-        """  # ruff: ignore[docstring-extraneous-exception] - _schema helpers raise this caller-visible error.
+        """  # ruff: ignore[extraneous-docstring-exception] - _schema helpers raise this caller-visible error.
         metadata = _require_object(data, path)
         return cls(
             created_at=_require_str(metadata, "created_at", path=path),
@@ -561,7 +561,7 @@ class FixtureFile:
         ------
         ValueError
             If the mapping does not conform to the fixture schema.
-        """  # ruff: ignore[docstring-extraneous-exception] - _schema helpers and migrations raise this caller-visible error.
+        """  # ruff: ignore[extraneous-docstring-exception] - _schema helpers and migrations raise this caller-visible error.
         root = _require_object(data, "fixture")
         migrated = _apply_migrations(dict(root))
         return cls(
@@ -596,7 +596,7 @@ class FixtureFile:
             If the fixture cannot be serialized or committed. When
             ``target_replaced`` is false the previous fixture is unchanged.
 
-        """  # ruff: ignore[docstring-extraneous-exception] - atomic_write_json raises this caller-visible persistence failure.
+        """  # ruff: ignore[extraneous-docstring-exception] - atomic_write_json raises this caller-visible persistence failure.
         # RFC 8259 requires UTF-8 for JSON exchanged between systems, so the
         # fixture format must not follow the process locale; the helper always
         # encodes UTF-8.
@@ -622,7 +622,7 @@ class FixtureFile:
             If ``path`` does not exist.
         ValueError
             If the fixture is not valid JSON or fails schema validation.
-        """  # ruff: ignore[docstring-extraneous-exception] - pathlib and JSON/schema parsing propagate these caller-visible failures.
+        """  # ruff: ignore[extraneous-docstring-exception] - pathlib and JSON/schema parsing propagate these caller-visible failures.
         # ``utf-8-sig`` is UTF-8 that also swallows one leading byte order
         # mark, which some Windows editors write.
         data = json.loads(path.read_text(encoding="utf-8-sig"))

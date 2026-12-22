@@ -117,7 +117,7 @@ def test_cancel_overlapped_suppresses_drain_errors(
     def fail_drain(
         _handle: object,
         _overlapped: object,
-        _wait: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional wait flag
+        _wait: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - mirrors pywin32's positional wait flag
     ) -> int:
         """Raise a backend error from the drain."""
         raise FakeWinError(UNEXPECTED_WINERROR)
@@ -203,7 +203,7 @@ def test_state_initialises_its_clock_flags_and_lazy_stop_event(
 def test_join_threads_before(
     offset: float,
     thread_count: int,
-    expected: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized expectation, not an API flag
+    expected: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation, not an API flag
 ) -> None:
     """All threads are joined unless the deadline expires part-way."""
     clock = _FakeClock(now=0.0)

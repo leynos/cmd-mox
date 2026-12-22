@@ -293,7 +293,7 @@ class RecordingSession:
         failure, or a ``finalize()`` that wins the race stores neither the
         recording nor its rules.
 
-        """  # ruff: ignore[docstring-extraneous-exception] - _validate_record_preconditions propagates these caller-visible failures.
+        """  # ruff: ignore[extraneous-docstring-exception] - _validate_record_preconditions propagates these caller-visible failures.
         # Build under _lock so a concurrent finalize() cannot snapshot
         # _recordings between the lifecycle check and the build.
         with self._lock:
@@ -349,7 +349,7 @@ class RecordingSession:
         cmd_mox._atomic_write.AtomicWriteError
             If the fixture cannot be written.  A previous complete fixture at
             the destination is left in place when replacement did not occur.
-        """  # ruff: ignore[docstring-extraneous-exception] - FixtureFile.save propagates this caller-visible failure.
+        """  # ruff: ignore[extraneous-docstring-exception] - FixtureFile.save propagates this caller-visible failure.
         # Hold the finalize lock across the cache check, snapshot, write, and
         # cache assignment.  _lock is taken only while reading or updating
         # in-memory state, so file I/O never blocks record() or start().

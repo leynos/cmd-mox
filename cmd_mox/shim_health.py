@@ -83,7 +83,7 @@ def inspect_shim(directory: Path, name: str, *, platform: ShimPlatform) -> ShimH
     ------
     ShimInspectionError
         If an existing Windows launcher cannot be read.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised by the Windows inspector
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by the Windows inspector
     path = platform.shim_path(directory, name)
     if not os.path.lexists(path):
         return ShimHealth.REPAIRABLE

@@ -33,7 +33,7 @@ def test_policy_reexport_named_import_fails(name: str) -> None:
     """A named import from the adapter raises ImportError."""
     namespace: dict[str, object] = {}
     with pytest.raises(ImportError, match=name):
-        exec(  # ruff: ignore[exec-builtin] - named import under test
+        exec(  # ruff: ignore[exec] - named import under test
             f"from {POLICY_MODULE} import {name}",
             namespace,
         )

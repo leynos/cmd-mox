@@ -26,7 +26,7 @@ CV005_CONTRACTS_REF ?= a38feb9be25755c30eca5bda96bd3786a5b89c6b
 CV005_CONTRACTS = $(UV_GATE) tool --python 3.13 \
 	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
 	-- cv005-contracts
-RUFF_VERSION ?= 0.16.4
+RUFF_VERSION ?= 0.17.8
 TY_VERSION ?= 0.0.74
 RUFF = $(UV_GATE) tool --from ruff@$(RUFF_VERSION) -- ruff
 # ty runs as a pinned tool and reads the project's packages from the prepared

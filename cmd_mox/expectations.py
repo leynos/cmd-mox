@@ -259,7 +259,7 @@ class Expectation:
             If *count* is a bool or not an integer.
         ValueError
             If *count* is negative.
-        """  # ruff: ignore[docstring-extraneous-exception] - validate_expectation_count raises these caller-visible failures
+        """  # ruff: ignore[extraneous-docstring-exception] - validate_expectation_count raises these caller-visible failures
         validate_expectation_count(count)
         self.count = count
         self.count_explicit = True
@@ -377,7 +377,7 @@ class Expectation:
             try:
                 if not _matcher_accepts(matcher, arg):
                     return False
-            except Exception:  # ruff: ignore[blind-except] - this boundary intentionally converts arbitrary callback failures
+            except Exception:  # ruff: ignore[catch-exception-or-base-exception] - this boundary intentionally converts arbitrary callback failures
                 return False
         return True
 
@@ -575,7 +575,7 @@ class Expectation:
         """
         try:
             ok = bool(stdin(invocation.stdin))
-        except Exception as exc:  # ruff: ignore[blind-except] - this boundary intentionally converts arbitrary callback failures
+        except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - this boundary intentionally converts arbitrary callback failures
             return f"stdin predicate {stdin!r} raised {exc.__class__.__name__}: {exc}"
         if not ok:
             return f"stdin {invocation.stdin!r} failed {stdin!r}"
@@ -616,7 +616,7 @@ class Expectation:
         if callable(self.stdin):
             try:
                 return bool(self.stdin(invocation.stdin))
-            except Exception:  # ruff: ignore[blind-except] - this boundary intentionally converts arbitrary callback failures
+            except Exception:  # ruff: ignore[catch-exception-or-base-exception] - this boundary intentionally converts arbitrary callback failures
                 return False
         return False
 

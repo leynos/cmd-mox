@@ -306,7 +306,7 @@ def _wait_for_pipe_availability(
     ------
     TimeoutError
         The shared deadline expired before the pipe became available.
-    """  # ruff: ignore[docstring-extraneous-exception] - the shared budget raises it, not this helper
+    """  # ruff: ignore[extraneous-docstring-exception] - the shared budget raises it, not this helper
     wait_ms = timeout_ms(_bounded_delay(delay, deadline))
     try:
         backend.wait_named_pipe(pipe_name, wait_ms)

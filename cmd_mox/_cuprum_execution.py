@@ -162,7 +162,7 @@ def _load_cuprum() -> _CuprumApi | None:
             sh,
         )
         from cuprum.context import EnvMode
-    except Exception:  # ruff: ignore[blind-except] - any import failure means the fallback runs; never traceback
+    except Exception:  # ruff: ignore[catch-exception-or-base-exception] - any import failure means the fallback runs; never traceback
         return None
     return _CuprumApi(
         stdin_input=StdinInput,
@@ -354,7 +354,7 @@ def warm() -> ImportOutcome:
     start = time.perf_counter()
     try:
         import cuprum
-    except Exception as exc:  # ruff: ignore[blind-except] - a passthrough must not traceback on any import failure
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - a passthrough must not traceback on any import failure
         elapsed = time.perf_counter() - start
         _record_passthrough_event(
             "ipc.passthrough.import",

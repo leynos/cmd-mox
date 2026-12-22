@@ -36,7 +36,7 @@ _INITIAL_STDLIB_PATH = _try_get_stdlib_path()
 
 
 @contextlib.contextmanager
-def _temporary_sys_path(entries: tuple[str, ...]) -> cabc.Iterator[None]:
+def _temporary_sys_path(entries: tuple[str, ...]) -> cabc.Generator[None]:
     """Temporarily replace ``sys.path`` while keeping import caches coherent."""
     original_sys_path = sys.path
     sys.path = list(entries)

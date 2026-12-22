@@ -103,7 +103,7 @@ class ScrubbingRule:
         ------
         ValueError
             If a required field is missing or has the wrong type.
-        """  # ruff: ignore[docstring-extraneous-exception] - _schema helpers raise this caller-visible error.
+        """  # ruff: ignore[extraneous-docstring-exception] - _schema helpers raise this caller-visible error.
         rule = _require_object(data, path)
         return cls(
             pattern=_require_str(rule, "pattern", path=path),

@@ -198,7 +198,7 @@ def test_poke_pipe_handles_connection_errors(
     patch_win32: PatchWin32,
     caplog: pytest.LogCaptureFixture,
     winerror: int,
-    is_logged: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized expectation, not an API flag
+    is_logged: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation, not an API flag
 ) -> None:
     """Expected wakeup failures stay silent; unexpected ones are logged."""
     caplog.set_level("DEBUG", logger="cmd_mox.ipc.named_pipe")

@@ -630,7 +630,7 @@ class _NamedPipeState:
         ------
         ReplyTimeoutError
             If the shared deadline expires or the server stops before delivery.
-        """  # ruff: ignore[docstring-extraneous-exception] - ReplyTimeoutError is raised by ReplyDelivery.deliver
+        """  # ruff: ignore[extraneous-docstring-exception] - ReplyTimeoutError is raised by ReplyDelivery.deliver
         delivery = ReplyDelivery(
             self._backend,
             stop_handle=self._win32_stop_handle,
