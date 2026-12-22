@@ -191,17 +191,17 @@ class FakeWin32File:
         self.read_calls = 0
         self.read_operations: list[tuple[object, bytearray, object]] = []
 
-    def CloseHandle(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def CloseHandle(self, handle: object) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record that *handle* was closed."""
         self.closed.append(handle)
         self.trace.append(IoCall("close", handle))
 
-    def CreateFile(self, *args: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def CreateFile(self, *args: object) -> object:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the call arguments and return the scripted handle result."""
         self.create_file_calls.append(args)
         return resolve_scripted(self._create_file_result)
 
-    def WriteFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def WriteFile(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self, handle: object, payload: bytes, overlapped: object | None = None
     ) -> tuple[int, int] | None:
         """Record the write and script its overlapped completion.
@@ -223,21 +223,21 @@ class FakeWin32File:
             raise script.start_error
         return script.status, len(payload)
 
-    def FlushFileBuffers(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def FlushFileBuffers(self, handle: object) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the flush and raise any scripted flush error.
 
         Raises
         ------
         BaseException
             The next scripted flush error, when the test supplied one.
-        """  # ruff: ignore[docstring-extraneous-exception] - the scripted error is raised verbatim and stays caller-visible
+        """  # ruff: ignore[extraneous-docstring-exception] - the scripted error is raised verbatim and stays caller-visible
         self.flushes.append(handle)
         self.trace.append(IoCall("flush", handle))
         if self._flush_errors:
             raise self._flush_errors.pop(0)
 
     @staticmethod
-    def AllocateReadBuffer(size: int) -> bytearray:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def AllocateReadBuffer(size: int) -> bytearray:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Return a writable buffer of *size* bytes.
 
         Returns
@@ -247,7 +247,7 @@ class FakeWin32File:
         """
         return bytearray(size)
 
-    def ReadFile(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def ReadFile(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self,
         handle: object,
         buffer_or_size: bytearray | int,
@@ -270,7 +270,7 @@ class FakeWin32File:
             If the test scripted no further reads.
         BaseException
             The scripted ``start_error``, when one was supplied.
-        """  # ruff: ignore[docstring-extraneous-exception] - the scripted start_error is raised verbatim and stays caller-visible
+        """  # ruff: ignore[extraneous-docstring-exception] - the scripted start_error is raised verbatim and stays caller-visible
         if overlapped is None:
             return self._read_synchronously(handle, typ.cast("int", buffer_or_size))
         buffer = typ.cast("bytearray", buffer_or_size)
@@ -305,7 +305,7 @@ class FakeWin32File:
             If the test scripted no further reads.
         BaseException
             The scripted ``start_error``, when one was supplied.
-        """  # ruff: ignore[docstring-extraneous-exception] - the scripted start_error is raised verbatim and stays caller-visible
+        """  # ruff: ignore[extraneous-docstring-exception] - the scripted start_error is raised verbatim and stays caller-visible
         self.read_calls += 1
         if not self._reads:
             msg = "no scripted read remains"
@@ -315,11 +315,11 @@ class FakeWin32File:
             raise script.start_error
         return script.status, script.data[:chunk_size]
 
-    def GetOverlappedResult(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def GetOverlappedResult(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self,
         handle: object,
         overlapped: object,
-        wait: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional wait flag
+        wait: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - mirrors pywin32's positional wait flag
     ) -> int:
         """Complete the scripted operation named by *handle* and *overlapped*.
 
@@ -361,7 +361,7 @@ class FakeWin32File:
             raise FakeWinError(ERROR_MORE_DATA)
         return copied
 
-    def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def CancelIoEx(self, handle: object, overlapped: object) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record that pending I/O on *handle* was cancelled."""
         self.cancelled.append(handle)
         self.cancel_calls.append((handle, overlapped))
@@ -414,7 +414,7 @@ class FakeWin32Pipe:
         self.mode_calls: list[tuple[object, ...]] = []
         self.trace: list[IoCall] = trace if trace is not None else []
 
-    def CreateNamedPipe(self, *args: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def CreateNamedPipe(self, *args: object) -> object:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the creation arguments and return the next scripted handle."""
         self.create_calls.append(args)
         self.create_specs.append(
@@ -431,7 +431,7 @@ class FakeWin32Pipe:
         )
         return resolve_scripted(self._handles.pop(0))
 
-    def ConnectNamedPipe(self, handle: object, overlapped: object) -> object:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def ConnectNamedPipe(self, handle: object, overlapped: object) -> object:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the connection attempt and report its scripted status.
 
         Returns
@@ -445,14 +445,14 @@ class FakeWin32Pipe:
             return resolve_scripted(self._connect_results.pop(0))
         return 0
 
-    def DisconnectNamedPipe(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def DisconnectNamedPipe(self, handle: object) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the disconnect and raise any scripted disconnect error."""
         self.disconnected.append(handle)
         self.trace.append(IoCall("disconnect", handle))
         if self._disconnect_error is not None:
             raise self._disconnect_error
 
-    def SetNamedPipeHandleState(self, *args: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def SetNamedPipeHandleState(self, *args: object) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the mode change the client applies to a new handle.
 
         Parameters
@@ -463,7 +463,7 @@ class FakeWin32Pipe:
         """
         self.mode_calls.append(args)
 
-    def WaitNamedPipe(self, name: str, timeout_ms: int) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def WaitNamedPipe(self, name: str, timeout_ms: int) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record the availability wait a retrying client issues.
 
         Parameters
@@ -491,11 +491,11 @@ class FakeWin32Event:
         self.signalled: list[object] = []
         self.waits: list[tuple[tuple[object, ...], bool, int]] = []
 
-    def CreateEvent(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def CreateEvent(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self,
         security: object,
-        manual_reset: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
-        initial_state: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
+        manual_reset: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - mirrors pywin32's positional flags
+        initial_state: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - mirrors pywin32's positional flags
         name: object,
     ) -> FakeEventHandle:
         """Create and record a fake event handle.
@@ -510,14 +510,14 @@ class FakeWin32Event:
         self.create_calls.append((security, manual_reset, initial_state, name))
         return handle
 
-    def SetEvent(self, handle: object) -> None:  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def SetEvent(self, handle: object) -> None:  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         """Record that *handle* was signalled."""
         self.signalled.append(handle)
 
-    def WaitForMultipleObjects(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def WaitForMultipleObjects(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self,
         handles: list[object],
-        wait_all: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional flags
+        wait_all: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - mirrors pywin32's positional flags
         timeout_ms: int,
     ) -> int:
         """Return the next scripted wait result.

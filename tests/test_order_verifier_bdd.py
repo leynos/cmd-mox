@@ -98,7 +98,7 @@ def validate_order(
     verifier = OrderVerifier([*ordered_expectations, *unordered_expectations])
     try:
         verifier.verify(journal)
-    except Exception as exc:  # ruff: ignore[blind-except] - the scenario asserts on whichever error verify() raises, so the type cannot be narrowed here
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - the scenario asserts on whichever error verify() raises, so the type cannot be narrowed here
         verification_context["error"] = exc
     else:
         verification_context["error"] = None

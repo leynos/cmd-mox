@@ -152,7 +152,7 @@ class _SelectPoller:
             direct read; swallowing it would hand back a poller that can never
             report readiness, so readable input would end in a spurious
             timeout.
-        """  # ruff: ignore[docstring-extraneous-exception] - select() raises it, so no in-body raise is visible
+        """  # ruff: ignore[extraneous-docstring-exception] - select() raises it, so no in-body raise is visible
         # select.select raises ValueError for a descriptor it cannot watch. It
         # must reach _create_stdin_poller so that probe rejects this adapter.
         select_call = select.select if self._select_call is None else self._select_call

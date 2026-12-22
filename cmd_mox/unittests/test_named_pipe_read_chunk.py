@@ -148,7 +148,7 @@ def test_read_chunk_cancels_and_drains_on_wait_failure(  # ruff: ignore[too-many
     patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
     wait_result: int,
-    timed_out: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized expectation, not an API flag
+    timed_out: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation, not an API flag
 ) -> None:
     """A deadline or a stop cancels the read in the reading thread itself."""
     event_fake = FakeWin32Event([wait_result])

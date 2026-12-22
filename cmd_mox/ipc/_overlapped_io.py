@@ -107,7 +107,7 @@ class _InFlight:
     event: object
 
 
-class OverlappedCancelled(Exception):  # ruff: ignore[error-suffix-on-exception-name] - names an internal control-flow signal, not a user-facing error
+class OverlappedCancelled(Exception):  # ruff: ignore[exception-class-without-error-suffix] - names an internal control-flow signal, not a user-facing error
     """Internal signal that an overlapped operation was cancelled.
 
     Attributes
@@ -330,7 +330,7 @@ def run_overlapped(
     -----
     The event is closed on every path, including a failure raised by *start*
     or by the wait, so no handle outlives the operation that created it.
-    """  # ruff: ignore[docstring-extraneous-exception] - OverlappedCancelled is raised by _await_completion and stays caller-visible
+    """  # ruff: ignore[extraneous-docstring-exception] - OverlappedCancelled is raised by _await_completion and stays caller-visible
     backend = session.backend
     session.require_budget(deadline)
     overlapped, event = backend.create_overlapped()
@@ -390,7 +390,7 @@ def read_overlapped_chunk(
     ------
     OverlappedCancelled
         If *deadline* expires or the session's stop event is signalled first.
-    """  # ruff: ignore[docstring-extraneous-exception] - OverlappedCancelled is raised by run_overlapped and stays caller-visible
+    """  # ruff: ignore[extraneous-docstring-exception] - OverlappedCancelled is raised by run_overlapped and stays caller-visible
     backend = session.backend
     # Allocating without budget would pin a buffer for a read already refused.
     session.require_budget(deadline)
@@ -447,7 +447,7 @@ def write_overlapped_message(
         If the completed write transferred fewer bytes than *payload*.
     OverlappedCancelled
         If *deadline* expires or the session's stop event is signalled first.
-    """  # ruff: ignore[docstring-extraneous-exception] - OverlappedCancelled is raised by run_overlapped and stays caller-visible
+    """  # ruff: ignore[extraneous-docstring-exception] - OverlappedCancelled is raised by run_overlapped and stays caller-visible
     backend = session.backend
     _status, transferred = run_overlapped(
         session,

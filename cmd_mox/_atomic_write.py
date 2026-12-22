@@ -172,7 +172,7 @@ def atomic_write_json(path: Path, payload: JsonInput, *, mode: int = 0o600) -> N
     >>> atomic_write_json(Path("state.json"), {"version": 1})
     >>> Path("state.json").read_text(encoding="utf-8")
     '{\n  "version": 1\n}\n'
-    """  # ruff: ignore[docstring-extraneous-exception] - atomic_write_bytes and the validators raise these caller-visible failures.
+    """  # ruff: ignore[extraneous-docstring-exception] - atomic_write_bytes and the validators raise these caller-visible failures.
     try:
         data = _serialize_json(payload)
     except Exception as exc:
@@ -208,7 +208,7 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int = 0o600) -> None:
     >>> atomic_write_bytes(Path("state.bin"), b"payload\n")
     >>> Path("state.bin").read_bytes()
     b'payload\n'
-    """  # ruff: ignore[docstring-extraneous-exception] - the commit protocol and the validators raise these caller-visible failures.
+    """  # ruff: ignore[extraneous-docstring-exception] - the commit protocol and the validators raise these caller-visible failures.
     _validate_mode(mode)
     _validate_target_name(path)
     _commit(path, data, mode)

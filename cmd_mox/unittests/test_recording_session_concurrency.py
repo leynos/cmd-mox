@@ -65,7 +65,7 @@ class TestRecordingSessionConcurrency:
             try:
                 barrier.wait(timeout=5)
                 results.append(session.finalize())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         threads = [
@@ -148,7 +148,7 @@ class TestRecordingSessionConcurrency:
             """Record one invocation, capturing any failure for the assertion."""
             try:
                 session.record(_make_invocation(), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record, daemon=True)
@@ -186,7 +186,7 @@ class TestRecordingSessionConcurrency:
             """Record the outer invocation, capturing any failure."""
             try:
                 session.record(_make_invocation(command="outer"), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record, daemon=True)
@@ -223,7 +223,7 @@ class TestRecordingSessionConcurrency:
             """Record one invocation, capturing the expected lifecycle error."""
             try:
                 session.record(_make_invocation(), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record, daemon=True)
@@ -272,7 +272,7 @@ class TestRecordingSessionConcurrency:
             """Record one invocation, capturing the expected lifecycle error."""
             try:
                 session.record(_make_invocation(), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record, daemon=True)
@@ -317,7 +317,7 @@ class TestRecordingSessionConcurrency:
             """Record one invocation, capturing the expected lifecycle error."""
             try:
                 session.record(_make_invocation(), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record, daemon=True)
@@ -375,7 +375,7 @@ class TestRecordingSessionConcurrency:
                 session.record(
                     _make_invocation(command=f"cmd-{index}"), _make_response()
                 )
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         threads = [
@@ -467,7 +467,7 @@ class TestRecordingSessionConcurrency:
             """Record one invocation, capturing any failure for the assertion."""
             try:
                 session.record(_make_invocation(), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by the assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by the assertions
                 errors.append(exc)
 
         threads = [threading.Thread(target=_record, daemon=True) for _ in range(2)]

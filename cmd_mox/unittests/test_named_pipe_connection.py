@@ -61,7 +61,7 @@ def test_try_connect_pipe_maps_errors(
     patch_win32: PatchWin32,
     winerror: int | None,
     expected: tuple[bool, bool],
-    expect_closed: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized expectation, not an API flag
+    expect_closed: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized expectation, not an API flag
 ) -> None:
     """Connection failures map to accept-loop control-flow decisions."""
     file_fake, _pipe_fake = patch_win32(

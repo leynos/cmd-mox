@@ -86,7 +86,7 @@ def read_until_eof(
         If the deadline expires before the peer closes the connection.
     OSError
         If the socket fails while receiving.
-    """  # ruff: ignore[docstring-extraneous-exception] - both propagate from the socket unchanged
+    """  # ruff: ignore[extraneous-docstring-exception] - both propagate from the socket unchanged
     buffer = bytearray()
     received = 0
     while True:

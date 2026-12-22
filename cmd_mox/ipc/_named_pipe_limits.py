@@ -95,7 +95,7 @@ def emit_worker_event(event: WorkerEvent) -> None:
     )
 
 
-class PipeReadCancelled(Exception):  # ruff: ignore[error-suffix-on-exception-name] - names an internal control-flow signal, not a user-facing error
+class PipeReadCancelled(Exception):  # ruff: ignore[exception-class-without-error-suffix] - names an internal control-flow signal, not a user-facing error
     """Internal signal that a pending overlapped read was cancelled.
 
     Attributes

@@ -52,7 +52,7 @@ def directory_symlink(tmp_path: Path) -> Path:
 )
 def test_normalize_windows_arg_respects_platform(
     monkeypatch: pytest.MonkeyPatch,
-    is_windows: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized platform, not a flag
+    is_windows: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized platform, not a flag
     expected: str,
 ) -> None:
     """Carets should only be collapsed on Windows."""
@@ -74,7 +74,7 @@ def test_normalize_windows_arg_respects_platform(
 def test_shim_launcher_path_matches_the_platform_launcher_name(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    is_windows: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized platform, not a flag
+    is_windows: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized platform, not a flag
     expected_name: str,
 ) -> None:
     """Shim lookups must name the launcher the platform actually creates."""

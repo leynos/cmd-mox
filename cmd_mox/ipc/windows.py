@@ -79,7 +79,7 @@ class PipeMessageTooLargeError(MessageTooLargeError):
     _message_prefix: typ.ClassVar[str] = "named pipe message"
 
 
-class PyWinErrorProtocol(Exception):  # ruff: ignore[error-suffix-on-exception-name] - the Protocol suffix names the pywin32 error interface that test doubles model; it is never raised by production code
+class PyWinErrorProtocol(Exception):  # ruff: ignore[exception-class-without-error-suffix] - the Protocol suffix names the pywin32 error interface that test doubles model; it is never raised by production code
     """Minimal pywin32 error interface for type checking."""
 
     winerror: int

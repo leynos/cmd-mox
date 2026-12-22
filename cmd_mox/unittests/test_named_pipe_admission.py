@@ -324,7 +324,7 @@ def _no_gate() -> None:
 def test_admission_racing_stop_is_refused_or_joined(
     patch_win32: PatchWin32,
     monkeypatch: pytest.MonkeyPatch,
-    synchronised: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - parametrized scheduling strategy, not an API flag
+    synchronised: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - parametrized scheduling strategy, not an API flag
 ) -> None:
     """A client admitted alongside ``stop`` is refused or joined, never left.
 

@@ -219,7 +219,7 @@ class TestRecordingSessionRuleReporting:
             """Record one invocation, capturing any failure."""
             try:
                 session.record(_make_invocation(), _make_response())
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record, daemon=True)
@@ -271,7 +271,7 @@ class TestRecordingSessionRuleReporting:
             try:
                 session.record(_make_invocation(), _make_response())
                 saved_rules.extend(session.finalize().scrubbing_rules)
-            except Exception as exc:  # ruff: ignore[blind-except] - surfaced by assertions
+            except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced by assertions
                 errors.append(exc)
 
         thread = threading.Thread(target=_record_and_finalize, daemon=True)

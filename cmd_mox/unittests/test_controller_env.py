@@ -232,7 +232,7 @@ def _dispatch_concurrent(label: str, dispatch: _ConcurrentDispatch) -> None:
         dispatch.responses[label] = dispatch.mox._response_for_regular(
             dispatch.double, dispatch.invocation
         )
-    except BaseException as exc:  # ruff: ignore[blind-except] - surfaced on the main thread
+    except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - surfaced on the main thread
         dispatch.errors.append(exc)
 
 

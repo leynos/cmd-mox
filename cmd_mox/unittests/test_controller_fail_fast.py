@@ -25,7 +25,7 @@ pytestmark = pytest.mark.requires_unix_sockets
 @contextlib.contextmanager
 def _running_controller(
     *, fail_fast: bool = False, max_journal_entries: int | None = None
-) -> cabc.Iterator[CmdMox]:
+) -> cabc.Generator[CmdMox]:
     """Yield a replaying controller and tear its environment down afterwards."""
     mox = CmdMox(
         fail_fast=fail_fast,

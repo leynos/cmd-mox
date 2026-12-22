@@ -63,13 +63,13 @@ class _Kernel32(typ.Protocol):
 class _CtypesModule(typ.Protocol):
     """Typed subset of ``ctypes`` used by the Windows path-shortening helper."""
 
-    def WinDLL(self, name: str, *, use_last_error: bool) -> _Kernel32:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+    def WinDLL(self, name: str, *, use_last_error: bool) -> _Kernel32:  # ruff: ignore[non-lowercase-function-name] - the protocol mirrors the external Windows API casing
         """Load the named Windows DLL, optionally tracking its last error."""
 
     def get_last_error(self) -> int:
         """Return the calling thread's last Win32 error code."""
 
-    def FormatError(self, code: int) -> str:  # ruff: ignore[invalid-function-name] - the protocol mirrors the external Windows API casing
+    def FormatError(self, code: int) -> str:  # ruff: ignore[non-lowercase-function-name] - the protocol mirrors the external Windows API casing
         """Return the system message text for a Win32 error code."""
 
     def create_unicode_buffer(self, init_or_size: int) -> _UnicodeBuffer:
@@ -573,7 +573,7 @@ class EnvironmentManager:
             If an explicit ``timeout`` is non-finite or not strictly positive.
         RuntimeError
             If called before the manager has entered its environment.
-        """  # ruff: ignore[docstring-extraneous-exception] - timeout validation propagates the documented TypeError and ValueError.
+        """  # ruff: ignore[extraneous-docstring-exception] - timeout validation propagates the documented TypeError and ValueError.
         if self.socket_path is None:
             msg = "Cannot export IPC settings before entering the environment"
             raise RuntimeError(msg)
@@ -589,7 +589,7 @@ class EnvironmentManager:
 
 
 @contextlib.contextmanager
-def temporary_env(mapping: dict[str, str]) -> cabc.Iterator[None]:
+def temporary_env(mapping: dict[str, str]) -> cabc.Generator[None]:
     """Temporarily apply environment variables from *mapping*.
 
     Only the keys named in *mapping* are restored when the context exits; any

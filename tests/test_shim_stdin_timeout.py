@@ -194,7 +194,7 @@ def test_piped_payload_selects_the_win32_strategy() -> None:
 
 
 @contextlib.contextmanager
-def _serving(tmp_path: Path, received: list[Invocation]) -> cabc.Iterator[None]:
+def _serving(tmp_path: Path, received: list[Invocation]) -> cabc.Generator[None]:
     """Serve IPC for one shim run, answering with a distinctive exit code.
 
     Yields

@@ -207,7 +207,7 @@ class CommandDouble:
         ExpectationConfigurationError
             If an argument expectation is already configured, or a matcher is
             neither a string nor callable.
-        """  # ruff: ignore[docstring-extraneous-exception] - raised by the delegated Expectation method
+        """  # ruff: ignore[extraneous-docstring-exception] - raised by the delegated Expectation method
         self.expectation.with_matching_args(*matchers)
         return self
 
@@ -285,7 +285,7 @@ class CommandDouble:
             If *count* is a bool or not an integer.
         ValueError
             If *count* is negative.
-        """  # ruff: ignore[docstring-extraneous-exception] - the expectation raises these caller-visible failures
+        """  # ruff: ignore[extraneous-docstring-exception] - the expectation raises these caller-visible failures
         self.expectation.times_called(count)
         return self
 
@@ -313,7 +313,7 @@ class CommandDouble:
         ------
         ExpectationConfigurationError
             If a bounded journal already discarded calls to this command.
-        """  # ruff: ignore[docstring-extraneous-exception] - _register_order raises this caller-visible failure
+        """  # ruff: ignore[extraneous-docstring-exception] - _register_order raises this caller-visible failure
         self.controller._register_order(self.expectation)
         return self
 
@@ -443,7 +443,7 @@ class CommandDouble:
             the replay fixture is invalid.
         RuntimeError
             If a replay session already exists.
-        """  # ruff: ignore[docstring-extraneous-exception] - ReplaySession.load propagates fixture-load failures.
+        """  # ruff: ignore[extraneous-docstring-exception] - ReplaySession.load propagates fixture-load failures.
         if self.kind is not DoubleKind.SPY:
             msg = "replay() is only valid for spies"
             raise ValueError(msg)
@@ -596,7 +596,7 @@ class CommandDouble:
             If this double is not a spy.
         AssertionError
             If no invocation was recorded.
-        """  # ruff: ignore[docstring-extraneous-exception] - TypeError is raised by the validation helper invoked below
+        """  # ruff: ignore[extraneous-docstring-exception] - TypeError is raised by the validation helper invoked below
         self._validate_spy_usage("assert_called")
         if not self.invocations:
             msg = (
@@ -614,7 +614,7 @@ class CommandDouble:
             If this double is not a spy.
         AssertionError
             If any invocation was recorded.
-        """  # ruff: ignore[docstring-extraneous-exception] - TypeError is raised by the validation helper invoked below
+        """  # ruff: ignore[extraneous-docstring-exception] - TypeError is raised by the validation helper invoked below
         self._validate_spy_usage("assert_not_called")
         if self.invocations:
             last = self.invocations[-1]
@@ -653,7 +653,7 @@ class CommandDouble:
             invocation's args, stdin (when supplied), or env (when supplied)
             differ from the expectations.
 
-        """  # ruff: ignore[docstring-extraneous-exception] - AssertionError is raised by the validation helpers invoked below
+        """  # ruff: ignore[extraneous-docstring-exception] - AssertionError is raised by the validation helpers invoked below
         self._validate_spy_usage("assert_called_with")
         invocation = self._get_last_invocation()
         self._validate_arguments(invocation, args)

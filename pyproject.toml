@@ -37,6 +37,7 @@ dev = [
 ]
 
 [tool.ruff]
+required-version = ">=0.17.7"
 line-length = 88
 preview = true
 target-version = "py312"

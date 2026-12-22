@@ -63,7 +63,7 @@ class IsA(_ReprMixin):
         """
         try:
             self.typ(value)
-        except Exception:  # ruff: ignore[blind-except] - ``typ`` is caller-supplied, so conversion may raise any exception type
+        except Exception:  # ruff: ignore[catch-exception-or-base-exception] - ``typ`` is caller-supplied, so conversion may raise any exception type
             return False
         return True
 

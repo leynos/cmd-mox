@@ -69,7 +69,7 @@ def validate_accept_timeout(value: float | None) -> None:
         If *value* is not a positive finite number, or exceeds
         :data:`MAX_ACCEPT_TIMEOUT`, which the Unix accept loop's selector
         cannot represent.
-    """  # ruff: ignore[docstring-extraneous-exception] - the delegated validator raises the documented TypeError.
+    """  # ruff: ignore[extraneous-docstring-exception] - the delegated validator raises the documented TypeError.
     validate_optional_timeout(value, name="accept_timeout")
     if value is not None and value > MAX_ACCEPT_TIMEOUT:
         msg = (
@@ -330,7 +330,7 @@ class _CallbackServerBase[BackendT](_BaseIPCServer[BackendT]):
     # and are forwarded unchanged to the base constructor; grouping them into
     # a parameter object would fragment every caller's construction site.
     # @codescene(disable:"Excess Number of Function Arguments") 2026-12-11
-    def __init__(  # ruff: ignore[too-many-arguments] - the adapter mirrors the base server's surface: two callbacks plus its two timeout keywords
+    def __init__(  # ruff: ignore[too-many-parameters] - the adapter mirrors the base server's surface: two callbacks plus its two timeout keywords
         self,
         socket_path: Path,
         handler: cabc.Callable[[Invocation], Response],
@@ -405,7 +405,7 @@ class ParsedRequest:
         ------
         WireFormatError
             If the payload does not match the model selected by its kind.
-        """  # ruff: ignore[docstring-extraneous-exception] - the selected decoder raises this caller-visible failure.
+        """  # ruff: ignore[extraneous-docstring-exception] - the selected decoder raises this caller-visible failure.
         return self.validator(self.payload)
 
 
@@ -426,7 +426,7 @@ def _decode_payload(raw: bytes) -> dict[str, typ.Any] | None:
     except JSONParseError:
         # Parse failures include invalid UTF-8, duplicate keys, oversized
         # integers, and excessive nesting. All are bounded rejections.
-        logger.error("IPC received malformed JSON")  # ruff: ignore[error-instead-of-exception] - decode-error messages embed a snippet of the untrusted payload, so the traceback must not be logged
+        logger.error("IPC received malformed JSON")  # ruff: ignore[logging-error-instead-of-exception] - decode-error messages embed a snippet of the untrusted payload, so the traceback must not be logged
         return None
 
     if not isinstance(payload, dict):
@@ -709,6 +709,6 @@ def _execute_request(
                 return server.handle_passthrough_result(result), None
             case _:
                 return _raise_invalid_request_dispatch(processor, obj)
-    except Exception as exc:  # ruff: ignore[blind-except] - IPC converts arbitrary application handler failures into responses.
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - IPC converts arbitrary application handler failures into responses.
         message = str(exc) or exc.__class__.__name__
         return Response(stderr=message, exit_code=1), exc.__class__.__name__

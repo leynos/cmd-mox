@@ -292,7 +292,7 @@ def decode_invocation(payload: object) -> Invocation:
     WireFormatError
         If *payload* is not a mapping, has missing or unknown fields, or a
         field has the wrong type.
-    """  # ruff: ignore[docstring-extraneous-exception] - _fail raises this caller-visible failure.
+    """  # ruff: ignore[extraneous-docstring-exception] - _fail raises this caller-visible failure.
     data = _require_payload(payload, "")
     _check_keys(
         data,
@@ -330,7 +330,7 @@ def decode_passthrough_result(payload: object) -> PassthroughResult:
     WireFormatError
         If *payload* is not a mapping, has missing or unknown fields, or a
         field has the wrong type.
-    """  # ruff: ignore[docstring-extraneous-exception] - _fail raises this caller-visible failure.
+    """  # ruff: ignore[extraneous-docstring-exception] - _fail raises this caller-visible failure.
     data = _require_payload(payload, "")
     _check_keys(
         data,
@@ -389,7 +389,7 @@ def decode_passthrough_request(payload: object) -> PassthroughRequest:
     WireFormatError
         If *payload* is not a mapping, has missing or unknown fields, or a
         field has the wrong type.
-    """  # ruff: ignore[docstring-extraneous-exception] - _fail raises this caller-visible failure.
+    """  # ruff: ignore[extraneous-docstring-exception] - _fail raises this caller-visible failure.
     return _decode_passthrough_request(payload, path="")
 
 
@@ -415,7 +415,7 @@ def decode_response(payload: object) -> Response:
     WireFormatError
         If *payload* is not a mapping, has unknown fields, a field has the
         wrong type, or a present passthrough directive is malformed.
-    """  # ruff: ignore[docstring-extraneous-exception] - _fail raises this caller-visible failure.
+    """  # ruff: ignore[extraneous-docstring-exception] - _fail raises this caller-visible failure.
     data = _require_payload(payload, "")
     _check_keys(data, path="", required=frozenset(), optional=_RESPONSE_OPTIONAL)
     passthrough_value = data.get("passthrough")
@@ -456,7 +456,7 @@ def response_from_payload(payload: object) -> Response:
     ------
     WireFormatError
         If *payload* does not describe a valid response.
-    """  # ruff: ignore[docstring-extraneous-exception] - decode_response raises this caller-visible failure.
+    """  # ruff: ignore[extraneous-docstring-exception] - decode_response raises this caller-visible failure.
     return decode_response(payload)
 
 

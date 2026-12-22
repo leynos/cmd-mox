@@ -124,7 +124,7 @@ def _describe_predicate_failure(
     """
     try:
         ok = matcher_accepts(matcher, arg)
-    except Exception as exc:  # ruff: ignore[blind-except] - this boundary intentionally converts arbitrary callback failures
+    except Exception as exc:  # ruff: ignore[catch-exception-or-base-exception] - this boundary intentionally converts arbitrary callback failures
         if expected == REDACTED_VALUE:
             # The message may quote the value and the matcher repr may embed
             # its pattern, so a sensitive position keeps only the class name.

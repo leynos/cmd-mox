@@ -364,7 +364,7 @@ class Win32NamedPipeBackend(NamedPipeBackend):
         pywintypes.error
             If the open or the mode change fails. The handle is closed first
             when only the mode change fails.
-        """  # ruff: ignore[docstring-extraneous-exception] - pywintypes.error is raised by the forwarded Win32 calls, not named in this body
+        """  # ruff: ignore[extraneous-docstring-exception] - pywintypes.error is raised by the forwarded Win32 calls, not named in this body
         handle = self._win32file.CreateFile(
             name,
             self._win32file.GENERIC_READ | self._win32file.GENERIC_WRITE,

@@ -402,7 +402,7 @@ def ensure_shim(directory: Path, name: str) -> Path:
         If a non-cmd-mox entry already occupies the shim path.
     ShimInspectionError
         If an existing launcher cannot be read.
-    """  # ruff: ignore[docstring-extraneous-exception] - helpers raise these caller-visible failures
+    """  # ruff: ignore[extraneous-docstring-exception] - helpers raise these caller-visible failures
     _validate_shim_directory(directory)
     _validate_command_name(name)
     platform = _current_platform()
@@ -445,7 +445,7 @@ def _raise_foreign_shim(
     ------
     FileExistsError
         Always, describing the entry occupying *path*.
-    """  # ruff: ignore[docstring-extraneous-exception] - raised through the local error value
+    """  # ruff: ignore[extraneous-docstring-exception] - raised through the local error value
     error = FileExistsError(_collision_message(path, is_windows=is_windows))
     raise error from cause
 

@@ -598,7 +598,7 @@ def test_ipcserver_stop_is_thread_safe(tmp_path: Path) -> None:
         """Call ``stop`` and capture any exception for the assertions."""
         try:
             server.stop()
-        except BaseException as exc:  # ruff: ignore[blind-except] - thread targets must not propagate; the failure is surfaced by the assertion below
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - thread targets must not propagate; the failure is surfaced by the assertion below
             failures.append(exc)
 
     try:

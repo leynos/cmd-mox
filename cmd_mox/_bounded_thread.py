@@ -74,7 +74,7 @@ def stash_outcome[T](
         """Call func, storing its value or stashing any exception it raises."""
         try:
             outcome["value"] = func()
-        except BaseException as exc:  # ruff: ignore[blind-except] - worker-thread boundary: any failure must be stashed and re-raised on the caller's thread
+        except BaseException as exc:  # ruff: ignore[catch-exception-or-base-exception] - worker-thread boundary: any failure must be stashed and re-raised on the caller's thread
             outcome["error"] = exc
 
     return run
@@ -83,7 +83,7 @@ def stash_outcome[T](
 class _Win32File(typ.Protocol):
     """Subset of the pywin32 file API used by the cancellation helper."""
 
-    def CloseHandle(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def CloseHandle(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self, handle: object
     ) -> None:
         """Release the Win32 handle."""
@@ -92,10 +92,10 @@ class _Win32File(typ.Protocol):
 class _Win32Api(typ.Protocol):
     """Subset of the pywin32 API used by the cancellation helper."""
 
-    def OpenThread(  # ruff: ignore[invalid-function-name] - mirrors pywin32 API casing
+    def OpenThread(  # ruff: ignore[non-lowercase-function-name] - mirrors pywin32 API casing
         self,
         access: int,
-        inherit: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - mirrors pywin32's positional signature
+        inherit: bool,  # ruff: ignore[boolean-annotated-positional-parameter] - mirrors pywin32's positional signature
         native_id: int,
     ) -> object:
         """Open a handle to the thread with the given native identifier."""

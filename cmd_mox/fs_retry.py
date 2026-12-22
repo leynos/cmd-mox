@@ -352,7 +352,7 @@ def retry_unlink(
     Exception
         Custom exception from ``exc_factory`` (if provided).
 
-    """  # ruff: ignore[docstring-extraneous-exception] - _handle_unlink_failure propagates the documented terminal failures.
+    """  # ruff: ignore[extraneous-docstring-exception] - _handle_unlink_failure propagates the documented terminal failures.
     _removal_retry(
         path.unlink,
         attempt=_RemovalAttempt(
@@ -402,7 +402,7 @@ def robust_rmtree(
         When all retry attempts are exhausted, wrapping the last ``OSError``
         encountered.
 
-    """  # ruff: ignore[docstring-extraneous-exception] - _handle_rmtree_final_failure propagates the documented terminal failure.
+    """  # ruff: ignore[extraneous-docstring-exception] - _handle_rmtree_final_failure propagates the documented terminal failure.
     log = logger or _logger
 
     def remove_tree() -> None:
