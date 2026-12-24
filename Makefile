@@ -51,7 +51,7 @@ PYLINT = $(UV_GATE) tool --managed-python --python $(PYLINT_PYTHON) --from 'pyli
 DF12_PYTHON ?= 3.14
 # Commit SHA of the df12-python-lints main commit that adds the df12-skylos and
 # df12-duplication commands; the same pin provisions Pylint and ambrleaks.
-DF12_PYTHON_LINTS_REF ?= 56ad71721c3f1f2164ec84b69150582488f1a927
+DF12_PYTHON_LINTS_REF ?= 53468d808fb322146f084bc282a83d934c62ebc5
 DF12_PYTHON_LINTS = git+https://github.com/leynos/df12-python-lints.git@$(DF12_PYTHON_LINTS_REF)
 DF12_PYLINT = UV_PYTHON_PREFERENCE=only-managed $(UV_GATE) tool --python $(DF12_PYTHON) --from '$(DF12_PYTHON_LINTS)' -- pylint
 AMBRLEAKS = UV_PYTHON_PREFERENCE=only-managed $(UV_GATE) tool --python $(DF12_PYTHON) --from '$(DF12_PYTHON_LINTS)' -- ambrleaks
