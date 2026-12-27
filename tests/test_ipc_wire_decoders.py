@@ -516,7 +516,7 @@ def test_decoders_reject_unknown_fields(
         decoder(payload)
 
     message = str(excinfo.value)
-    assert "has 1 unknown field(s)" in message, "Unknown field count missing"
+    assert message == "payload has 1 unknown field(s)", "Wrong path or count"
     assert "unexpected" not in message, "Payload-supplied field name leaked"
 
 
