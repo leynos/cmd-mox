@@ -163,3 +163,28 @@ def test_body_exception_propagates_without_an_error_log(
     assert not [
         record for record in caplog.records if record.levelno >= logging.ERROR
     ], "cleanup must not log over a body exception"
+
+
+def test_unexpected_restore_error_releases_manager(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A non-OS restoration error must not strand the directory or active slot."""
+    from cmd_mox import environment
+
+    restore = environment._restore_env
+
+    def fail_after_restore(original: dict[str, str]) -> None:
+        """Simulate a failure after restoring the test process environment."""
+        restore(original)
+        msg = "restore interrupted"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(environment, "_restore_env", fail_after_restore)
+    manager = EnvironmentManager()
+    manager.__enter__()
+    directory = manager.shim_dir
+    assert directory is not None
+    with pytest.raises(RuntimeError, match="restore interrupted"):
+        manager.__exit__(None, None, None)
+    assert EnvironmentManager.get_active_manager() is None
+    assert not directory.exists()

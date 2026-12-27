@@ -148,7 +148,7 @@ def test_export_ipc_environment_rejects_invalid_timeout(invalid: float) -> None:
 def test_export_ipc_environment_invalid_timeout_type(invalid_type: object) -> None:
     """Invalid timeout types should propagate TypeError."""
     with EnvironmentManager() as env, pytest.raises(TypeError):
-        env.export_ipc_environment(timeout=invalid_type)
+        env.export_ipc_environment(timeout=invalid_type)  # ty: ignore[invalid-argument-type] - exercise invalid runtime input
 
 
 def test_export_ipc_environment_reuses_previous_timeout() -> None:
@@ -699,5 +699,4 @@ def test_path_identity_guides_directory_comparisons(
     manager.shim_dir = shim_dir
     manager._created_dir = Path(str(shim_dir).lower())
 
-    assert manager._should_skip_directory_removal() is False
-    assert manager._has_mismatched_directories() is False
+    assert manager._owned_temp_dir() == shim_dir

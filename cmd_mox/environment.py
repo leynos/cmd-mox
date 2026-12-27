@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import contextlib
-import functools
 import logging
 import os
 import tempfile
@@ -28,7 +27,12 @@ CMOX_IPC_SOCKET_ENV = "CMOX_IPC_SOCKET"
 CMOX_IPC_TIMEOUT_ENV = "CMOX_IPC_TIMEOUT"  # server/shim communication timeout
 CMOX_REAL_COMMAND_ENV_PREFIX = "CMOX_REAL_COMMAND_"
 
-_UNSET_TIMEOUT = object()
+
+class _UnsetTimeout:
+    """Distinguish an omitted timeout from an invalid explicit None."""
+
+
+_UNSET_TIMEOUT = _UnsetTimeout()
 
 
 class _AbsentKey:
@@ -275,49 +279,6 @@ def ensure_dir_exists(
 
 type CleanupError = tuple[str, BaseException]
 
-P = typ.ParamSpec("P")
-R = typ.TypeVar("R")
-
-
-def _collect_os_error(
-    message: str,
-) -> cabc.Callable[
-    [
-        cabc.Callable[
-            typ.Concatenate[EnvironmentManager, list[CleanupError], P],
-            R,
-        ]
-    ],
-    cabc.Callable[typ.Concatenate[EnvironmentManager, list[CleanupError], P], None],
-]:
-    """Return a decorator that records ``OSError`` cleanup failures."""
-
-    def decorator(
-        func: cabc.Callable[
-            typ.Concatenate[EnvironmentManager, list[CleanupError], P], R
-        ],
-    ) -> cabc.Callable[
-        typ.Concatenate[EnvironmentManager, list[CleanupError], P], None
-    ]:
-        """Wrap a cleanup method so its OSError failures are recorded."""
-
-        @functools.wraps(func)
-        def wrapper(
-            self: EnvironmentManager,
-            cleanup_errors: list[CleanupError],
-            *args: P.args,
-            **kwargs: P.kwargs,
-        ) -> None:
-            """Run the cleanup step, appending any OSError to *cleanup_errors*."""
-            try:
-                func(self, cleanup_errors, *args, **kwargs)
-            except OSError as e:  # pragma: no cover - exercised via tests
-                cleanup_errors.append((f"{message}: {e}", e))
-
-        return wrapper
-
-    return decorator
-
 
 class EnvironmentManager:
     """Manage temporary environment modifications for CmdMox.
@@ -425,89 +386,43 @@ class EnvironmentManager:
         """Restore the original environment and clean up."""
         cleanup_errors: list[CleanupError] = []
 
-        self._restore_original_environment(cleanup_errors)
-        self._reset_global_state()
-        self._cleanup_temporary_directory(cleanup_errors)
-        self._handle_cleanup_errors(cleanup_errors, exc_type)
-        self.ipc_timeout = None
-
-    @_collect_os_error("Environment restoration failed")
-    def _restore_original_environment(
-        self, _cleanup_errors: list[CleanupError]
-    ) -> None:
-        """Return the process environment to its original state.
-
-        Raises
-        ------
-        AssertionError
-            If ``PATHEXT`` was not restored on Windows.
-        """
-        if self._orig_env is not None:
-            _restore_env(self._orig_env)
-            if path_utils.IS_WINDOWS:
-                original = self._orig_env.get("PATHEXT")
-                if os.environ.get("PATHEXT") != original:
-                    msg = "PATHEXT was not restored after environment teardown"
-                    raise AssertionError(msg)
+        try:
+            if self._orig_env is not None:
+                _restore_env(self._orig_env)
+        except OSError as error:
+            cleanup_errors.append((f"Environment restoration failed: {error}", error))
+        finally:
             self._orig_env = None
+            self.ipc_timeout = None
+            type(self).reset_active_manager()
+            self._cleanup_temporary_directory(cleanup_errors)
+        self._handle_cleanup_errors(cleanup_errors, exc_type)
 
-    def _reset_global_state(self) -> None:
-        """Reset thread-local state tracking the active manager."""
-        type(self).reset_active_manager()
+    def _owned_temp_dir(self) -> Path | None:
+        """Return the current shim directory only if we created it."""
+        if self.shim_dir is None or self._created_dir is None:
+            return None
+        if _path_identity(self._created_dir) != _path_identity(self.shim_dir):
+            return None
+        return self.shim_dir
 
-    def _should_skip_directory_removal(self) -> bool:
-        """Return ``True`` if no matching temporary directory remains.
-
-        Returns
-        -------
-        bool
-            ``True`` when nothing was created, the shim directory has been
-            reassigned, or the directory no longer exists.
-        """
-        shim = self.shim_dir
-        created = self._created_dir
-        if created is None or shim is None:
-            return True
-        if _path_identity(created) != _path_identity(shim):
-            return True
-        return not shim.exists()
-
-    def _has_mismatched_directories(self) -> bool:
-        """Check if the created directory differs from the current shim directory.
-
-        Returns
-        -------
-        bool
-            ``True`` when both paths are set and refer to different locations.
-        """
-        created = self._created_dir
-        shim = self.shim_dir
-        if created is None or shim is None:
-            return False
-        return _path_identity(created) != _path_identity(shim)
-
-    @_collect_os_error("Directory cleanup failed")
-    def _cleanup_temporary_directory(self, _cleanup_errors: list[CleanupError]) -> None:
-        """Remove the temporary directory created by ``__enter__``."""
-        if self._should_skip_directory_removal():
-            if self._has_mismatched_directories():
+    def _cleanup_temporary_directory(self, cleanup_errors: list[CleanupError]) -> None:
+        """Release ownership even if directory removal fails."""
+        try:
+            owned = self._owned_temp_dir()
+            if owned is not None:
+                if owned.exists():
+                    robust_rmtree(owned, logger=logger)
+            elif self.shim_dir is not None and self._created_dir is not None:
                 logger.warning(
                     "Skipping cleanup for original temporary directory %s because "
                     "shim_dir now points to %s; leftover directories may remain.",
                     self._created_dir,
                     self.shim_dir,
                 )
-                # Once ownership of the shim directory diverges from the original
-                # temporary directory, the manager no longer tracks the replacement.
-                # Resetting ``shim_dir`` avoids stale references to directories we did
-                # not create and therefore should not manage.
                 self.shim_dir = None
-            self._created_dir = None
-            return
-
-        shim = typ.cast("Path", self.shim_dir)  # helper ensures this is a Path
-        try:
-            robust_rmtree(shim, logger=logger)
+        except OSError as error:
+            cleanup_errors.append((f"Directory cleanup failed: {error}", error))
         finally:
             self._created_dir = None
 
@@ -538,30 +453,8 @@ class EnvironmentManager:
         """The unmodified environment prior to ``__enter__``."""
         return self._orig_env or {}
 
-    @staticmethod
-    def _validate_timeout(timeout: float) -> None:
-        """Validate that *timeout* is a positive finite number.
-
-        Raise ``ValueError`` if the provided value is not positive and finite.
-        """
-        validate_positive_finite_timeout(timeout)
-
-    def _resolve_effective_timeout(self, timeout: float | object) -> float | None:
-        """Return the effective IPC timeout for export."""
-        if timeout is _UNSET_TIMEOUT:
-            return self.ipc_timeout
-
-        if timeout is None:
-            msg = "timeout must be a real number"
-            raise TypeError(msg)
-
-        override = typ.cast("float", timeout)
-        self._validate_timeout(override)
-        self.ipc_timeout = override
-        return override
-
     def export_ipc_environment(
-        self, *, timeout: float | object = _UNSET_TIMEOUT
+        self, *, timeout: float | _UnsetTimeout = _UNSET_TIMEOUT
     ) -> None:
         """Expose IPC configuration variables for active shims.
 
@@ -580,12 +473,17 @@ class EnvironmentManager:
 
         os.environ[CMOX_IPC_SOCKET_ENV] = str(self.socket_path)
 
-        effective_timeout = self._resolve_effective_timeout(timeout)
-        if effective_timeout is None:
+        if timeout is None:
+            msg = "timeout must be a real number"
+            raise TypeError(msg)
+        if not isinstance(timeout, _UnsetTimeout):
+            validate_positive_finite_timeout(timeout)
+            self.ipc_timeout = timeout
+        if self.ipc_timeout is None:
             os.environ.pop(CMOX_IPC_TIMEOUT_ENV, None)
             return
 
-        os.environ[CMOX_IPC_TIMEOUT_ENV] = str(effective_timeout)
+        os.environ[CMOX_IPC_TIMEOUT_ENV] = str(self.ipc_timeout)
 
 
 @contextlib.contextmanager
