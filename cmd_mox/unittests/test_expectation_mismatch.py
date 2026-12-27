@@ -18,6 +18,7 @@ def test_explain_mismatch_reports_first_failing_position() -> None:
 
     reason = expectation.explain_mismatch(Invocation("git", ["no", "pull"], "", {}))
 
+    assert reason is not None
     assert reason.startswith("arg[0]"), "positions are reported in order"
     assert "arg[1]" not in reason, "a later literal must not mask position 0"
 

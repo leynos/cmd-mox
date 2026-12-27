@@ -386,3 +386,22 @@ def test_mismatch_is_reported_before_the_count_limit() -> None:
         "Reason:\n"
         "  arguments ['--other'] != ['--flag']"
     ), "a mismatch must be reported ahead of the count overflow"
+
+
+def test_rejected_matcher_runs_once_during_verification() -> None:
+    """A mismatch report reuses the predicate result from matching."""
+    calls = 0
+
+    def rejects(_arg: str) -> bool:
+        """Count predicate calls while rejecting the argument."""
+        nonlocal calls
+        calls += 1
+        return False
+
+    expectation = Expectation("deploy").with_matching_args(rejects)
+    doubles = {"deploy": _double("deploy", DoubleKind.MOCK, expectation)}
+
+    with pytest.raises(UnexpectedCommandError):
+        UnexpectedCommandVerifier().verify([_invocation("deploy", "value")], doubles)
+
+    assert calls == 1

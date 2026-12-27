@@ -406,3 +406,25 @@ def test_order_verifier_ignores_unordered_expectations_in_mixed_list() -> None:
     # Failure control: the ordered expectation must still fail when absent.
     with pytest.raises(UnfulfilledExpectationError):
         OrderVerifier([fetch, status]).verify([_invocation("git", "status")])
+
+
+def test_order_mismatch_reuses_predicate_result() -> None:
+    """An ordered mismatch reports a predicate failure after one call."""
+    calls = 0
+
+    def rejects(_arg: str) -> bool:
+        """Count predicate calls while rejecting the argument."""
+        nonlocal calls
+        calls += 1
+        return False
+
+    first = Expectation("deploy").with_matching_args(rejects).in_order()
+    second = Expectation("deploy").with_args("value").in_order()
+
+    with pytest.raises(UnexpectedCommandError):
+        OrderVerifier([first, second]).verify([
+            _invocation("deploy", "value"),
+            _invocation("deploy", "value"),
+        ])
+
+    assert calls == 2

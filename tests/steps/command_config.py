@@ -9,7 +9,6 @@ import pytest
 from pytest_bdd import given, parsers, when
 
 from cmd_mox.comparators import Any, Contains, IsA, Predicate, Regex, StartsWith
-from cmd_mox.expectations import Expectation
 from cmd_mox.ipc import Response
 from tests.helpers.parameters import (
     CommandOutput,
@@ -103,23 +102,6 @@ def mock_with_comparator_args(mox: CmdMox, cmd: str, text: str) -> None:
         StartsWith("baz"),
         Predicate(str.isupper),
     ).returns(stdout=text)
-
-
-@given(parsers.cfparse('the matcher list for "{cmd}" disappears during matching'))
-def matcher_list_disappears(
-    monkeypatch: pytest.MonkeyPatch, mox: CmdMox, cmd: str
-) -> None:
-    """Simulate matchers being cleared mid-validation."""
-    expectation = mox.mocks[cmd].expectation
-    original_validate = Expectation._validate_matchers
-
-    def tampered(self: Expectation, args: list[str]) -> bool:
-        """Clear the expectation's matchers before delegating to the validator."""
-        if self is expectation:
-            self.match_args = None
-        return original_validate(self, args)
-
-    monkeypatch.setattr(Expectation, "_validate_matchers", tampered)
 
 
 @given(
