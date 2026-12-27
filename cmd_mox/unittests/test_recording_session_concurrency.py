@@ -281,6 +281,7 @@ class TestRecordingSessionConcurrency:
 
         assert len(errors) == 1
         assert isinstance(errors[0], LifecycleError)
+        assert str(errors[0]) == "Cannot record after the session has been finalized"
         assert session._recordings == []
         assert scrubber.fixture is not None
         assert scrubber.fixture.recordings == []
