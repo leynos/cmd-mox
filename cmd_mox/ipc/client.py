@@ -13,7 +13,6 @@ import typing as typ
 from functools import partial
 from pathlib import Path
 
-from cmd_mox import _path_utils as path_utils
 from cmd_mox._validators import validate_positive_finite_timeout
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
 from cmd_mox.ipc.windows import (
@@ -45,6 +44,7 @@ from .deadline import (
 )
 from .json_utils import parse_json_safely
 from .socket_utils import ReadOptions, read_until_eof
+from .transport import send_request_for, transport_for_host
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -505,9 +505,7 @@ def _dispatch_request(payload: bytes, context: _ConnectionContext) -> bytes:
     # helper, so a request cannot reach either retry loop unvalidated.
     context.validate()
     sock_path = _get_validated_socket_path()
-    if path_utils.IS_WINDOWS:
-        return _send_pipe_request(sock_path, payload, context)
-    return _send_unix_request(sock_path, payload, context)
+    return send_request_for(transport_for_host())(sock_path, payload, context)
 
 
 def _perform_request(

@@ -26,6 +26,9 @@ _EXPECTED_EXPORTS: typ.Final[tuple[str, ...]] = (
     "RetryConfig",
     "invoke_server",
     "report_passthrough_result",
+    "send_request_for",
+    "server_class_for",
+    "transport_for_host",
 )
 
 

@@ -33,6 +33,7 @@ from ._lifecycle import (
     IPCHandlers,
     _BaseIPCServer,
     _CallbackServerBase,
+    _EnvironmentExporter,
 )
 from ._named_pipe_limits import (
     MAX_ACTIVE_CLIENTS,
@@ -111,13 +112,14 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
 
     _pipe_name: str
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - the transport forwards the base server constructor
         self,
         socket_path: Path,
         timeout: float = 5.0,
         accept_timeout: float | None = None,
         *,
         handlers: IPCHandlers | None = None,
+        environment_exporter: _EnvironmentExporter | None = None,
     ) -> None:
         """Create a server on the named pipe derived from the socket path."""
         if not path_utils.IS_WINDOWS:
@@ -128,6 +130,7 @@ class NamedPipeServer(_BaseIPCServer["_NamedPipeState"]):
             timeout=timeout,
             accept_timeout=accept_timeout,
             handlers=handlers,
+            environment_exporter=environment_exporter,
         )
         self._pipe_name = derive_pipe_name(self.socket_path)
 

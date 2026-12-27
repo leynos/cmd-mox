@@ -11,6 +11,7 @@ from .constants import (
 )
 from .named_pipe import CallbackNamedPipeServer, NamedPipeServer
 from .server import CallbackIPCServer, IPCServer
+from .transport import send_request_for, server_class_for, transport_for_host
 
 __all__ = [
     "KIND_INVOCATION",
@@ -28,4 +29,7 @@ __all__ = [
     "RetryConfig",
     "invoke_server",
     "report_passthrough_result",
+    "send_request_for",
+    "server_class_for",
+    "transport_for_host",
 ]

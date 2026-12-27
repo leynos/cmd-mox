@@ -1560,6 +1560,15 @@ The public package surface is a separate concern from the layering.
 supported client and server names; `tests/test_ipc_public_api.py` pins that
 `__all__` snapshot. The private modules are the extension seams described below.
 
+`cmd_mox.ipc.transport_for_host()` provides the default local IPC transport.
+`server_class_for()` and `send_request_for()` bind that selection to the server
+and client implementations. A prepared environment may set `ipc_transport`
+independently of its target launcher. The controller passes that choice to the
+server factory and injects its own environment exporter. Servers constructed
+directly retain the active-manager fallback for existing callers. These
+selectors support local Unix sockets and Windows named pipes; they do not
+introduce a network endpoint.
+
 The runtime path through this stack is the same on both transports:
 
 1. The generated shim's `main()` calls `bootstrap_shim_path()`.
