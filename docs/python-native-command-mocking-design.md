@@ -791,11 +791,10 @@ features that are infeasible with file-based logging.
   directory.
 - The Rust launcher mirrors this behaviour using OS-native path APIs and sends
   the same normalized command identity to the controller.
-- The shim defers :func:`cmd_mox._shim_bootstrap.bootstrap_shim_path` until the
-  entrypoint executes, avoiding import-time mutations of ``sys.path`` or
-  ``sys.modules`` for consumers that import :mod:`cmd_mox.shim` as a helper
-  module. Tests that reuse shim utilities should invoke the bootstrap
-  explicitly during setup.
+- Platform support is stored in `cmd_mox/_platform_support.py`, avoiding a
+  `platform.py` file beside the symlink target that could shadow the standard
+  library during shim start-up. The `cmd_mox.platform` compatibility import
+  resolves to that module through the package initializer.
 - On Windows the shim still exports :data:`CMOX_IPC_SOCKET` pointing at the
   temporary shim directory, but the IPC layer deterministically hashes that
   value into a named pipe (``\\.\pipe\cmdmox-<hash>``). This keeps the PATH

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses as dc
-import importlib.util
 import json
 import math
 import os
@@ -29,63 +28,28 @@ if str(_PACKAGE_ROOT) not in sys.path:
     sys.path.insert(0, str(_PACKAGE_ROOT))
 
 
-def _load_bootstrap_from_file() -> cabc.Callable[[], None]:
-    """Load bootstrap helper without importing the package ``__init__``.
-
-    Returns
-    -------
-    collections.abc.Callable[[], None]
-        Bootstrap function that prepares the shim import path.
-
-    Raises
-    ------
-    RuntimeError
-        If the bootstrap module cannot be loaded.
-    """
-    bootstrap_path = Path(__file__).resolve().with_name("_shim_bootstrap.py")
-    spec = importlib.util.spec_from_file_location(
-        "cmd_mox._shim_bootstrap", bootstrap_path
-    )
-    if spec is None or spec.loader is None:
-        raise RuntimeError
-    module = importlib.util.module_from_spec(spec)
-    sys.modules.setdefault(spec.name, module)
-    spec.loader.exec_module(module)
-    return module.bootstrap_shim_path
-
-
-if __name__ == "__main__":
-    bootstrap_shim_path = _load_bootstrap_from_file()
-    # Intentionally bootstrap twice: once here for script execution before other
-    # imports, and again inside main(). bootstrap_shim_path is idempotent by
-    # contract, so the duplicate call keeps early-start behaviour without
-    # risking double mutation.
-    bootstrap_shim_path()
-else:
-    from cmd_mox._shim_bootstrap import bootstrap_shim_path
-
-from cmd_mox import _path_utils as path_utils, _stdin_capture  # ruff: ignore[module-import-not-at-top-of-file, unsorted-imports] - shim bootstrap configures sys.path before package imports
-from cmd_mox._stdin_system import SYSTEM_STDIN, StdinSystem, system_stdin  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
-from cmd_mox._shim_failures import (  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+from cmd_mox import _path_utils as path_utils, _stdin_capture  # ruff: ignore[module-import-not-at-top-of-file, unsorted-imports] - shim adds the package root before package imports
+from cmd_mox._stdin_system import SYSTEM_STDIN, StdinSystem, system_stdin  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
+from cmd_mox._shim_failures import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     _ShimEventContext,
     _emit_shim_event,
     _emit_shim_failure,
     _exit_ipc_error,
     _write_response_stream,
 )
-from cmd_mox.command_runner import (  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+from cmd_mox.command_runner import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     LaunchOptions,
     execute_command,
     prepare_environment,
     resolve_command_with_override,
 )
-from cmd_mox.environment import (  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+from cmd_mox.environment import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     CMOX_IPC_SOCKET_ENV,
     CMOX_IPC_TIMEOUT_ENV,
     CMOX_REAL_COMMAND_ENV_PREFIX,
 )
-from cmd_mox.errors import StdinTimeoutError  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
-from cmd_mox.ipc import (  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+from cmd_mox.errors import StdinTimeoutError  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
+from cmd_mox.ipc import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     Invocation,
     PassthroughRequest,
     PassthroughResult,
@@ -93,7 +57,7 @@ from cmd_mox.ipc import (  # ruff: ignore[module-import-not-at-top-of-file] - sh
     invoke_server,
     report_passthrough_result,
 )
-from cmd_mox.ipc.deadline import remaining  # ruff: ignore[module-import-not-at-top-of-file] - shim bootstrap configures sys.path before package imports
+from cmd_mox.ipc.deadline import remaining  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
 
 CMOX_SHIM_COMMAND_ENV = "CMOX_SHIM_COMMAND"
 _SHIM_STDIN_READ_OPERATION = "ipc.shim.stdin_read"
@@ -460,7 +424,6 @@ def main() -> None:
     closes or reaches EOF. :func:`_run_as_script` adds the process-exit
     boundary for the standalone shim.
     """
-    bootstrap_shim_path()
     cmd_name = _resolve_command_name()
     timeout = _validate_environment()
     deadline = time.monotonic() + timeout

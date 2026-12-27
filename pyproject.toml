@@ -365,13 +365,12 @@ source_paths = ["cmd_mox/"]
 pytest_add_cli_args_test_selection = ["tests/", "cmd_mox/unittests/"]
 runner = "python -m pytest -x -q --no-header -p no:cacheprovider"
 # cmd_mox/unittests/ is test scaffolding shipped inside the package.
-# shim.py and _shim_bootstrap.py execute only inside spawned shim
+# shim.py executes only inside spawned shim
 # subprocesses, outside mutmut's in-process test attribution, so their
 # mutants would be unattributable noise.
 do_not_mutate = [
     "cmd_mox/unittests/*",
     "cmd_mox/shim.py",
-    "cmd_mox/_shim_bootstrap.py",
 ]
 # mutmut runs pytest from mutants/; copy the assets tests resolve
 # relative to the repository root, including the README, shared fixtures,
@@ -632,12 +631,6 @@ reason = "prepare_request sets each pending call's deadline through this helper;
 type = "method"
 full_name = ["cmd_mox.passthrough.PassthroughCoordinator._prune_expired_locked"]
 reason = "prepare_request and finalize_result discard expired calls through this helper; Skylos does not reach either."
-
-[tool.skylos.whitelist]
-names = ["bootstrap_shim_path"]
-
-[tool.skylos.whitelist.documented]
-bootstrap_shim_path = "cmd_mox.shim re-imports this helper after bootstrap before main invokes it."
 
 
 [build-system]

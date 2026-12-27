@@ -7,9 +7,17 @@ documentation (`https://github.com/leynos/cmd-mox/blob/main/docs/contents.md`).
 from __future__ import annotations
 
 import importlib
+import sys
 import typing as typ
 
+from . import _platform_support as platform
 from ._lazy_exports import load_cmd_mox_fixture
+from ._platform_support import (
+    PLATFORM_OVERRIDE_ENV,
+    is_supported,
+    skip_if_unsupported,
+    unsupported_reason,
+)
 from .comparators import Any, Contains, IsA, Predicate, Regex, StartsWith
 from .controller import CmdMox
 from .environment import EnvironmentManager, temporary_env
@@ -24,14 +32,10 @@ from .errors import (
 )
 from .expectations import Expectation
 from .ipc import Invocation, IPCServer, NamedPipeServer, Response
-from .platform import (
-    PLATFORM_OVERRIDE_ENV,
-    is_supported,
-    skip_if_unsupported,
-    unsupported_reason,
-)
 from .shimgen import SHIM_PATH, create_shim_symlinks, create_shims
 from .test_doubles import CommandDouble
+
+sys.modules[f"{__name__}.platform"] = platform  # ruff: ignore[non-empty-init-module] - compatibility import without a platform.py file that shadows the standard library
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

@@ -5,9 +5,11 @@ from __future__ import annotations
 import importlib
 import io
 import os
+import platform as stdlib_platform
 import subprocess
 import sys
 import typing as typ
+from pathlib import Path
 
 import pytest
 
@@ -15,9 +17,6 @@ from cmd_mox.environment import CMOX_IPC_SOCKET_ENV, CMOX_IPC_TIMEOUT_ENV
 from cmd_mox.ipc import Invocation, IPCServer, Response
 
 pytestmark = [pytest.mark.requires_unix_sockets]
-
-if typ.TYPE_CHECKING:  # pragma: no cover - import used only for typing
-    from pathlib import Path
 
 
 class _FakeInput(io.StringIO):
@@ -277,4 +276,19 @@ def test_main_rejects_invalid_timeout(
     out = capsys.readouterr()
     assert out.err == "IPC error: invalid CMOX_IPC_TIMEOUT\n", (
         "shim.main should emit a bounded invalid-timeout diagnostic"
+    )
+
+
+def test_package_platform_alias_cannot_shadow_stdlib() -> None:
+    """The compatibility import must leave the standard library visible to shims."""
+    import cmd_mox
+
+    assert not (Path(cmd_mox.__file__).parent / "platform.py").exists(), (
+        "the shim directory still shadows the standard-library module"
+    )
+    assert importlib.import_module("cmd_mox.platform") is cmd_mox.platform, (
+        "the package lost its compatibility import"
+    )
+    assert importlib.import_module("platform") is stdlib_platform, (
+        "the compatibility import displaced the standard-library module"
     )

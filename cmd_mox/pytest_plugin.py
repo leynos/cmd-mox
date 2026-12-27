@@ -17,6 +17,7 @@ import typing as typ
 
 import pytest
 
+from ._platform_support import skip_if_unsupported
 from ._pytest_flags import resolve_flags
 from ._pytest_teardown_errors import (
     _aggregate_teardown_errors,
@@ -25,7 +26,6 @@ from ._pytest_teardown_errors import (
 from .controller import CmdMox, Phase
 from .environment import EnvironmentManager
 from .errors import add_verification_failure_note
-from .platform import skip_if_unsupported
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
