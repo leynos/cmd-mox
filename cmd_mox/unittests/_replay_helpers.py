@@ -30,8 +30,8 @@ _TIMESTAMP = "2026-01-15T10:30:00+00:00"
 #: The order in which :func:`classify_scenario` reports the score components.
 _SCORE_LABELS = ("won on stdin", "won on env pairs", "won on subset size")
 
-# Small alphabets keep generated recordings mutually compatible often enough
-# that every scoring class is reachable without a long search.
+# Small alphabets keep generated recordings mutually compatible for ranking
+# checks, while explicit witnesses cover each scoring class.
 _SCENARIO_COMMANDS = ("aa", "bb")
 _SCENARIO_ARGS = ("x", "y")
 _SCENARIO_ENV_KEYS = ("K", "L")
@@ -294,8 +294,7 @@ def _candidate_recording(
 ) -> st.SearchStrategy[RecordedInvocation]:
     """Generate a recording compatible with *invocation*."""
     # Command and args are fixed to the invocation's so most recordings become
-    # candidates; stdin, env_subset, and sequence still vary, which keeps stats
-    # ties and every scoring class reachable.
+    # candidates; stdin, env_subset, and sequence still vary for ranking checks.
     return st.builds(
         RecordedInvocation,
         sequence=st.integers(min_value=0, max_value=2),
@@ -320,8 +319,8 @@ def replay_scenarios(draw: st.DrawFn) -> ReplayScenario:
     """Generate matching scenarios with common command and env collisions.
 
     Two thirds of the recordings are drawn compatible with the invocation, so
-    equal-stats ties and every scoring class occur often enough for
-    :func:`hypothesis.find` to reach them.
+    generated cases regularly exercise ranking and equal-stats ties. Explicit
+    witnesses in the property test module cover every selection class.
 
     Parameters
     ----------

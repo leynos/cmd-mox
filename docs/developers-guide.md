@@ -1077,16 +1077,13 @@ The replay layer carries four kinds of generated test, all built on
 
 Each property has a non-vacuity control. `classify_scenario()` labels how the
 winner beat the runner-up (`won on stdin`, `won on env pairs`, and so on), one
-witness per label asserts the label and oracle agreement, and one
-`hypothesis.find()` per label proves the scenario strategy can reach it.
-`classify_fixture()` does the same for the round-trip property's coverage
-classes.
+witness per label asserts the label and oracle agreement. Generated scenarios
+exercise the oracle relation over a wider input space without requiring a
+bounded search to discover each class. `classify_fixture()` does the same for
+the round-trip property's coverage classes.
 
-Two Hypothesis details matter when editing these tests. A positional
-`@given(strategy)` fills the _trailing_ positional parameters, so pass
-strategies by keyword when the test also takes a pytest fixture. And a
-`hypothesis.find()` call only uses `max_examples=2000` when no `settings`
-argument is supplied; passing one inherits the profile's default budget of 100.
+A positional `@given(strategy)` fills the _trailing_ positional parameters, so
+pass strategies by keyword when the test also takes a pytest fixture.
 
 ## Replay test helpers
 
