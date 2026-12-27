@@ -85,6 +85,7 @@ def current_branch() -> str:
     """Return the checked-out branch name."""
     result = subprocess.run(
         [shutil.which("git"), "branch", "--show-current"],
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         check=True,
@@ -151,7 +152,11 @@ import subprocess
 def run(*argv: str) -> str:
     """Run a command and return its standard output."""
     completed = subprocess.run(
-        [shutil.which(argv[0]), *argv[1:]], capture_output=True, text=True, check=True
+        [shutil.which(argv[0]), *argv[1:]],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return completed.stdout
 
@@ -234,7 +239,11 @@ from cmd_mox import Any, Contains, IsA, Predicate, Regex, StartsWith
 def run(*argv: str) -> str:
     """Run a command and return its standard output."""
     completed = subprocess.run(
-        [shutil.which(argv[0]), *argv[1:]], capture_output=True, text=True, check=True
+        [shutil.which(argv[0]), *argv[1:]],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
     )
     return completed.stdout
 
@@ -308,7 +317,13 @@ def test_with_env_reaches_the_handler(cmd_mox):
         lambda invocation: (invocation.env["DEPLOY_TARGET"], "", 0)
     )
 
-    result = subprocess.run([shutil.which("deploy")], capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        [shutil.which("deploy")],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
 
     assert result.stdout == "staging"
     assert "DEPLOY_TARGET" not in os.environ
@@ -340,7 +355,12 @@ import subprocess
 
 def run(*argv: str) -> None:
     """Run a command, failing on a non-zero exit status."""
-    subprocess.run([shutil.which(argv[0]), *argv[1:]], capture_output=True, check=True)
+    subprocess.run(
+        [shutil.which(argv[0]), *argv[1:]],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+    )
 
 
 def test_build_then_upload_twice(cmd_mox):
@@ -380,7 +400,7 @@ def test_counted_spy_and_forbidden_command(cmd_mox):
     cmd_mox.mock("rm").times(0)  # verification fails if rm runs at all
 
     for message in ("build started", "build finished"):
-        subprocess.run([shutil.which("notify-send"), message], check=True)
+        subprocess.run([shutil.which("notify-send"), message], stdin=subprocess.DEVNULL, check=True)
 
     assert [call.args for call in notify.invocations] == [["build started"], ["build finished"]]
 ```
@@ -448,8 +468,10 @@ def test_handler_chooses_the_answer(cmd_mox):
     cmd_mox.stub("tool").runs(handle_tool)
     tool = shutil.which("tool")
 
-    ok = subprocess.run([tool, "run"], capture_output=True, text=True)
-    failed = subprocess.run([tool, "run", "--fail"], capture_output=True, text=True)
+    ok = subprocess.run([tool, "run"], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    failed = subprocess.run(
+        [tool, "run", "--fail"], stdin=subprocess.DEVNULL, capture_output=True, text=True
+    )
 
     assert (ok.returncode, ok.stdout) == (0, "ran run\n")
     assert (failed.returncode, failed.stderr) == (2, "boom\n")
@@ -497,9 +519,18 @@ def handle_cargo(invocation):
 def run_gate_script() -> int:
     """The code under test: check the tool, read metadata, run the tests."""
     cargo = shutil.which("cargo")
-    subprocess.run([cargo, "nextest", "--version"], capture_output=True, check=True)
-    subprocess.run([cargo, "metadata", "--format-version=1"], capture_output=True, check=True)
-    return subprocess.run([cargo, "nextest", "run"], capture_output=True).returncode
+    subprocess.run(
+        [cargo, "nextest", "--version"], stdin=subprocess.DEVNULL, capture_output=True, check=True
+    )
+    subprocess.run(
+        [cargo, "metadata", "--format-version=1"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=True,
+    )
+    return subprocess.run(
+        [cargo, "nextest", "run"], stdin=subprocess.DEVNULL, capture_output=True
+    ).returncode
 
 
 def test_gate_script_reports_test_failures(cmd_mox):
@@ -576,8 +607,10 @@ def test_journal_shows_the_sequence(cmd_mox):
     cmd_mox.stub("git").returns()
     cmd_mox.stub("curl").returns()
 
-    subprocess.run([shutil.which("git"), "fetch"], check=True)
-    subprocess.run([shutil.which("curl"), "-O", "https://example.com/a"], check=True)
+    subprocess.run([shutil.which("git"), "fetch"], stdin=subprocess.DEVNULL, check=True)
+    subprocess.run(
+        [shutil.which("curl"), "-O", "https://example.com/a"], stdin=subprocess.DEVNULL, check=True
+    )
 
     assert [call.command for call in cmd_mox.journal] == ["git", "curl"]
 ```
@@ -662,7 +695,7 @@ def test_manual_lifecycle(cmd_mox):
     cmd_mox.mock("git").with_args("fetch").returns()
     cmd_mox.replay()
 
-    subprocess.run([shutil.which("git"), "fetch"], check=True)
+    subprocess.run([shutil.which("git"), "fetch"], stdin=subprocess.DEVNULL, check=True)
 
     cmd_mox.verify()
     assert cmd_mox.mocks["git"].call_count == 1
@@ -806,7 +839,12 @@ def test_pipeline(cmd_mox):
     cmd_mox.mock("sort").with_args("-r").with_stdin("c a b").returns(stdout="c b a")
 
     result = subprocess.run(
-        "grep foo file.txt | sort -r", shell=True, text=True, capture_output=True, check=True
+        "grep foo file.txt | sort -r",
+        stdin=subprocess.DEVNULL,
+        shell=True,
+        text=True,
+        capture_output=True,
+        check=True,
     )
 
     assert result.stdout == "c b a"
@@ -915,7 +953,11 @@ def test_passthrough_runs_the_real_command(cmd_mox, monkeypatch):
     greet = cmd_mox.spy("greet").passthrough()
 
     result = subprocess.run(
-        [shutil.which("greet"), "-c", "print('hello')"], capture_output=True, text=True, check=True
+        [shutil.which("greet"), "-c", "print('hello')"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
     )
 
     assert result.stdout.strip() == "hello"
@@ -1258,11 +1300,21 @@ METADATA = {
 
 def test_replay_answers_from_the_fixture(cmd_mox, tmp_path):
     fixture_path = tmp_path / "git.json"
-    fixture = {"version": "1.0.0", "metadata": METADATA, "recordings": [RECORDING], "scrubbing_rules": []}
+    fixture = {
+        "version": "1.0.0",
+        "metadata": METADATA,
+        "recordings": [RECORDING],
+        "scrubbing_rules": [],
+    }
     fixture_path.write_text(json.dumps(fixture))
     git = cmd_mox.spy("git").replay(fixture_path)
 
-    result = subprocess.run([shutil.which("git"), "status", "--short"], capture_output=True, text=True)
+    result = subprocess.run(
+        [shutil.which("git"), "status", "--short"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
 
     assert result.stdout == " M file.py\n"
     assert git.call_count == 1
