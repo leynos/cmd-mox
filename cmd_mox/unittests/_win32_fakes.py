@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses as dc
 import typing as typ
 
-from cmd_mox.ipc.windows import ERROR_MORE_DATA, NamedPipeCreateSpec
+from cmd_mox.ipc.windows import ERROR_MORE_DATA, NamedPipeCreateSpec, PyWinErrorProtocol
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -25,7 +25,7 @@ type Scripted = object | BaseException | cabc.Callable[[], object]
 UNEXPECTED_WINERROR: typ.Final[int] = 4321
 
 
-class FakeWinError(Exception):
+class FakeWinError(PyWinErrorProtocol):
     """Stand-in for ``pywintypes.error`` carrying a Windows error code."""
 
     def __init__(self, winerror: int | None = None) -> None:

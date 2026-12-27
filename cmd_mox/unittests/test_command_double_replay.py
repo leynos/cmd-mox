@@ -12,7 +12,8 @@ from cmd_mox.controller import CmdMox
 from cmd_mox.ipc import Invocation
 from cmd_mox.record.fixture import RecordedInvocation
 from cmd_mox.record.replay import ReplaySession
-from tests.helpers.fixtures import write_minimal_replay_fixture, write_replay_fixture
+from cmd_mox.unittests._replay_helpers import write_fixture_file
+from tests.helpers.fixtures import write_minimal_replay_fixture
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -67,7 +68,7 @@ class TestReplayFluentAPI:
         """
         strict, expects_match = case
         mox = CmdMox()
-        fixture_path = write_replay_fixture(
+        fixture_path = write_fixture_file(
             tmp_path,
             [
                 RecordedInvocation(

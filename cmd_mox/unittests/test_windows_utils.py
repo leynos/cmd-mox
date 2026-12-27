@@ -13,10 +13,10 @@ import pytest
 
 from cmd_mox.ipc import windows
 from cmd_mox.ipc.windows import (
-    PyWinErrorProtocol,
     derive_pipe_name,
     read_pipe_message,
 )
+from cmd_mox.unittests._win32_fakes import FakeWinError
 
 type _FakeReadResponse = tuple[int, bytes] | bytes | str | Exception
 
@@ -46,15 +46,6 @@ def test_windows_error_constants_are_positive() -> None:
     """Windows IPC error constants should be positive integers."""
     assert windows.ERROR_PIPE_BUSY > 0
     assert windows.ERROR_FILE_NOT_FOUND > 0
-
-
-class _FakeWinError(PyWinErrorProtocol):
-    """Stand-in for ``pywintypes.error`` carrying a Windows error code."""
-
-    def __init__(self, winerror: int) -> None:
-        """Build the fake error carrying *winerror*."""
-        super().__init__(f"fake winerror {winerror}")
-        self.winerror = winerror
 
 
 class _ScriptedReads:
@@ -101,7 +92,7 @@ def test_read_pipe_message_collects_chunks_until_complete() -> None:
         (0, b"world"),
     ])
 
-    payload = read_pipe_message(read_chunk=reads, error=_FakeWinError)
+    payload = read_pipe_message(read_chunk=reads, error=FakeWinError)
 
     assert payload == b"hello world", "the chunks were not concatenated in order"
     assert reads.read_sizes == [windows.PIPE_CHUNK_SIZE, windows.PIPE_CHUNK_SIZE], (
@@ -113,17 +104,17 @@ def test_read_pipe_message_returns_partial_on_broken_pipe() -> None:
     """Broken pipes should return any data received before disconnect."""
     reads = _ScriptedReads([
         (windows.ERROR_MORE_DATA, b"partial"),
-        _FakeWinError(windows.ERROR_BROKEN_PIPE),
+        FakeWinError(windows.ERROR_BROKEN_PIPE),
     ])
 
-    payload = read_pipe_message(read_chunk=reads, error=_FakeWinError)
+    payload = read_pipe_message(read_chunk=reads, error=FakeWinError)
 
     assert payload == b"partial"
 
 
 def test_read_pipe_message_raises_unexpected_errors() -> None:
     """Unexpected Windows errors should propagate to callers."""
-    reads = _ScriptedReads([_FakeWinError(windows.ERROR_FILE_NOT_FOUND)])
+    reads = _ScriptedReads([FakeWinError(windows.ERROR_FILE_NOT_FOUND)])
 
-    with pytest.raises(_FakeWinError):
-        read_pipe_message(read_chunk=reads, error=_FakeWinError)
+    with pytest.raises(FakeWinError):
+        read_pipe_message(read_chunk=reads, error=FakeWinError)

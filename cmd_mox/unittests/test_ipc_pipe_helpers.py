@@ -19,7 +19,6 @@ from cmd_mox.ipc.windows import (
     PIPE_CHUNK_SIZE,
     PipeMessageTooLargeError,
     PipeReadOptions,
-    PyWinErrorProtocol,
     _read_pipe_chunk,
     read_pipe_message,
 )
@@ -132,7 +131,7 @@ def test_read_pipe_message_accepts_messages_within_the_limit(
 
     payload = read_pipe_message(
         read_chunk=read_chunk,
-        error=_FakeWinError,
+        error=FakeWinError,
         options=PipeReadOptions(chunk_size=4, max_bytes=max_bytes),
     )
 
@@ -150,7 +149,7 @@ def test_read_pipe_message_rejects_oversized_multi_chunk_message() -> None:
     with pytest.raises(PipeMessageTooLargeError) as excinfo:
         read_pipe_message(
             read_chunk=read_chunk,
-            error=_FakeWinError,
+            error=FakeWinError,
             options=PipeReadOptions(chunk_size=4, max_bytes=8),
         )
 
@@ -158,15 +157,6 @@ def test_read_pipe_message_rejects_oversized_multi_chunk_message() -> None:
     assert excinfo.value.limit == 8, "limit not reported"
     assert not read_chunk.responses, "reader stopped before the final chunk"
     assert "abcd" not in str(excinfo.value), "message data leaked into the error"
-
-
-class _FakeWinError(PyWinErrorProtocol):
-    """Minimal ``pywintypes.error`` double carrying a Windows error code."""
-
-    def __init__(self, winerror: int) -> None:
-        """Store the Windows error code on the exception."""
-        super().__init__(winerror)
-        self.winerror = winerror
 
 
 class _ScriptedChunkReader:
@@ -216,14 +206,14 @@ def _scripted_read_chunk(
 
         Raises
         ------
-        _FakeWinError
+        FakeWinError
             At the configured broken-pipe position.
         AssertionError
             If the script ends before a terminal status.
         """
         nonlocal read_count
         if broken_pipe_at == read_count:
-            raise _FakeWinError(ERROR_BROKEN_PIPE)
+            raise FakeWinError(ERROR_BROKEN_PIPE)
         if not pending_steps:
             msg = "scripted reader ran out of steps before a terminal status"
             raise AssertionError(msg)
@@ -254,7 +244,7 @@ def _read_scripted_message(
     """Read a scripted message through the injected reader."""
     return read_pipe_message(
         read_chunk=_scripted_read_chunk(steps, broken_pipe_at=broken_pipe_at),
-        error=_FakeWinError,
+        error=FakeWinError,
         options=PipeReadOptions(
             chunk_size=chunk_size,
             max_bytes=max_bytes,
@@ -338,9 +328,9 @@ def test_read_pipe_chunk_reports_peer_disconnection() -> None:
 
     def reader(_size: int) -> tuple[int, bytes]:
         """Raise a broken-pipe error to simulate the peer disconnecting."""
-        raise _FakeWinError(ERROR_BROKEN_PIPE)
+        raise FakeWinError(ERROR_BROKEN_PIPE)
 
-    result = _read_pipe_chunk(reader, 4, error=_FakeWinError)
+    result = _read_pipe_chunk(reader, 4, error=FakeWinError)
 
     assert result is None, "a broken pipe should signal completion"
 
@@ -351,10 +341,10 @@ def test_read_pipe_chunk_propagates_unexpected_errors() -> None:
 
     def reader(_size: int) -> tuple[int, bytes]:
         """Raise an unexpected Windows error that must reach the caller."""
-        raise _FakeWinError(unexpected)
+        raise FakeWinError(unexpected)
 
-    with pytest.raises(_FakeWinError) as excinfo:
-        _read_pipe_chunk(reader, 4, error=_FakeWinError)
+    with pytest.raises(FakeWinError) as excinfo:
+        _read_pipe_chunk(reader, 4, error=FakeWinError)
 
     assert excinfo.value.winerror == unexpected, "wrong error propagated"
 
@@ -370,7 +360,7 @@ def test_read_pipe_message_uses_the_injected_reader() -> None:
 
     payload = read_pipe_message(
         read_chunk=reader,
-        error=_FakeWinError,
+        error=FakeWinError,
         options=PipeReadOptions(chunk_size=17),
     )
 

@@ -22,6 +22,7 @@ from cmd_mox.unittests._stdin_capture_fakes import (
     _SystemDouble,
     _WindowsSystemDouble,
 )
+from cmd_mox.unittests._win32_fakes import FakeWinError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -31,18 +32,6 @@ pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
 # --- Windows strategy -------------------------------------------------------
 
 _HANDLE = object()
-
-
-class _FakeWinError(Exception):
-    """Stand-in for ``pywintypes.error``."""
-
-    ACCESS_DENIED: typ.ClassVar[int] = 5
-    ACCESS_DENIED_MESSAGE: typ.ClassVar[str] = "access denied"
-
-    def __init__(self, message: str, winerror: int = 0) -> None:
-        """Store the Windows error code alongside the message."""
-        super().__init__(message)
-        self.winerror = winerror
 
 
 class _Win32Harness:
@@ -59,7 +48,7 @@ class _Win32Harness:
             CloseHandle=self.closed.append,
         )
         self.win32api = types.SimpleNamespace(OpenThread=self._open_thread)
-        self.pywintypes = types.SimpleNamespace(error=_FakeWinError)
+        self.pywintypes = types.SimpleNamespace(error=FakeWinError)
 
     def _open_thread(self, *args: object) -> object:
         """Record the ``OpenThread`` call and return a fresh handle.
@@ -122,7 +111,7 @@ def test_windows_handle_reads_until_broken_pipe() -> None:
             return 0, next(chunks)
         except StopIteration:
             broken = True
-            raise _FakeWinError("closed", 109) from None
+            raise FakeWinError(109) from None
 
     harness = _Win32Harness(read_file)
     system = _windows_system(harness)
@@ -186,9 +175,7 @@ def test_windows_handle_reports_unexpected_errors_as_oserror() -> None:
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Raise an access-denied error from the native read."""
-        raise _FakeWinError(
-            _FakeWinError.ACCESS_DENIED_MESSAGE, _FakeWinError.ACCESS_DENIED
-        )
+        raise FakeWinError(5)
 
     system = _windows_system(_Win32Harness(read_file))
     with pytest.raises(OSError, match="stdin handle read failed") as excinfo:
@@ -199,16 +186,14 @@ def test_windows_handle_reports_unexpected_errors_as_oserror() -> None:
             system=system,
         )
 
-    assert excinfo.value.errno == _FakeWinError.ACCESS_DENIED, (
-        "the Windows error code was not preserved"
-    )
+    assert excinfo.value.errno == 5, "the Windows error code was not preserved"
     assert excinfo.value.strerror == "stdin handle read failed", (
         "the Windows diagnostic message was not preserved"
     )
-    assert isinstance(excinfo.value.__cause__, _FakeWinError), (
+    assert isinstance(excinfo.value.__cause__, FakeWinError), (
         "the original pywin32 failure was not preserved as the cause"
     )
-    assert _FakeWinError.ACCESS_DENIED_MESSAGE not in str(excinfo.value), (
+    assert str(FakeWinError(5)) not in str(excinfo.value), (
         "the pywin32 message leaked into the captured error"
     )
 
@@ -632,21 +617,12 @@ def test_windows_cancel_grace_uses_the_capture_clock(
 # --- Windows read failures --------------------------------------------------
 
 
-class _UncodedWinError(_FakeWinError):
-    """``pywintypes.error`` stand-in without a ``winerror`` attribute."""
-
-    @typ.override
-    def __init__(self, message: str) -> None:
-        """Store only the message, so the error code is absent."""
-        Exception.__init__(self, message)
-
-
 def test_win32_chunk_without_an_error_code_preserves_none() -> None:
     """A Windows failure without a numeric code reports ``errno`` as ``None``."""
 
     def read_file(_handle: object, _size: int) -> tuple[int, bytes]:
         """Raise a failure that carries no Win32 error code."""
-        raise _UncodedWinError("closed")
+        raise FakeWinError
 
     harness = _Win32Harness(read_file)
 
@@ -658,6 +634,6 @@ def test_win32_chunk_without_an_error_code_preserves_none() -> None:
         )
 
     assert excinfo.value.errno is None, "a missing Win32 code became a numeric errno"
-    assert isinstance(excinfo.value.__cause__, _UncodedWinError), (
+    assert isinstance(excinfo.value.__cause__, FakeWinError), (
         "the original pywin32 failure was not preserved as the cause"
     )

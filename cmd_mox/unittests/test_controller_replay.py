@@ -15,7 +15,8 @@ from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import RecordedInvocation
 from cmd_mox.record.replay import ReplaySession
 from cmd_mox.test_doubles import CommandDouble
-from tests.helpers.fixtures import write_minimal_replay_fixture, write_replay_fixture
+from cmd_mox.unittests._replay_helpers import write_fixture_file
+from tests.helpers.fixtures import write_minimal_replay_fixture
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -364,7 +365,7 @@ class TestControllerReplayVerification:
     ) -> None:
         """Controller verification should fail when replay entries remain unused."""
         mox = CmdMox()
-        fixture_path = write_replay_fixture(
+        fixture_path = write_fixture_file(
             tmp_path,
             [
                 RecordedInvocation(
@@ -482,7 +483,7 @@ class TestControllerReplayIndependence:
         """Consuming one double's fixture leaves the other untouched."""
         mox = CmdMox()
         git_fixture = write_minimal_replay_fixture(tmp_path, filename="git.json")
-        curl_fixture = write_replay_fixture(
+        curl_fixture = write_fixture_file(
             tmp_path,
             [_recording("curl", ["example.com"], "page\n")],
             filename="curl.json",
@@ -509,12 +510,12 @@ class TestControllerReplayIndependence:
     def test_verify_reports_the_first_registered_double(self, tmp_path: Path) -> None:
         """Verification stops at the first double with unused recordings."""
         mox = CmdMox()
-        first_fixture = write_replay_fixture(
+        first_fixture = write_fixture_file(
             tmp_path,
             [_recording("first-cmd", ["go"], "one\n")],
             filename="first.json",
         )
-        second_fixture = write_replay_fixture(
+        second_fixture = write_fixture_file(
             tmp_path,
             [_recording("second-cmd", ["go"], "two\n")],
             filename="second.json",
