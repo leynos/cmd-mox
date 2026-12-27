@@ -5,6 +5,10 @@ commitments. Phases are ordered and build on one another. Steps group related
 workstreams. Tasks are measurable and must meet acceptance criteria to count as
 done.
 
+An unchecked box marks a task that can be tracked independently. Complete all
+minimum viable product (MVP) tasks before the first public release. Proposed
+phase 15 follows the MVP and adds no release prerequisite.
+
 ## 1. Project foundation and infrastructure
 
 Focus: Establish the repository skeleton, development toolchain, and baseline
@@ -755,12 +759,3 @@ plateau.
   - Success: each proposed expansion identifies a concrete use case, transport
     and trust boundaries, propagation rules, and acceptance tests; none becomes
     supported implicitly through the job-container adapter.
-
-<!-- markdownlint-disable-next-line MD036 -->
-**Legend**
-
-- Each unchecked box represents an implementable, trackable unit suitable for
-  project management tools.
-- [ ] All MVP checkboxes above this point should be completed before first
-  public release. Proposed phase 15 is post-MVP and adds no release
-  prerequisite.
