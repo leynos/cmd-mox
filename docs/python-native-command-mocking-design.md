@@ -2381,9 +2381,12 @@ used by the cuprum project:
   interpreter. A fence defining `test_*` functions runs under pytest with the
   document's own `conftest-example` written as `conftest.py`, so the published
   plugin set-up is exercised too; a `Test*` class counts as well, and anything
-  else runs as a script. Each must contain an `assert` on something other than
-  a constant, so passing proves an outcome rather than merely an absence of
-  exceptions.
+  else runs as a script when it has a module-level outcome check.
+  Definition-only examples run under pytest so custom collection names can
+  work. The pytest gate counts passing assertions executed in the example
+  module, so skipped or uncollected checks cannot satisfy it. Scripts need a
+  non-constant module-level `assert`, so a passing run proves an outcome rather
+  than merely an absence of exceptions.
 - `fixture-example` fences are JSON recording fixtures, loaded through
   `FixtureFile.from_dict()` so the documented schema cannot drift.
 - `shell-example` fences (installation commands) are published but not run.

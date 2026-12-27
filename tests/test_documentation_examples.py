@@ -7,6 +7,7 @@ rules that stop a new example from escaping that contract unnoticed.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -78,9 +79,11 @@ def _require_runnable_quick_start(example: Example) -> None:
     assert example.kind == "tested", (
         f"{example.name} must be a tested-example so the suite executes it"
     )
-    assert example.is_pytest_module, (
-        f"{example.name} must stay a pytest test so its assertion runs"
+    has_conventional_test = any(
+        isinstance(node, ast.FunctionDef) and node.name.startswith("test_")
+        for node in ast.parse(example.code).body
     )
+    assert has_conventional_test, f"{example.name} must stay a pytest test"
 
 
 def _gate_quick_start(text: str) -> None:
@@ -343,14 +346,21 @@ def test_constant_assertions_are_not_outcome_checks() -> None:
         )
 
 
-def test_an_assertion_in_an_uncalled_function_is_not_an_outcome_check() -> None:
+@_CHILD_INTERPRETER_SKIP
+def test_an_assertion_in_an_uncalled_function_is_not_an_outcome_check(
+    tmp_path: Path,
+) -> None:
     """A script that only defines a function never runs the function's assert."""
     text = (
         "<!-- tested-example: uncalled -->\n```python\n"
         "def check():\n    assert 1 == 2\n```\n"
     )
-    with pytest.raises(ExampleGateError, match="example has no outcome check"):
-        parse_examples("doc.md", text)
+    (example,) = parse_examples("doc.md", text)
+    result = run_example(example, tmp_path, conftest_for("README.md", EXAMPLES))
+    assert result.returncode != 0, describe_failure(example, result)
+    assert "no tests were collected" in describe_failure(example, result), (
+        "the uncalled function must not count as a collected test"
+    )
 
 
 @pytest.mark.parametrize(
@@ -391,7 +401,10 @@ def test_assertions_in_collected_test_methods_count(code: str) -> None:
         ),
     ],
 )
-def test_assertions_in_an_uncollected_test_class_do_not_count(opt_out: str) -> None:
+@_CHILD_INTERPRETER_SKIP
+def test_assertions_in_an_uncollected_test_class_do_not_count(
+    opt_out: str, tmp_path: Path
+) -> None:
     """A Test* class that opts out of collection never runs its asserts."""
     text = (
         "<!-- tested-example: optout -->\n```python\n"
@@ -400,8 +413,7 @@ def test_assertions_in_an_uncollected_test_class_do_not_count(opt_out: str) -> N
         f"        {opt_out}\n\n"
         "        def test_value(self):\n            assert 1 == 2\n```\n"
     )
-    with pytest.raises(ExampleGateError, match="example has no outcome check"):
-        parse_examples("doc.md", text)
+    _assert_example_has_no_executed_assertions(text, tmp_path)
 
 
 def test_a_re_enabled_test_class_counts() -> None:
@@ -416,25 +428,87 @@ def test_a_re_enabled_test_class_counts() -> None:
     assert example.is_pytest_module, "a re-enabled class must still count"
 
 
-def test_assertions_in_a_non_test_class_do_not_count() -> None:
+@_CHILD_INTERPRETER_SKIP
+def test_assertions_in_a_non_test_class_do_not_count(tmp_path: Path) -> None:
     """A class without the Test prefix is never collected, so its asserts never run."""
     text = (
         "<!-- tested-example: helperclass -->\n```python\n"
         "class Helper:\n    def test_value(self):\n        assert 1 + 1 == 2\n\n\n"
         "def test_example():\n    pass\n```\n"
     )
-    with pytest.raises(ExampleGateError, match="example has no outcome check"):
-        parse_examples("doc.md", text)
+    _assert_example_has_no_executed_assertions(text, tmp_path)
 
 
-def test_an_assertion_in_an_uncalled_pytest_helper_is_not_an_outcome_check() -> None:
+@_CHILD_INTERPRETER_SKIP
+def test_an_assertion_in_an_uncalled_pytest_helper_is_not_an_outcome_check(
+    tmp_path: Path,
+) -> None:
     """A collected test that asserts nothing cannot borrow a helper's assert."""
     text = (
         "<!-- tested-example: helper -->\n```python\n"
         "def helper():\n    assert 1 == 2\n\n\ndef test_example():\n    pass\n```\n"
     )
-    with pytest.raises(ExampleGateError, match="example has no outcome check"):
-        parse_examples("doc.md", text)
+    _assert_example_has_no_executed_assertions(text, tmp_path)
+
+
+def _assert_example_has_no_executed_assertions(text: str, tmp_path: Path) -> None:
+    """Require a pytest example to fail when its apparent check never runs."""
+    (example,) = parse_examples("doc.md", text)
+    result = run_example(example, tmp_path, conftest_for("README.md", EXAMPLES))
+    assert result.returncode != 0, describe_failure(example, result)
+    assert "no executed assertions" in describe_failure(example, result), (
+        "the example must fail for missing runtime assertion evidence"
+    )
+
+
+@_CHILD_INTERPRETER_SKIP
+@pytest.mark.parametrize(
+    ("code", "pytest_ini"),
+    [
+        pytest.param(
+            "import pytest\n\n@pytest.mark.skip\ndef test_hidden():\n"
+            "    assert 1 == 1\n\ndef test_smoke():\n    pass\n",
+            "",
+            id="skipped-assertion",
+        ),
+        pytest.param(
+            "class TestHidden:\n    __test__ = False\n"
+            "    def test_value(self):\n        assert 1 == 1\n"
+            "\ndef test_smoke():\n    pass\n",
+            "",
+            id="class-opt-out",
+        ),
+        pytest.param(
+            "class TestHidden:\n    def test_value(self):\n"
+            "        assert 1 == 1\n\ndef test_smoke():\n    pass\n",
+            "[pytest]\npython_classes = Spec*\n",
+            id="custom-python-classes",
+        ),
+    ],
+)
+def test_pytest_example_requires_an_executed_assertion(
+    code: str, pytest_ini: str, tmp_path: Path
+) -> None:
+    """A collected test without an assertion cannot borrow an unrun check."""
+    if pytest_ini:
+        (tmp_path / "pytest.ini").write_text(pytest_ini, encoding="utf-8")
+    text = f"<!-- tested-example: unobserved -->\n```python\n{code}```\n"
+    _assert_example_has_no_executed_assertions(text, tmp_path)
+
+
+@_CHILD_INTERPRETER_SKIP
+def test_pytest_example_with_custom_collection_names_runs(tmp_path: Path) -> None:
+    """Custom class and function patterns can collect a real outcome check."""
+    (tmp_path / "pytest.ini").write_text(
+        "[pytest]\npython_classes = Spec*\npython_functions = check_*\n",
+        encoding="utf-8",
+    )
+    example = _tested(
+        "custom-collection",
+        "class SpecThing:\n    def check_value(self):\n        assert 2 + 2 == 4\n",
+    )
+    result = run_example(example, tmp_path, conftest_for("README.md", EXAMPLES))
+    assert result.returncode == 0, describe_failure(example, result)
 
 
 @pytest.mark.parametrize(
