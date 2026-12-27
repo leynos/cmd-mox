@@ -14,6 +14,7 @@ import typing as typ
 
 from cmd_mox import _path_utils
 from cmd_mox._correlation import bounded_correlation_id
+from cmd_mox._shim_config import ShimConfigError
 from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.ipc import _observability
 
@@ -22,6 +23,7 @@ _STDIN_READ_OPERATION: typ.Final[str] = "ipc.shim.stdin_read"
 
 type _FailureOperation = typ.Literal[
     "ipc_request",
+    "config",
     "stdin_read",
     "passthrough_report",
     "response_write",
@@ -32,6 +34,7 @@ type _ShimEventOperation = typ.Literal[
     "ipc.shim.response_stream",
     "ipc.shim.passthrough_report",
     "ipc.shim.ipc_request",
+    "ipc.shim.config",
 ]
 type _ShimEventOutcome = typ.Literal[
     "success", "read_failed", "write_failed", "flush_failed", "deadline_expired"
@@ -107,12 +110,15 @@ def _safe_error_detail(exc: Exception, operation: _FailureOperation) -> str:
     str
         Safe message selected from the operation and timeout state.
     """
-    if isinstance(exc, StdinTimeoutError):
-        # This message is built by cmd-mox itself and carries only the
-        # configured deadline, so it can be printed verbatim. Every other
-        # exception is mapped to a fixed string so its text cannot leak.
-        return str(exc)
-    return _ERROR_DETAILS[isinstance(exc, TimeoutError), operation]
+    match exc:
+        case ShimConfigError():
+            return exc.safe_detail
+        case StdinTimeoutError():
+            # The timeout carries only the configured deadline. Other
+            # exception text could expose command or environment values.
+            return str(exc)
+        case _:
+            return _ERROR_DETAILS[isinstance(exc, TimeoutError), operation]
 
 
 def _bounded_error_category(exc: Exception) -> str:

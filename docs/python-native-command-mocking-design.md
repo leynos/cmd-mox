@@ -709,10 +709,10 @@ is as follows:
    by any child processes, including the code under test and, consequently, the
    shims it invokes.
 
-3. **Shim Setup:** The shim bootstraps its launcher, resolves the command name,
-   checks that `CMOX_IPC_SOCKET` is set, and validates the IPC timeout. If the
-   socket variable is unset or the timeout is invalid, the shim exits before
-   reading standard input.
+3. **Shim Setup:** The shim parses its endpoint, timeout, command name and
+   real-command override into one `ShimConfig`. If the socket variable is unset
+   or the timeout is invalid, it emits a bounded configuration failure and
+   exits before reading standard input.
 
 4. **Invocation Reporting:** Before opening IPC, the shim gathers the command
    name, the list of arguments (`sys.argv[1:]`), the complete content of its
@@ -795,6 +795,9 @@ features that are infeasible with file-based logging.
   `platform.py` file beside the symlink target that could shadow the standard
   library during shim start-up. The `cmd_mox.platform` compatibility import
   resolves to that module through the package initializer.
+- The Python shim passes the endpoint parsed by `ShimConfig` to both IPC
+  exchanges, so a later environment change cannot redirect its passthrough
+  report. Other IPC callers may still use the environment default.
 - On Windows the shim still exports :data:`CMOX_IPC_SOCKET` pointing at the
   temporary shim directory, but the IPC layer deterministically hashes that
   value into a named pipe (``\\.\pipe\cmdmox-<hash>``). This keeps the PATH

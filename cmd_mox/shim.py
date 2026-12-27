@@ -6,7 +6,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses as dc
 import json
-import math
 import os
 import sys
 import time
@@ -30,6 +29,7 @@ if str(_PACKAGE_ROOT) not in sys.path:
 
 from cmd_mox import _path_utils as path_utils, _stdin_capture  # ruff: ignore[module-import-not-at-top-of-file, unsorted-imports] - shim adds the package root before package imports
 from cmd_mox._stdin_system import SYSTEM_STDIN, StdinSystem, system_stdin  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
+from cmd_mox._shim_config import ShimConfig, ShimConfigError  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
 from cmd_mox._shim_failures import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     _ShimEventContext,
     _emit_shim_event,
@@ -40,7 +40,6 @@ from cmd_mox._shim_failures import (  # ruff: ignore[module-import-not-at-top-of
 from cmd_mox.command_runner import PassthroughOptions, run_passthrough  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
 from cmd_mox.environment import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     CMOX_IPC_SOCKET_ENV,
-    CMOX_IPC_TIMEOUT_ENV,
     CMOX_REAL_COMMAND_ENV_PREFIX,
 )
 from cmd_mox.errors import StdinTimeoutError  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
@@ -54,7 +53,6 @@ from cmd_mox.ipc import (  # ruff: ignore[module-import-not-at-top-of-file] - sh
 )
 from cmd_mox.ipc.deadline import remaining  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
 
-CMOX_SHIM_COMMAND_ENV = "CMOX_SHIM_COMMAND"
 _SHIM_STDIN_READ_OPERATION = "ipc.shim.stdin_read"
 _SHIM_PASSTHROUGH_REPORT_OPERATION = "ipc.shim.passthrough_report"
 _SHIM_IPC_REQUEST_OPERATION = "ipc.shim.ipc_request"
@@ -117,50 +115,6 @@ def _normalize_windows_arg(arg: str) -> str:
     while "^^" in arg:
         arg = arg.replace("^^", "^")
     return arg
-
-
-def _resolve_command_name() -> str:
-    """Return the shim command name from the environment or executable path.
-
-    Returns
-    -------
-    str
-        Command name used to identify the invocation.
-    """
-    if from_env := os.environ.get(CMOX_SHIM_COMMAND_ENV):
-        return from_env
-    return Path(sys.argv[0]).name
-
-
-def _parse_positive_finite(raw: str) -> float | None:
-    """Parse *raw* as a strictly positive, finite float.
-
-    Returns
-    -------
-    float or None
-        The parsed value, or ``None`` when *raw* is unparseable, non-positive,
-        or not finite.
-    """
-    try:
-        value = float(raw)
-    except ValueError:
-        return None
-    return value if value > 0 and math.isfinite(value) else None
-
-
-def _validate_environment() -> float:
-    """Validate required environment variables and return the timeout."""
-    if os.environ.get(CMOX_IPC_SOCKET_ENV) is None:
-        print("IPC socket not specified", file=sys.stderr)
-        sys.exit(1)
-
-    timeout_raw = os.environ.get(CMOX_IPC_TIMEOUT_ENV, "5.0")
-    timeout = _parse_positive_finite(timeout_raw)
-    if timeout is None:
-        print("IPC error: invalid CMOX_IPC_TIMEOUT", file=sys.stderr)
-        sys.exit(1)
-
-    return timeout
 
 
 def _capture_budget(timeout: float, deadline: float | None) -> float:
@@ -334,7 +288,11 @@ def _timeout_remaining(timeout: float, deadline: float | None) -> float:
 
 
 def _execute_invocation(
-    invocation: Invocation, timeout: float, *, deadline: float | None = None
+    invocation: Invocation,
+    timeout: float,
+    *,
+    deadline: float | None = None,
+    config: ShimConfig | None = None,
 ) -> Response:
     """Execute an invocation via IPC, handling passthrough if needed.
 
@@ -346,6 +304,8 @@ def _execute_invocation(
         IPC timeout in seconds.
     deadline : float or None, optional
         Shared monotonic deadline for the request and any passthrough report.
+    config : ShimConfig or None, optional
+        Parsed endpoint and override for a standalone shim.
 
     Returns
     -------
@@ -359,11 +319,18 @@ def _execute_invocation(
         invocation.invocation_id,
     )
     try:
-        response = invoke_server(
-            invocation,
-            timeout=_dispatch_timeout(timeout, deadline, failure),
-            deadline=deadline,
-        )
+        request_timeout = _dispatch_timeout(timeout, deadline, failure)
+        if config is None:
+            response = invoke_server(
+                invocation, timeout=request_timeout, deadline=deadline
+            )
+        else:
+            response = invoke_server(
+                invocation,
+                timeout=request_timeout,
+                deadline=deadline,
+                socket_path=config.socket_path,
+            )
     except (
         OSError,
         RuntimeError,
@@ -372,7 +339,14 @@ def _execute_invocation(
         _exit_ipc_error(exc)
 
     if response.passthrough is not None:
-        response = _handle_passthrough(invocation, response, timeout, deadline=deadline)
+        if config is None:
+            response = _handle_passthrough(
+                invocation, response, timeout, deadline=deadline
+            )
+        else:
+            response = _handle_passthrough(
+                invocation, response, timeout, deadline=deadline, config=config
+            )
     return response
 
 
@@ -419,11 +393,22 @@ def main() -> None:
     closes or reaches EOF. :func:`_run_as_script` adds the process-exit
     boundary for the standalone shim.
     """
-    cmd_name = _resolve_command_name()
-    timeout = _validate_environment()
-    deadline = time.monotonic() + timeout
-    invocation = _create_invocation(cmd_name, timeout, deadline=deadline)
-    response = _execute_invocation(invocation, timeout, deadline=deadline)
+    config_started = time.perf_counter()
+    try:
+        config = ShimConfig.from_environ(os.environ, executable=sys.argv[0])
+    except ShimConfigError as exc:
+        _emit_shim_failure(
+            _ShimEventContext("ipc.shim.config", "read_failed", config_started, None),
+            exc,
+        )
+        _exit_ipc_error(exc, operation="config")
+    deadline = config.deadline_from(time.monotonic())
+    invocation = _create_invocation(
+        config.command_name, config.timeout, deadline=deadline
+    )
+    response = _execute_invocation(
+        invocation, config.timeout, deadline=deadline, config=config
+    )
     _write_response(response, correlation_id=invocation.invocation_id)
 
 
@@ -486,12 +471,13 @@ def _dispatch_timeout(
         raise
 
 
-def _handle_passthrough(
+def _handle_passthrough(  # ruff: ignore[too-many-parameters] - direct test callers retain the timeout and deadline alongside parsed configuration
     invocation: Invocation,
     response: Response,
     timeout: float,
     *,
     deadline: float | None = None,
+    config: ShimConfig | None = None,
 ) -> Response:
     """Execute the real command and report its outcome to the server.
 
@@ -505,6 +491,8 @@ def _handle_passthrough(
         IPC timeout in seconds.
     deadline : float or None, optional
         Shared monotonic deadline for the passthrough report.
+    config : ShimConfig or None, optional
+        Parsed endpoint and override for a standalone shim.
 
     Returns
     -------
@@ -532,9 +520,17 @@ def _handle_passthrough(
         time.perf_counter(),
         invocation.invocation_id,
     )
-    result_response = _run_real_command(
-        invocation, directive, cuprum_available=import_outcome.available
-    )
+    if config is None:
+        result_response = _run_real_command(
+            invocation, directive, cuprum_available=import_outcome.available
+        )
+    else:
+        result_response = _run_real_command(
+            invocation,
+            directive,
+            cuprum_available=import_outcome.available,
+            config=config,
+        )
     passthrough_result = PassthroughResult(
         invocation_id=directive.invocation_id,
         stdout=result_response.stdout,
@@ -542,10 +538,16 @@ def _handle_passthrough(
         exit_code=result_response.exit_code,
     )
     try:
+        report_timeout = _dispatch_timeout(timeout, deadline, failure)
+        if config is None:
+            return report_passthrough_result(
+                passthrough_result, timeout=report_timeout, deadline=deadline
+            )
         return report_passthrough_result(
             passthrough_result,
-            timeout=_dispatch_timeout(timeout, deadline, failure),
+            timeout=report_timeout,
             deadline=deadline,
+            socket_path=config.socket_path,
         )
     except (OSError, RuntimeError, json.JSONDecodeError) as exc:
         for stream_name, text in (
@@ -567,11 +569,16 @@ def _run_real_command(
     directive: PassthroughRequest,
     *,
     cuprum_available: bool = True,
+    config: ShimConfig | None = None,
 ) -> Response:
-    """Pass the shim's process environment to the real-command runner."""
-    socket_path = os.environ.get(CMOX_IPC_SOCKET_ENV)
+    """Pass the shim's bound endpoint and override to the runner."""
+    socket_path = config.socket_path if config else os.environ.get(CMOX_IPC_SOCKET_ENV)
     shim_dir = Path(socket_path).parent if socket_path else None
-    override = os.environ.get(f"{CMOX_REAL_COMMAND_ENV_PREFIX}{invocation.command}")
+    override = (
+        config.real_command_override
+        if config
+        else os.environ.get(f"{CMOX_REAL_COMMAND_ENV_PREFIX}{invocation.command}")
+    )
     return run_passthrough(
         invocation,
         directive,

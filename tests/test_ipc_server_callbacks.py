@@ -775,3 +775,17 @@ def test_callback_server_rejects_an_unrepresentable_accept_timeout(
             passthrough_handler,
             accept_timeout=MAX_ACCEPT_TIMEOUT * 2,
         )
+
+
+def test_explicit_socket_path_survives_environment_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The IPC client uses the endpoint captured by the launching shim."""
+    socket_path = tmp_path / "explicit.sock"
+    invocation = Invocation(command="tool", args=[], stdin="", env={})
+
+    with IPCServer(socket_path):
+        monkeypatch.delenv(CMOX_IPC_SOCKET_ENV, raising=False)
+        response = invoke_server(invocation, timeout=1.0, socket_path=socket_path)
+
+    assert response.stdout == "tool", "the captured endpoint was ignored"
