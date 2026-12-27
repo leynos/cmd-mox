@@ -19,7 +19,6 @@ from ._platform_support import (
     unsupported_reason,
 )
 from .comparators import Any, Contains, IsA, Predicate, Regex, StartsWith
-from .controller import CmdMox
 from .environment import EnvironmentManager, temporary_env
 from .errors import (
     CmdMoxError,
@@ -30,16 +29,18 @@ from .errors import (
     UnfulfilledExpectationError,
     VerificationError,
 )
-from .expectations import Expectation
 from .ipc import Invocation, IPCServer, NamedPipeServer, Response
 from .shimgen import SHIM_PATH, create_shim_symlinks, create_shims
-from .test_doubles import CommandDouble
 
 sys.modules[f"{__name__}.platform"] = platform  # ruff: ignore[non-empty-init-module] - compatibility import without a platform.py file that shadows the standard library
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from types import ModuleType as _ModuleType
+
+    from .controller import CmdMox
+    from .expectations import Expectation
+    from .test_doubles import CommandDouble
 else:  # pragma: no cover - typing fallback only
     _ModuleType = type(importlib)
 
@@ -65,8 +66,8 @@ def __getattr__(name: str) -> _ModuleType | cabc.Callable[..., object]:
     Returns
     -------
     types.ModuleType or collections.abc.Callable[..., object]
-        Imported submodule, or the ``cmd_mox`` pytest fixture callable when
-        ``name`` is ``"cmd_mox_fixture"``.
+        Imported submodule, controller class, double, expectation, or the pytest
+        fixture when ``name`` is ``"cmd_mox_fixture"``.
 
     Raises
     ------
@@ -76,6 +77,17 @@ def __getattr__(name: str) -> _ModuleType | cabc.Callable[..., object]:
         If importing a requested submodule fails because a dependency other
         than the requested module is unavailable.
     """
+    # A one-shot shim only needs the IPC client. Importing the controller
+    # here would also pull in dispatch, recording and verification.
+    if name in {"CmdMox", "CommandDouble", "Expectation"}:
+        from .controller import CmdMox
+        from .expectations import Expectation
+        from .test_doubles import CommandDouble
+
+        globals().update(
+            CmdMox=CmdMox, CommandDouble=CommandDouble, Expectation=Expectation
+        )
+        return globals()[name]
     if name == "cmd_mox_fixture":
         fixture = load_cmd_mox_fixture()
         globals()[name] = fixture
