@@ -64,7 +64,9 @@ def test_exit_cmd_mox_cleanup_error_handling(
     with pytest.raises(pytest.fail.Exception) as excinfo:
         manager.exit(body_failed=True)
 
-    expected = f"cmd_mox fixture cleanup failed for {node.nodeid}: OSError: exit boom"
+    expected = (
+        f"cmd_mox teardown failure for {node.nodeid}: cleanup: OSError: exit boom"
+    )
     assert str(excinfo.value) == expected, "cleanup message must be exact"
     assert_teardown_sections(
         node, ("teardown", "cmd_mox cleanup", "OSError: exit boom")
@@ -84,7 +86,10 @@ def test_exit_cmd_mox_fails_on_verify_error_when_body_passes(
     with pytest.raises(pytest.fail.Exception) as excinfo:
         manager.exit(body_failed=False)
 
-    expected = f"cmd_mox verification for {node.nodeid} RuntimeError: verify boom"
+    expected = (
+        f"cmd_mox teardown failure for {node.nodeid}: "
+        "verification: RuntimeError: verify boom"
+    )
     assert str(excinfo.value) == expected, "verification message must be exact"
     assert_teardown_sections(
         node, ("teardown", "cmd_mox verification", "RuntimeError: verify boom")
@@ -111,8 +116,8 @@ def test_both_teardown_errors_report_in_order(
 
     expected = (
         f"cmd_mox teardown failure for {node.nodeid}: "
-        "verification RuntimeError: verify boom; "
-        f"cleanup for {node.nodeid} OSError: exit boom"
+        "verification: RuntimeError: verify boom; "
+        "cleanup: OSError: exit boom"
     )
     assert str(excinfo.value) == expected, "the combined message must be exact"
     assert_teardown_sections(
@@ -190,7 +195,10 @@ def test_stashed_false_is_consumed_and_does_not_suppress_verification(
     with pytest.raises(pytest.fail.Exception) as excinfo:
         manager.exit(body_failed=False)
 
-    expected = f"cmd_mox verification for {node.nodeid} RuntimeError: verify boom"
+    expected = (
+        f"cmd_mox teardown failure for {node.nodeid}: "
+        "verification: RuntimeError: verify boom"
+    )
     assert str(excinfo.value) == expected, "a stashed False must not suppress"
     assert STASH_CALL_FAILED not in node.stash, "the stash entry must be consumed"
 
@@ -209,7 +217,10 @@ def test_missing_report_section_hook_still_fails_the_test(
     with pytest.raises(pytest.fail.Exception) as excinfo:
         manager.exit(body_failed=False)
 
-    expected = f"cmd_mox verification for {node.nodeid} RuntimeError: verify boom"
+    expected = (
+        f"cmd_mox teardown failure for {node.nodeid}: "
+        "verification: RuntimeError: verify boom"
+    )
     assert str(excinfo.value) == expected, "the teardown failure must be exact"
     assert not node.sections, "no sections can be recorded without the hook"
 
@@ -229,7 +240,10 @@ def test_node_without_report_section_attribute_still_fails_the_test(
     with pytest.raises(pytest.fail.Exception) as excinfo:
         manager.exit(body_failed=False)
 
-    expected = f"cmd_mox verification for {node.nodeid} RuntimeError: verify boom"
+    expected = (
+        f"cmd_mox teardown failure for {node.nodeid}: "
+        "verification: RuntimeError: verify boom"
+    )
     assert str(excinfo.value) == expected, "the teardown failure must be exact"
 
 
@@ -265,7 +279,7 @@ def test_missing_nodeid_uses_the_placeholder(
         manager.exit(body_failed=False)
 
     assert str(excinfo.value) == (
-        "cmd_mox fixture cleanup failed for <cmd_mox item>: OSError: exit boom"
+        "cmd_mox teardown failure for <cmd_mox item>: cleanup: OSError: exit boom"
     ), "the placeholder node identifier must appear in the message"
 
 
