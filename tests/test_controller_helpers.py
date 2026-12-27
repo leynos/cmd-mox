@@ -113,3 +113,18 @@ def test_helpers_raise_on_mismatch() -> None:
             verify_journal_entry_details(mox, expectation)
     with pytest.raises(AssertionError, match="does not contain expected entry"):
         _find_matching_journal_entry(mox, JournalEntryExpectation(cmd="bar"))
+
+
+def test_bdd_launch_bounds_wait_and_supplies_eof() -> None:
+    """A command without input must never block on inherited stdin."""
+    import subprocess
+    from unittest import mock
+
+    from tests.helpers.controller import RUN_TIMEOUT_SECONDS
+    from tests.steps.command_execution import run_command
+
+    with mock.patch.object(subprocess, "run") as launch:
+        run_command(CmdMox(), "probe")
+    options = launch.call_args.kwargs
+    assert options.get("timeout") == RUN_TIMEOUT_SECONDS, "missing child deadline"
+    assert options.get("stdin") == subprocess.DEVNULL, "inherited stdin can block"

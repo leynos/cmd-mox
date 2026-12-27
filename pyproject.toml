@@ -391,6 +391,7 @@ also_copy = [
     ".github/",
     "scripts/",
     "features/",
+    "examples/",
     "docs/",
 ]
 

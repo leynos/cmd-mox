@@ -12,8 +12,9 @@ from pytest_bdd import given, parsers, then, when
 from cmd_mox.errors import UnexpectedCommandError
 from cmd_mox.ipc import Invocation
 from cmd_mox.record.fixture import RecordedInvocation
+from examples._utils import resolve_command
+from tests.helpers.controller import run_command_process
 from tests.helpers.fixtures import write_minimal_replay_fixture, write_replay_fixture
-from tests.steps.command_execution import _resolve_command, _run
 
 if typ.TYPE_CHECKING:
     import subprocess
@@ -127,8 +128,8 @@ def run_command_allowing_failure(
     subprocess.CompletedProcess[str]
         The completed command process and its captured output.
     """
-    argv = [_resolve_command(cmd), *shlex.split(args)]
-    return _run(argv, check=False)
+    argv = [resolve_command(cmd), *shlex.split(args)]
+    return run_command_process(argv, check=False)
 
 
 @given("a corrupt git replay fixture exists", target_fixture="corrupt_git_fixture_path")

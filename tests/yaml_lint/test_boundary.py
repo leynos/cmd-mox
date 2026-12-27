@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import stat
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from tests.helpers.release_workflow import write_executable
 
 from .support import REPO_ROOT
 
@@ -95,11 +96,10 @@ def fake_tool(path: Path, exit_code: int) -> Path:
     Path
         ``path``, made executable.
     """
-    path.write_text(
+    write_executable(
+        path,
         f'#!/bin/sh\nprintf "%s\\n" "$@" > "{path}.log"\nexit {exit_code}\n',
-        encoding="utf-8",
     )
-    path.chmod(path.stat().st_mode | stat.S_IEXEC)
     return path
 
 
@@ -221,8 +221,7 @@ def test_yamllint_does_not_run_after_partial_git_output(
     bindir = tmp_path / "bin"
     bindir.mkdir()
     git = bindir / "git"
-    git.write_text("#!/bin/sh\nprintf 'a.yml\\0'\nexit 1\n", encoding="utf-8")
-    git.chmod(git.stat().st_mode | stat.S_IEXEC)
+    write_executable(git, "#!/bin/sh\nprintf 'a.yml\\0'\nexit 1\n")
     monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
     tool = fake_tool(tmp_path / "yamllint", 0)
     result = run_make("yamllint", repo, YAMLLINT=str(tool))
