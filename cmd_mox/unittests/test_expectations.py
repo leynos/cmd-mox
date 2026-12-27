@@ -657,7 +657,7 @@ class TestStdinMatching:
         exp = Expectation("cmd").with_stdin("hello")
         inv = Invocation(command="cmd", args=[], stdin="hello", env={})
         assert exp.matches(inv) is True
-        assert exp.explain_mismatch(inv) == "args, stdin, or env mismatch"
+        assert exp.explain_mismatch(inv) is None
 
     def test_literal_string_stdin_mismatch(self) -> None:
         """A literal string stdin does not match a different value."""
@@ -700,18 +700,6 @@ class TestStdinMatching:
         exp = Expectation("cmd")
         inv = Invocation(command="cmd", args=[], stdin="anything", env={})
         assert exp.matches(inv) is True
-
-
-def test_validate_matchers_returns_false_when_missing() -> None:
-    """_validate_matchers fails safely when matchers list is absent."""
-    expectation = Expectation("cmd")
-    assert not expectation._validate_matchers(["arg"])
-
-
-def test_validate_matchers_rejects_length_mismatch() -> None:
-    """_validate_matchers enforces one-to-one matcher/argument counts."""
-    expectation = Expectation("cmd").with_matching_args(lambda _: True)
-    assert not expectation._validate_matchers(["one", "two"])
 
 
 @pytest.mark.parametrize("count_method", ["times", "times_called"])

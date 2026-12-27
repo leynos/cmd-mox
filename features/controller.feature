@@ -459,15 +459,6 @@ Feature: CmdMox basic functionality
     When I verify the controller expecting an UnexpectedCommandError
     Then the verification error message should contain "expected 6 args but got 2"
 
-  Scenario: comparator matchers missing results in mismatch
-    Given a CmdMox controller
-    And the command "flexmissing" is mocked to return "ok" with comparator args
-    And the matcher list for "flexmissing" disappears during matching
-    When I replay the controller
-    And I run the command "flexmissing" with arguments "anything 123 foo7 barbar bazooka HELLO"
-    When I verify the controller expecting an UnexpectedCommandError
-    Then the verification error message should contain "args, stdin, or env mismatch"
-
   Scenario: journal captures invocation details
     Given a CmdMox controller
     And the command "rec" is stubbed to return "ok"

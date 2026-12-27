@@ -13,9 +13,6 @@ from ._matching import (
     MismatchContext as _MismatchContext,
 )
 from ._matching import (
-    matcher_accepts as _matcher_accepts,
-)
-from ._matching import (
     matcher_mismatch as _matcher_mismatch,
 )
 from ._matching import (
@@ -317,69 +314,48 @@ class Expectation:
         return self
 
     def matches(self, invocation: Invocation) -> bool:
-        """Return ``True`` if *invocation* satisfies this expectation.
+        """Return whether *invocation* satisfies this expectation.
 
         Returns
         -------
         bool
             Whether command, arguments, stdin, and environment all match.
         """
-        return (
-            self._matches_command(invocation)
-            and self._matches_args(invocation)
-            and self._matches_stdin(invocation)
-            and self._matches_env(invocation)
-        )
+        return self.mismatch(invocation) is None
 
-    def _matches_command(self, invocation: Invocation) -> bool:
-        """Return ``True`` if the command name matches.
+    def mismatch(
+        self,
+        invocation: Invocation,
+        *,
+        mask_sources: cabc.Sequence[cabc.Sequence[str]] | None = None,
+    ) -> str | None:
+        """Return the first mismatch, with sensitive arguments redacted.
 
-        Returns
-        -------
-        bool
-            ``True`` when the invoked command equals the expected name.
-        """
-        return invocation.command == self.name
-
-    def _matches_args(self, invocation: Invocation) -> bool:
-        """Validate positional arguments.
+        Parameters
+        ----------
+        invocation : Invocation
+            Call to compare with this expectation.
+        mask_sources : collections.abc.Sequence[collections.abc.Sequence[str]], optional
+            Sibling argument rows whose sensitive positions must be masked.
 
         Returns
         -------
-        bool
-            ``True`` when the invocation satisfies the literal ``args`` and any
-            ``match_args`` validators.
+        str or None
+            The first mismatch reason, or ``None`` when the call matches.
         """
-        if self.args is not None and invocation.args != self.args:
-            return False
-        if self.match_args is not None:
-            return self._validate_matchers(invocation.args)
-        return True
-
-    def _validate_matchers(self, args: list[str]) -> bool:
-        """Return ``True`` if ``args`` satisfy ``match_args`` validators.
-
-        Returns
-        -------
-        bool
-            ``True`` when arity matches and every validator accepts its
-            argument without raising.
-        """
-        matchers = self.match_args
-        if matchers is None:
-            # Defensive fallback: callers ensure ``match_args`` is set before
-            # invoking this helper, but default to ``False`` rather than
-            # raising so verification produces a clean mismatch message.
-            return False
-        if len(args) != len(matchers):
-            return False
-        for arg, matcher in zip(args, matchers, strict=True):
-            try:
-                if not _matcher_accepts(matcher, arg):
-                    return False
-            except Exception:  # ruff: ignore[catch-exception-or-base-exception] - this boundary intentionally converts arbitrary callback failures
-                return False
-        return True
+        reason = self._explain_command_mismatch(invocation)
+        if reason is not None:
+            return reason
+        reason = self._literal_args_mismatch(invocation, mask_sources)
+        if reason is not None:
+            return reason
+        reason = self._explain_match_args_mismatch(invocation, mask_sources)
+        if reason is not None:
+            return reason
+        reason = self._explain_stdin_mismatch(invocation)
+        if reason is not None:
+            return reason
+        return self._explain_env_mismatch(invocation)
 
     def definite_mismatch_reason(self, invocation: Invocation) -> str | None:
         """Return a reason when *invocation* definitely cannot match.
@@ -440,40 +416,30 @@ class Expectation:
         literals = [item if isinstance(item, str) else "" for item in expected]
         return _mask_sensitive_positions(safe, literals, command=self.name)
 
+    # Keep the established public diagnostic name while sharing the one
+    # mismatch implementation with `matches` and the verifiers.
+    # pylint: disable-next=trivial-attribute-wrapper
     def explain_mismatch(
         self,
         invocation: Invocation,
         *,
         mask_sources: cabc.Sequence[cabc.Sequence[str]] | None = None,
-    ) -> str:
-        """Return a reason why ``invocation`` failed to match.
+    ) -> str | None:
+        """Return the first mismatch reason, retaining the established API name.
 
         Parameters
         ----------
         invocation : Invocation
-            Call that failed to match.
+            Call to compare with this expectation.
         mask_sources : collections.abc.Sequence[collections.abc.Sequence[str]], optional
-            Sibling argument rows whose sensitive positions must be masked in
-            the reason, such as the other ordered calls and expectations.
+            Sibling argument rows whose sensitive positions must be masked.
 
         Returns
         -------
-        str
-            A human-readable explanation of the first mismatch found.
+        str or None
+            The first mismatch reason, or ``None`` when the call matches.
         """
-        reason = self._explain_command_mismatch(invocation)
-        if reason:
-            return reason
-        reason = self._literal_args_mismatch(invocation, mask_sources)
-        if reason:
-            return reason
-        reason = self._explain_match_args_mismatch(invocation, mask_sources)
-        if reason:
-            return reason
-        reason = self._explain_stdin_mismatch(invocation)
-        if reason:
-            return reason
-        return self._explain_env_mismatch(invocation) or "args, stdin, or env mismatch"
+        return self.mismatch(invocation, mask_sources=mask_sources)
 
     def _explain_command_mismatch(self, invocation: Invocation) -> str | None:
         """Return a message if the command name differs.
@@ -483,7 +449,7 @@ class Expectation:
         str or None
             The mismatch description, or ``None`` when the names agree.
         """
-        if self._matches_command(invocation):
+        if invocation.command == self.name:
             return None
         return f"command {invocation.command!r} != {self.name!r}"
 
@@ -599,33 +565,3 @@ class Expectation:
                 act = mask_env_value(key, actual)
                 return f"env[{key!r}]={act!r} != {exp!r}"
         return None
-
-    def _matches_stdin(self, invocation: Invocation) -> bool:
-        """Check stdin data or predicate.
-
-        Returns
-        -------
-        bool
-            ``True`` when stdin is unconstrained, equals the expected literal,
-            or is accepted by the configured predicate.
-        """
-        if self.stdin is None:
-            return True
-        if isinstance(self.stdin, str):
-            return invocation.stdin == self.stdin
-        if callable(self.stdin):
-            try:
-                return bool(self.stdin(invocation.stdin))
-            except Exception:  # ruff: ignore[catch-exception-or-base-exception] - this boundary intentionally converts arbitrary callback failures
-                return False
-        return False
-
-    def _matches_env(self, invocation: Invocation) -> bool:
-        """Verify required environment variables.
-
-        Returns
-        -------
-        bool
-            ``True`` when every expected environment variable matches.
-        """
-        return all(invocation.env.get(key) == value for key, value in self.env.items())

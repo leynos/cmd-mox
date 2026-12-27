@@ -332,7 +332,9 @@ def test_expectation_mixed_matchers_report_first_failing_position(
         "matching must agree with per-position acceptance"
     )
     if first_failure is not None:
-        assert exp.explain_mismatch(inv).startswith(f"arg[{first_failure}]"), (
+        reason = exp.explain_mismatch(inv)
+        assert reason is not None, "a rejected matcher must have a reason"
+        assert reason.startswith(f"arg[{first_failure}]"), (
             "the first failing position should be reported"
         )
 

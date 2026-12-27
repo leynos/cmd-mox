@@ -113,8 +113,9 @@ class UnexpectedCommandVerifier:
     ) -> None:
         """Check that an invocation matches its expectation and mock limits."""
         exp = dbl.expectation
-        if not exp.matches(inv):
-            self._raise_expectation_mismatch_error(exp, inv)
+        reason = exp.mismatch(inv)
+        if reason is not None:
+            self._raise_expectation_mismatch_error(exp, inv, reason)
             return
 
         if dbl.kind is DoubleKind.MOCK:
@@ -157,9 +158,9 @@ class UnexpectedCommandVerifier:
     def _raise_expectation_mismatch_error(
         exp: Expectation,
         inv: Invocation,
+        reason: str,
     ) -> None:
         """Raise for an invocation that does not match its expectation."""
-        reason = exp.explain_mismatch(inv)
         msg = _format_sections(
             "Unexpected command invocation.",
             [
@@ -177,18 +178,11 @@ class UnexpectedCommandVerifier:
         observed: int,
     ) -> None:
         """Raise for a mock invoked more times than its expected count."""
-        msg = _format_sections(
+        msg = _count_error(
             "Unexpected additional invocation.",
-            [
-                (
-                    "Expected",
-                    _describe_expectation(
-                        exp, include_count=True, actual_calls=[inv.args]
-                    ),
-                ),
-                ("Observed calls", str(observed)),
-                ("Last call", _describe_actual_call(exp, inv)),
-            ],
+            exp,
+            [inv],
+            details=(str(observed), ("Last call", _describe_actual_call(exp, inv))),
         )
         raise UnexpectedCommandError(msg)
 
@@ -241,8 +235,10 @@ class OrderVerifier:
         if not ordered_seq:
             return
 
-        relevant_invocations = self._get_relevant_invocations(journal, ordered_seq)
-        self._validate_expectations_order(ordered_seq, relevant_invocations)
+        relevant_invocations, reasons = self._get_relevant_invocations(
+            list(journal), ordered_seq
+        )
+        self._validate_expectations_order(ordered_seq, relevant_invocations, reasons)
 
     @staticmethod
     def _build_ordered_sequence(
@@ -263,21 +259,41 @@ class OrderVerifier:
             ordered_seq.extend([exp] * exp.count)
         return ordered_seq
 
-    @staticmethod
     def _get_relevant_invocations(
-        journal: cabc.Iterable[Invocation],
+        self,
+        journal: list[Invocation],
         ordered_seq: list[Expectation],
-    ) -> list[Invocation]:
-        # Ignore invocations that do not satisfy any ordered expectation so
-        # unordered calls of the same command name do not trigger spurious
-        # ordering failures.
-        """Return invocations that satisfy at least one ordered expectation."""
-        return [inv for inv in journal if any(exp.matches(inv) for exp in ordered_seq)]
+    ) -> tuple[list[Invocation], dict[tuple[int, int], str | None]]:
+        """Find ordered calls and retain their first mismatch reasons."""
+        relevant: list[Invocation] = []
+        reasons: dict[tuple[int, int], str | None] = {}
+        mask_sources = {
+            id(exp): self._mask_sources(exp, ordered_seq, journal)
+            for exp in ordered_seq
+        }
+        for inv in journal:
+            current_reasons: dict[int, str | None] = {}
+            for exp in ordered_seq:
+                exp_id = id(exp)
+                if exp_id not in current_reasons:
+                    current_reasons[exp_id] = exp.mismatch(
+                        inv, mask_sources=mask_sources[exp_id]
+                    )
+                if current_reasons[exp_id] is None:
+                    position = len(relevant)
+                    relevant.append(inv)
+                    reasons.update({
+                        (candidate_id, position): candidate_reason
+                        for candidate_id, candidate_reason in current_reasons.items()
+                    })
+                    break
+        return relevant, reasons
 
     def _validate_expectations_order(
         self,
         ordered_seq: list[Expectation],
         relevant_invocations: list[Invocation],
+        reasons: dict[tuple[int, int], str | None],
     ) -> None:
         """Check the relevant journal against the expanded ordered sequence."""
         # Journal position need not align with the expectation at that index,
@@ -307,7 +323,7 @@ class OrderVerifier:
             expected_descriptions,
             actual_descriptions,
         )
-        self._check_order_violations(ordered_seq, relevant_invocations)
+        self._check_order_violations(ordered_seq, relevant_invocations, reasons)
         self._check_extra_invocations(
             ordered_seq,
             relevant_invocations,
@@ -343,19 +359,29 @@ class OrderVerifier:
         self,
         ordered_seq: list[Expectation],
         relevant_invocations: list[Invocation],
+        reasons: dict[tuple[int, int], str | None],
     ) -> None:
         """Raise on the first invocation that breaks the expected order."""
         for index, (exp, actual_inv) in enumerate(
             zip(ordered_seq, relevant_invocations, strict=False)
         ):
-            if exp.matches(actual_inv):
+            key = (id(exp), index)
+            if key not in reasons:
+                reasons[key] = exp.mismatch(
+                    actual_inv,
+                    mask_sources=self._mask_sources(
+                        exp, ordered_seq, relevant_invocations
+                    ),
+                )
+            reason = reasons[key]
+            if reason is None:
                 continue
 
             self._raise_mismatch_error(
                 index,
                 exp,
                 actual_inv,
-                self._mask_sources(exp, ordered_seq, relevant_invocations),
+                reason,
             )
             return
 
@@ -413,15 +439,14 @@ class OrderVerifier:
         index: int,
         exp: Expectation,
         actual_inv: Invocation,
-        mask_calls: cabc.Sequence[cabc.Sequence[str]],
+        reason: str,
     ) -> None:
         """Raise a detailed error for the first out-of-order invocation."""
-        reason = exp.explain_mismatch(actual_inv, mask_sources=mask_calls)
         mismatch = "\n".join([
             f"position {index + 1}",
             "expected:\n"
             + indent(
-                _describe_expectation(exp, actual_calls=mask_calls),
+                self._current_expected_descriptions[index],
                 "  ",
             ),
             "actual:\n"
@@ -518,42 +543,26 @@ def _order_diagnostic(
     )
 
 
-def _count_sections(exp: Expectation, calls: list[Invocation]) -> list[tuple[str, str]]:
-    """Return the expected and observed-count sections for *exp*.
-
-    Any recorded call shows which expected positions the command treats as
-    credentials, so the expected rendering is masked against all of them.
-
-    Returns
-    -------
-    list[tuple[str, str]]
-        Labelled sections shared by both count diagnostics.
-    """
-    return [
+def _count_error(
+    title: str,
+    exp: Expectation,
+    calls: list[Invocation],
+    *,
+    details: tuple[str, tuple[str, str]],
+) -> str:
+    """Build the shared count diagnostic for mock and count verifiers."""
+    observed, tail = details
+    sections = [
         (
             "Expected",
             _describe_expectation(
                 exp, include_count=True, actual_calls=[call.args for call in calls]
             ),
         ),
-        ("Observed calls", f"{len(calls)} (expected {exp.count})"),
+        ("Observed calls", observed),
+        tail,
     ]
-
-
-def _count_diagnostic(
-    title: str,
-    exp: Expectation,
-    calls: list[Invocation],
-    tail: tuple[str, str],
-) -> str:
-    """Return a count diagnostic ending with *tail*.
-
-    Returns
-    -------
-    str
-        Message with the shared count sections and the caller's final section.
-    """
-    return _format_sections(title, [*_count_sections(exp, calls), tail])
+    return _format_sections(title, sections)
 
 
 class CountVerifier:
@@ -586,34 +595,40 @@ class CountVerifier:
             include_stdin = exp.stdin is not None
             if len(calls) < exp.count:
                 raise UnfulfilledExpectationError(
-                    _count_diagnostic(
+                    _count_error(
                         "Unfulfilled expectation.",
                         exp,
                         calls,
-                        (
-                            "Recorded invocations",
-                            _describe_invocations(
-                                calls,
-                                focus_env=focus_env,
-                                include_stdin=include_stdin,
-                                safe_args=_masked_call_arguments(calls, [exp]),
+                        details=(
+                            f"{len(calls)} (expected {exp.count})",
+                            (
+                                "Recorded invocations",
+                                _describe_invocations(
+                                    calls,
+                                    focus_env=focus_env,
+                                    include_stdin=include_stdin,
+                                    safe_args=_masked_call_arguments(calls, [exp]),
+                                ),
                             ),
                         ),
                     )
                 )
             if len(calls) > exp.count:
                 raise UnexpectedCommandError(
-                    _count_diagnostic(
+                    _count_error(
                         "Unexpected additional invocation.",
                         exp,
                         calls,
-                        (
-                            "Last call",
-                            _describe_invocation(
-                                calls[-1],
-                                focus_env=focus_env,
-                                include_stdin=include_stdin,
-                                safe_args=_masked_call_arguments(calls, [exp])[-1],
+                        details=(
+                            f"{len(calls)} (expected {exp.count})",
+                            (
+                                "Last call",
+                                _describe_invocation(
+                                    calls[-1],
+                                    focus_env=focus_env,
+                                    include_stdin=include_stdin,
+                                    safe_args=_masked_call_arguments(calls, [exp])[-1],
+                                ),
                             ),
                         ),
                     )

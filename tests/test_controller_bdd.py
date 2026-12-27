@@ -382,15 +382,6 @@ def test_comparator_argument_count_mismatch() -> None:
 
 
 @scenario(
-    str(FEATURES_DIR / "controller.feature"),
-    "comparator matchers missing results in mismatch",
-)
-def test_comparator_matchers_missing_results_in_mismatch() -> None:
-    """Missing matcher lists cause verification to fail gracefully."""
-    pass
-
-
-@scenario(
     str(FEATURES_DIR / "controller.feature"), "journal captures invocation details"
 )
 def test_journal_captures_invocation_details() -> None:
