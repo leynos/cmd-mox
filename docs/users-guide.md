@@ -459,9 +459,12 @@ Two details are easy to trip over:
 
 - The handler runs in the test process, on an IPC worker thread, not in the
   shim's process. A relative path in `invocation.args` is relative to the
-  command's working directory, which `Invocation` does not carry; opening it in
-  the handler resolves it against the test process's directory instead. Pass
-  absolute paths, or give the handler the working directory some other way.
+  command's working directory. Check `invocation.cwd` or assert
+  `mox.journal[0].cwd == str(expected_directory.resolve())`. Opening a relative
+  path directly in the handler uses the test process's directory. Older
+  invocations can have `cwd=None`. Recorded fixtures retain the absolute path
+  for inspection. Scrub it before sharing if it reveals private information.
+  Replay ignores the recorded directory when matching calls.
 - An exception raised in a handler becomes a failed command (exit status `1`,
   with the message on stderr), not a pytest error. To fail the test on an
   unexpected call, record it and assert afterwards, as the next example does.

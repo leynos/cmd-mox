@@ -1784,6 +1784,11 @@ implementation leverages the IPC architecture in a unique way:
    `Response` back to the shim so the calling process observes the real
    behaviour.
 
+The shim reports its absolute working directory as an optional `cwd` string.
+The controller carries it through passthrough completion and fixture recording.
+Older payloads and recordings omit the field. Matching ignores it so a fixture
+can move between machines and the journal always describes the live call.
+
 The core message types and their relationships are illustrated below:
 
 ```mermaid
@@ -1797,6 +1802,7 @@ erDiagram
         string stderr
         int exit_code
         string invocation_id
+        string cwd
     }
     PassthroughRequest {
         string invocation_id

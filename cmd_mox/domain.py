@@ -218,6 +218,8 @@ class Invocation:
         Optional identifier used for client/server observability correlation
         and to match passthrough results. It is not returned in an ordinary
         ``Response``.
+    cwd : str or None
+        Absolute working directory reported by the shim, if available.
     """
 
     command: str
@@ -228,6 +230,7 @@ class Invocation:
     stderr: str = ""
     exit_code: int = 0
     invocation_id: str | None = None
+    cwd: str | None = None
 
     def apply(self, resp: Response) -> None:
         """Copy stdout, stderr, and exit status from *resp* in place."""

@@ -161,6 +161,7 @@ _INVOCATION_OPTIONAL: typ.Final[frozenset[str]] = frozenset({
     "stderr",
     "exit_code",
     "invocation_id",
+    "cwd",
 })
 _PASSTHROUGH_RESULT_FIELDS: typ.Final[frozenset[str]] = frozenset({
     "invocation_id",
@@ -212,6 +213,8 @@ def invocation_to_payload(invocation: Invocation) -> dict[str, typ.Any]:
         "stderr": invocation.stderr,
         "exit_code": invocation.exit_code,
     }
+    if invocation.cwd is not None:
+        payload["cwd"] = invocation.cwd
     if invocation.invocation_id is not None:
         payload["invocation_id"] = invocation.invocation_id
     return payload
@@ -308,6 +311,7 @@ def decode_invocation(payload: object) -> Invocation:
         stdout=_require_str(data.get("stdout", ""), "stdout"),
         stderr=_require_str(data.get("stderr", ""), "stderr"),
         exit_code=_require_int(data.get("exit_code", 0), "exit_code"),
+        cwd=_require_optional_str(data.get("cwd"), "cwd"),
         invocation_id=_require_optional_str(data.get("invocation_id"), "invocation_id"),
     )
 

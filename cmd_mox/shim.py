@@ -349,6 +349,7 @@ def _create_invocation(
         stdin=stdin_data,
         env=env,
         invocation_id=invocation_id,
+        cwd=str(Path.cwd()),
     )
 
 
