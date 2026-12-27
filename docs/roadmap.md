@@ -193,7 +193,7 @@ layers.
 - [ ] 9.1.1. Reach full test coverage across core components, especially IPC and
   environment manipulation.
 - [x] 9.1.2. Add explicit pytest-xdist compatibility tests.
-  - `cmd_mox/unittests/test_pytest_plugin.py` test
+  - `tests/test_pytest_plugin.py` test
     `test_parallel_workers_use_isolated_directories` and the
     `parallel tests use isolated shim directories and sockets` scenario in
     `features/pytest_plugin.feature` both pass without a skip.

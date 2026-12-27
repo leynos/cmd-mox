@@ -20,6 +20,7 @@ import pytest
 import cmd_mox as cmd_mox_package
 from cmd_mox.controller import Phase
 from cmd_mox.unittests import pytest_plugin_module_utils as plugin_utils
+from cmd_mox.unittests.conftest import run_subprocess
 from cmd_mox.unittests.pytest_plugin_module_utils import LifecyclePhase
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
 from tests.helpers.pytest_plugin import (
@@ -37,7 +38,6 @@ pytestmark = pytest.mark.requires_unix_sockets
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
     import collections.abc as cabc
-    import subprocess
 
     from _pytest.pytester import RunResult
 
@@ -91,13 +91,12 @@ _DISABLE_CI_PLUGINS = ("-p", "no:slipcover")
 
 def test_fixture_basic(
     cmd_mox: CmdMox,
-    run: cabc.Callable[..., subprocess.CompletedProcess[str]],
 ) -> None:
     """Fixture yields a CmdMox instance and cleans up."""
     cmd_mox.stub("hello").returns(stdout="hi")
     assert cmd_mox.phase is Phase.REPLAY, "the fixture must replay before yielding"
     cmd_path = _shim_cmd_path(cmd_mox, "hello")
-    result = run([str(cmd_path)])
+    result = run_subprocess([str(cmd_path)])
     assert result.stdout.strip() == "hi", "the shim must return the stubbed output"
 
 
@@ -249,14 +248,16 @@ def _assert_note_probe(teardown_artifact: Path, result: RunResult) -> None:
     """Assert the captured body exception carries the verification note."""
     result.assert_outcomes(failed=1)
     record = read_note_probe(teardown_artifact)
-    assert record.type == "AssertionError"
-    assert NOTE_TEARDOWN_SECTION in record.sections
+    assert record.type == "AssertionError", "body failure must remain primary"
+    assert NOTE_TEARDOWN_SECTION in record.sections, "missing teardown report"
     section_content = record.sections[NOTE_TEARDOWN_SECTION]
     verification_message = section_content.removeprefix("UnfulfilledExpectationError: ")
-    assert record.notes == [f"cmd-mox verification also failed: {verification_message}"]
+    assert record.notes == [
+        f"cmd-mox verification also failed: {verification_message}"
+    ], "verification note lost"
     output = result.stdout.str()
-    assert "UnfulfilledExpectationError" in output
-    assert NOTE_TEARDOWN_SECTION in output
+    assert "UnfulfilledExpectationError" in output, "missing verification error"
+    assert NOTE_TEARDOWN_SECTION in output, "missing teardown section"
 
 
 @pytest.mark.parametrize(
