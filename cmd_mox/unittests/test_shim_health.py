@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import pathlib
+import sys
 import tempfile
+from unittest import mock
 
 import pytest
 from hypothesis import example, given, settings
@@ -33,7 +35,7 @@ def _platform(*, is_windows: bool, launcher_bytes: bytes = b"") -> shimgen.ShimP
 
 def test_ensure_shim_requires_existing_directory(tmp_path: pathlib.Path) -> None:
     """A missing shim directory is rejected before launcher work."""
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(FileNotFoundError, match=r"^Shim directory does not exist"):
         shimgen.ensure_shim(tmp_path / "missing", "git")
 
 
@@ -131,8 +133,9 @@ def test_ensure_shim_rejects_foreign_windows_launcher(
     launcher = tmp_path / "git.cmd"
     launcher.write_bytes(b"foreign")
 
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher") as caught:
         shimgen.ensure_shim(tmp_path, "git")
+    assert str(launcher) in str(caught.value)
 
     assert launcher.read_bytes() == b"foreign"
 
@@ -360,8 +363,10 @@ def test_bulk_creation_replaces_while_ensure_shim_preserves(
     assert created["git"].read_bytes() == shimgen._expected_windows_launcher_bytes()
 
     launcher.write_bytes(b"foreign")
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher") as caught:
         shimgen.ensure_shim(tmp_path, "git")
+    assert str(launcher) in str(caught.value)
+    assert caught.value.__cause__ is None
     assert launcher.read_bytes() == b"foreign"
 
 
@@ -390,9 +395,11 @@ def test_ensure_shim_preserves_a_launcher_created_after_inspection(
 
     monkeypatch.setattr(shimgen, "inspect_shim", racing_inspect)
 
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher") as caught:
         shimgen.ensure_shim(tmp_path, "git")
+    assert str(launcher) in str(caught.value)
 
+    assert isinstance(caught.value.__cause__, FileExistsError)
     assert inspections == 2
     assert launcher.read_bytes() == b"foreign"
 
@@ -457,8 +464,9 @@ def test_ensure_shim_preserves_a_launcher_created_before_publish(
 
     monkeypatch.setattr(os, "link", racing_link)
 
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher") as caught:
         shimgen.ensure_shim(tmp_path, "git")
+    assert str(launcher) in str(caught.value)
 
     assert launcher.read_bytes() == b"foreign"
 
@@ -557,8 +565,9 @@ def test_publish_fallback_preserves_a_concurrent_launcher(
     monkeypatch.setattr(os, "link", unsupported_link)
     monkeypatch.setattr(pathlib.Path, "rename", racing_rename)
 
-    with pytest.raises(FileExistsError, match="not a cmd-mox launcher"):
+    with pytest.raises(FileExistsError, match="not a cmd-mox launcher") as caught:
         shimgen.ensure_shim(tmp_path, "git")
+    assert str(launcher) in str(caught.value)
 
     assert launcher.read_bytes() == b"foreign"
 
@@ -575,3 +584,93 @@ def test_ensure_shim_publishes_a_long_command_name(
     assert launcher.name == f"{name}.cmd"
     assert launcher.read_bytes() == shimgen._expected_windows_launcher_bytes()
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_launcher_bytes_preserve_batch_arguments(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pin the batch prologue, argument forwarding and CRLF delimiters."""
+    monkeypatch.setattr(sys, "executable", "py.exe")
+    monkeypatch.setattr(shimgen, "SHIM_PATH", pathlib.Path("shim.py"))
+    assert shimgen._expected_windows_launcher_bytes() == (
+        b"@echo off\r\n"
+        b":: Delayed expansion is disabled to preserve literal exclamation marks in\r\n"
+        b":: user arguments. Enabling it would consume carets during %* expansion,\r\n"
+        b":: changing the argv seen by Python when shims pass arguments through.\r\n"
+        b"setlocal ENABLEEXTENSIONS DISABLEDELAYEDEXPANSION\r\n"
+        b'set "CMOX_SHIM_COMMAND=%~n0"\r\n'
+        b'"py.exe" "shim.py" %*\r\n'
+    )
+
+
+def test_launcher_retry_diagnostics(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Report the locked file and recovery instructions through the shim logger."""
+    retry = mock.Mock()
+    monkeypatch.setattr(shimgen, "retry_unlink", retry)
+    path = shimgen._create_windows_shim(tmp_path, "git", _platform(is_windows=True))
+    assert retry.call_args.kwargs["logger"] is shimgen.logger
+    error = shimgen._launcher_unlink_error(path, PermissionError("locked"))
+    assert str(error) == (
+        f"Failed to remove existing launcher {path!r}: locked\n"
+        "The file may be in use or locked. Please close any "
+        "processes using it and try again."
+    )
+
+
+def test_launcher_collision_messages(tmp_path: pathlib.Path) -> None:
+    """Identify the entry preventing each platform from creating a launcher."""
+    with pytest.raises(FileExistsError, match="already exists and is not a file"):
+        shimgen._validate_launcher_path(tmp_path)
+    (tmp_path / "git").touch()
+    with pytest.raises(FileExistsError, match="already exists and is not a symlink"):
+        shimgen._create_posix_symlink(tmp_path, "git", _platform(is_windows=False))
+    with pytest.raises(ValueError, match=r"^Duplicate command names detected"):
+        shimgen.validate_command_uniqueness(["Git", "git"], is_windows=True)
+
+
+def test_template_permissions(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Add only execute bits and preserve the original failure on denial."""
+    template = mock.Mock()
+    template.stat.return_value.st_mode = 0o640
+    monkeypatch.setattr(shimgen.os, "access", lambda *_: False)
+    shimgen._ensure_shim_template_ready(template)
+    template.chmod.assert_called_once_with(0o751)
+    template.chmod.side_effect = OSError("denied")
+    with pytest.raises(PermissionError, match="Cannot make shim executable") as caught:
+        shimgen._ensure_shim_template_ready(template)
+    assert caught.value.__cause__ is template.chmod.side_effect
+
+
+def test_deprecation_points_to_caller(tmp_path: pathlib.Path) -> None:
+    """Attribute migration advice to the code invoking the old API."""
+    # Mutation trampolines add frames, so observe the requested stack level.
+    with mock.patch.object(shimgen.warnings, "warn") as warn:
+        shimgen.create_shim_symlinks(tmp_path, [])
+    warn.assert_called_once_with(
+        "create_shim_symlinks is deprecated; use create_shims instead",
+        DeprecationWarning,
+        stacklevel=2,
+    )
+
+
+def test_windows_publish_uses_shim_directory(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage repairs next to their destination for atomic publication."""
+    publish = mock.Mock()
+    monkeypatch.setattr(shimgen, "publish_launcher", publish)
+    shimgen._repair_shim(tmp_path, "git", _platform(is_windows=True))
+    assert publish.call_args.args[0] == tmp_path
+
+
+def test_portable_separators(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reject portable and alternate separators on a simulated host."""
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", False)
+    assert shimgen._current_platform().launcher_bytes == b""
+    monkeypatch.setattr(os, "sep", "\\")
+    monkeypatch.setattr(os, "altsep", ":")
+    for name in ("a/b", "a:b"):
+        with pytest.raises(ValueError, match="separator"):
+            shimgen._validate_no_path_separators(name, "separator")
