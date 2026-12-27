@@ -1441,14 +1441,13 @@ This rigorous management ensures that each test runs in a perfectly isolated
 environment and leaves no artefacts behind, a critical requirement for a
 reliable testing framework.
 
-`CmdMox` enforces this guarantee even when replay aborts unexpectedly. The
-controller treats any failure while starting the IPC server—including
-``KeyboardInterrupt`` and ``SystemExit``—as a signal to immediately invoke the
-environment manager's teardown routine before re-raising the error. Capturing
-``BaseException`` in :meth:`CmdMox.replay` ensures that shim directories,
-socket files, and `PATH` mutations are reversed deterministically so users
-never have to remember to manually call :meth:`CmdMox.__exit__` after an
-interrupt.
+`CmdMox` checks both replay paths before starting the IPC server and reports
+every missing or unusable attribute in one `MissingEnvironmentError`. Late shim
+registration uses the same check. Any failure while starting the server,
+including `KeyboardInterrupt` and `SystemExit`, invokes the shared
+`_teardown()` helper before the error is re-raised. Context exit and
+verification use that helper too, so server shutdown and environment
+restoration follow one sequence without a recursive `__exit__` call.
 
 ### 3.4 The Invocation Journal
 

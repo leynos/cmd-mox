@@ -452,10 +452,9 @@ def test_teardown_error_reports_failure(
     result.assert_outcomes(passed=1, errors=1)
     # pytester inherits an outer xdist worker's temporary-root prefix.
     expected = (
-        "*cmd_mox teardown failure for *"
+        "*cmd_mox fixture cleanup failed for "
         "test_teardown_error_reports_failure.py::test_cleanup_error: "
-        "verification OSError: kaboom; cleanup for "
-        "*test_teardown_error_reports_failure.py::test_cleanup_error OSError: kaboom*"
+        "OSError: kaboom*"
     )
     result.stdout.fnmatch_lines([expected])
 

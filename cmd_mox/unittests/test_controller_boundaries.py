@@ -36,12 +36,12 @@ def test_environment_exception_context() -> None:
     """Forward the original exception triple to the owned environment."""
     environment = mock.MagicMock(spec=EnvironmentManager)
     mox = CmdMox(environment=environment)
-    assert mox._runner._env_mgr is environment, "Runner lost controller environment"
     assert mox._entered is False, "Controller began entered"
     assert mox._fail_fast is False, "Unexpected opt-in to fail-fast mode"
     msg = "body"
     with pytest.raises(RuntimeError, match="body") as failure, mox:
         raise RuntimeError(msg)
+    environment.__enter__.assert_called_once_with()
     environment.__exit__.assert_called_once_with(
         RuntimeError, failure.value, failure.value.__traceback__
     )
@@ -89,31 +89,32 @@ def test_server_callbacks_and_replay_log(
 
 
 def test_uninitialized_server_message() -> None:
-    """Explain why no server can start before setup."""
+    """Explain which replay paths are missing before setup."""
     with pytest.raises(
-        MissingEnvironmentError, match=r"^Environment manager not initialised$"
+        MissingEnvironmentError,
+        match=r"^Replay shim directory is missing; Replay socket path is missing$",
     ):
         CmdMox()._start_ipc_server()
 
 
 def test_verification_finalizers() -> None:
-    """Run both finalizers and preserve the first exception and exit policy."""
+    """Run both finalizers and preserve the first shutdown exception."""
     mox = CmdMox(verify_on_exit=True)
 
     def stop(*_args: object) -> typ.NoReturn:
-        """Check that shutdown cannot recursively trigger verification."""
-        assert mox._verify_on_exit is False, "Auto-verification still active"
+        """Check that verification uses teardown without recursive exit."""
         msg = "stop"
         raise RuntimeError(msg)
 
     with (
-        mock.patch.object(mox, "__exit__", side_effect=stop),
+        mock.patch.object(mox, "_teardown", side_effect=stop) as teardown,
         mock.patch.object(mox, "_finalize_recording_sessions") as finish,
         pytest.raises(RuntimeError, match="stop"),
     ):
         mox._finalize_after_verify()
+    teardown.assert_called_once_with(None, None, None)
     finish.assert_called_once_with()
-    assert mox._verify_on_exit is True, "Exit policy was not restored"
+    assert mox._verify_on_exit is True, "Exit policy changed during teardown"
 
 
 def test_secondary_verification_traceback(caplog: pytest.LogCaptureFixture) -> None:

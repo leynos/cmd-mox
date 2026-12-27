@@ -76,10 +76,6 @@ class _DispatchRuntime:
     _passthrough_coordinator: PassthroughCoordinator
     _discarded_stub_calls: set[str]
 
-    def _registered_commands(self) -> set[str]:
-        """Return the names of every registered double."""
-        return set(self._doubles)
-
     @staticmethod
     def _invoke_handler_with_overrides(
         double: CommandDouble,

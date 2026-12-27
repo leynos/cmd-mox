@@ -24,17 +24,17 @@ def test_replay_cleanup_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
     called: list[
         tuple[type[BaseException] | None, BaseException | None, TracebackType | None]
     ] = []
-    orig_exit = CmdMox.__exit__
+    original_teardown = CmdMox._teardown
 
-    def fake_exit(
+    def fake_teardown(
         self: CmdMox,
         exc_type: type[BaseException] | None,
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        """Record the exit arguments, then delegate to the real __exit__."""
+        """Record teardown arguments, then delegate to the real helper."""
         called.append((exc_type, exc, tb))
-        orig_exit(self, exc_type, exc, tb)
+        original_teardown(self, exc_type, exc, tb)
 
     def boom(*_args: object, **_kwargs: object) -> typ.NoReturn:
         """Raise RuntimeError to simulate a shim creation failure during replay."""
@@ -47,13 +47,15 @@ def test_replay_cleanup_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
     with contextlib.ExitStack() as stack:
         stack.enter_context(mox)
 
-        monkeypatch.setattr(CmdMox, "__exit__", fake_exit)
+        monkeypatch.setattr(CmdMox, "_teardown", fake_teardown)
         monkeypatch.setattr(controller, "create_shims", boom)
 
         with pytest.raises(RuntimeError):
             mox.replay()
 
-        assert called == [(None, None, None)], "replay() should exit the controller"
+        assert called == [(None, None, None)], (
+            "replay() should tear down the controller"
+        )
         assert mox._server is None, "replay() failure should clear the IPC server"
         assert not mox._entered, "replay() failure should leave the controller exited"
         assert os.environ == pre_env, "replay() failure should restore the environment"
