@@ -159,7 +159,6 @@ class PassthroughCoordinator:
             IPC response containing the passthrough instructions.
         """
         invocation_id = invocation.invocation_id or uuid.uuid4().hex
-        invocation.invocation_id = invocation_id
 
         stored_invocation = Invocation(
             command=invocation.command,
@@ -298,7 +297,7 @@ class PassthroughCoordinator:
         )
         invocation.apply(resp)
 
-        recording_session = getattr(double, "_recording_session", None)
+        recording_session = double.recording_session
         if recording_session is not None:
             recording_session.record(
                 invocation,

@@ -27,7 +27,12 @@ class _FakeDouble:
     ) -> None:
         """Attach an expectation built from *env* and an optional session."""
         self.expectation = Expectation(name="echo", env=env)
-        self._recording_session = recording_session
+        self._session = recording_session
+
+    @property
+    def recording_session(self) -> _RecordingSessionStub | None:
+        """Expose the optional session through the public accessor."""
+        return self._session
 
 
 class _RecordingSessionStub:
@@ -105,6 +110,7 @@ def test_prepare_request_registers_pending(monkeypatch: pytest.MonkeyPatch) -> N
     assert math.isclose(response.passthrough.timeout, 2.0)
     assert response.passthrough.extra_env == {"PATH": "/usr/bin"}
     assert response.env == {"PATH": "/usr/bin"}
+    assert invocation.invocation_id is None
 
 
 def _unrecorded_commands(

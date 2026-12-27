@@ -146,5 +146,6 @@ class _VerificationRuntime:
     def _finalize_recording_sessions(self) -> None:
         """Finalize all active recording sessions and persist fixtures."""
         for double in self._doubles.values():
-            if double._recording_session is not None:
-                double._recording_session.finalize()
+            recording_session = double.recording_session
+            if recording_session is not None:
+                recording_session.finalize()

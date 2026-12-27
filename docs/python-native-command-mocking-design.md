@@ -3460,8 +3460,8 @@ cmdmox validate fixtures/*.json
 
 #### 9.8.1 PassthroughCoordinator recording integration
 
-The `PassthroughCoordinator` inspects each double's `_recording_session`
-attribute when finalizing passthrough results. No constructor parameter is
+The `PassthroughCoordinator` inspects each double's public `recording_session`
+property when finalizing passthrough results. No constructor parameter is
 needed because recording sessions are per-double (see decision 9.10.9):
 
 ```python
@@ -3472,17 +3472,16 @@ class PassthroughCoordinator:
         """Finalize passthrough and optionally record the interaction."""
         # ... resolve pending entry, build response ...
 
-        recording_session = getattr(double, "_recording_session", None)
+        recording_session = double.recording_session
         if recording_session is not None:
             recording_session.record(invocation, resp)
 
         return double, invocation, resp
 ```
 
-`getattr()` is used for defensive access because test fakes may not carry the
-`_recording_session` slot. Session finalization (persistence to disk) is
-performed by the controller in `verify()` after verifiers run but before
-environment teardown.
+Test fakes expose the same public accessor as `CommandDouble`. Session
+finalization (persistence to disk) runs during controller verification after
+the server stops and the environment is restored.
 
 #### 9.8.2 CommandDouble Extension
 
@@ -4009,9 +4008,8 @@ check unreachable, so it is not maintained.
 
 **Decision:** Integrate recording into
 `PassthroughCoordinator.finalize_result()` by inspecting
-`double._recording_session` rather than adding a constructor parameter to the
-coordinator. The coordinator uses `getattr()` for defensive access since test
-fakes may not carry the attribute.
+`double.recording_session` rather than adding a constructor parameter to the
+coordinator. Test fakes expose the public accessor.
 
 **Rationale:**
 
@@ -4021,11 +4019,11 @@ fakes may not carry the attribute.
 - The coordinator already stores the double in its pending dict and returns it
   from `finalize_result()`, so it can inspect the double's session attribute
   directly with zero additional state
-- `getattr(double, "_recording_session", None)` provides safe access without
-  requiring test fakes to carry the attribute
+- The public accessor makes a missing session explicit and avoids silently
+  treating an incomplete test fake as an unrecorded double
 - Session finalization is handled by the controller in `verify()` after
-  verifiers run but before environment teardown, ensuring fixture files are
-  persisted even if verification raises
+  verifiers run and after server and environment teardown, ensuring fixture
+  files are persisted even if verification raises
 
 #### 9.10.10 ReplaySession module placement
 
@@ -4470,5 +4468,5 @@ classDiagram
     RecordingSession --> FixtureFile : creates
     RecordingSession --> Scrubber : uses
     ReplaySession --> FixtureFile : loads
-    PassthroughCoordinator ..> CommandDouble : inspects _recording_session
+    PassthroughCoordinator ..> CommandDouble : inspects recording_session
 ```
