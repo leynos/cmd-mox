@@ -25,6 +25,22 @@ from tests.helpers.pytest_plugin_stubs import (
     StubRequest,
 )
 
+pytest_plugins = (
+    "tests.steps.shim_management",
+    "tests.steps.assertions",
+    "tests.steps.command_config",
+    "tests.steps.command_double_record",
+    "tests.steps.command_double_replay",
+    "tests.steps.command_execution",
+    "tests.steps.controller_replay",
+    "tests.steps.controller_setup",
+    "tests.steps.documentation",
+    "tests.steps.environment",
+    "tests.steps.journal",
+    "tests.steps.recording_session",
+    "tests.steps.replay_session",
+)
+
 _REPOSITORY_ROOT = Path(__file__).resolve().parent
 
 if typ.TYPE_CHECKING:
