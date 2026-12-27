@@ -81,3 +81,11 @@ def test_failed_fixture_save_keeps_previous_fixture() -> None:
 )
 def test_reporting_scrubber_rules_are_persisted() -> None:
     """Rules reported by a scrubber are saved with the fixture."""
+
+
+@scenario(
+    str(FEATURES_DIR / "recording_session.feature"),
+    "passthrough recording applies a custom scrubber",
+)
+def test_passthrough_scrubber() -> None:
+    """The controller persists scrubbed data and leaves live output intact."""

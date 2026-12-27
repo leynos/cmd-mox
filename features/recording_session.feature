@@ -78,3 +78,7 @@ Feature: Recording session captures passthrough interactions
     Then the fixture contains 1 scrubbing rule
     And the scrubbing rule pattern is "token=\S+"
     And the scrubbing rule applied_to includes "stdout"
+
+  Scenario: passthrough recording applies a custom scrubber
+    When a passthrough spy records a token through a custom scrubber
+    Then the saved recording masks the token and excludes the private variable

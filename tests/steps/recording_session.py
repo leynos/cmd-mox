@@ -8,12 +8,14 @@ import errno
 import importlib
 import json
 import stat
+import subprocess
 import sys
 import typing as typ
 
 import pytest
 from pytest_bdd import given, parsers, then, when
 
+from cmd_mox import CmdMox
 from cmd_mox.errors import LifecycleError
 from cmd_mox.ipc import Invocation, Response
 from cmd_mox.record.fixture import (
@@ -510,3 +512,37 @@ def finalizing_fails_at_stage(fixture_context: _FixtureContext, stage: str) -> N
     assert isinstance(error, module.AtomicWriteError), type(error).__name__
     atomic_error = typ.cast("typ.Any", error)
     assert atomic_error.stage == module.AtomicWriteStage(stage), atomic_error.stage
+
+
+@when("a passthrough spy records a token through a custom scrubber")
+def record_token(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pass the real child's output through the controller to the fixture."""
+    from cmd_mox.unittests._env_helpers import shim_path
+
+    monkeypatch.setenv("CMOX_REAL_COMMAND_emit", sys.executable)
+    monkeypatch.setenv("PUBLIC_LABEL", "publish")
+    monkeypatch.setenv("PRIVATE_LABEL", "omit")
+    with CmdMox() as mox:
+        mox.spy("emit").passthrough().record(
+            tmp_path / "scrubbed.json",
+            scrubber=_ReportingScrubber(),
+            env_allowlist=["PUBLIC_LABEL"],
+        )
+        mox.replay()
+        result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed test shim
+            [str(shim_path(mox.environment, "emit")), "-c", "print('token=example')"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=15,
+        )
+    assert result.stdout == "token=example\n", "scrubbing changed live output"
+
+
+@then("the saved recording masks the token and excludes the private variable")
+def check_scrubbed_recording(tmp_path: Path) -> None:
+    """Check the persisted values after controller teardown."""
+    (recording,) = FixtureFile.load(tmp_path / "scrubbed.json").recordings
+    assert recording.stdout == "token=<REDACTED>\n", "raw output reached the fixture"
+    assert recording.env_subset == {"PUBLIC_LABEL": "publish"}, "wrong environment"
