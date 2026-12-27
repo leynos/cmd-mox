@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from cmd_mox import _path_utils as path_utils
 from cmd_mox import controller, shimgen
 from cmd_mox.controller import CmdMox, Phase
-from cmd_mox.errors import UnexpectedCommandError
+from cmd_mox.errors import MissingEnvironmentError, UnexpectedCommandError
 from cmd_mox.unittests._env_helpers import require_shim_dir, shim_path
 
 pytestmark = [
@@ -207,6 +207,7 @@ def test_failed_registration_retains_only_a_pre_registered_name(
         mox = CmdMox(verify_on_exit=False)
         mox._phase = Phase.REPLAY
         mox.environment.shim_dir = pathlib.Path(directory)
+        mox.environment.socket_path = pathlib.Path(directory) / "ipc.sock"
         if pre_registered:
             mox._commands.add("late")
 
@@ -300,7 +301,11 @@ def test_ensure_shim_during_replay_behaviour(
                 # path.
                 pytest.fail(f"unsupported setup: {setup!r}")
 
-        mox._ensure_shim_during_replay("late")
+        if setup == "phase_only":
+            with pytest.raises(MissingEnvironmentError, match="Replay shim directory"):
+                mox._ensure_shim_during_replay("late")
+        else:
+            mox._ensure_shim_during_replay("late")
 
         if expected_call_count:
             _assert_shim_created_for(ensure_shim_spy, mox, "late")
@@ -322,6 +327,7 @@ def test_ensure_shim_during_replay_repairs_broken_symlink(
     mox._phase = Phase.REPLAY
     env = mox.environment
     env.shim_dir = tmp_path
+    env.socket_path = tmp_path / "ipc.sock"
 
     link = tmp_path / "late"
     link.symlink_to(tmp_path / "missing")
@@ -342,6 +348,7 @@ def test_ensure_shim_during_replay_repairs_multiple_broken_symlinks(
     mox._phase = Phase.REPLAY
     env = mox.environment
     env.shim_dir = tmp_path
+    env.socket_path = tmp_path / "ipc.sock"
 
     broken = {
         "first": tmp_path / "first-missing",
@@ -368,6 +375,7 @@ def test_ensure_shim_during_replay_rejects_non_symlink_collisions(
     mox._phase = Phase.REPLAY
     env = mox.environment
     env.shim_dir = tmp_path
+    env.socket_path = tmp_path / "ipc.sock"
 
     collision = tmp_path / "late"
     collision.write_text("collision")

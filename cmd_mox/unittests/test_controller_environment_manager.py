@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from cmd_mox import _lifecycle_checks
 from cmd_mox.controller import CmdMox
 from cmd_mox.environment import EnvironmentManager
 from cmd_mox.errors import MissingEnvironmentError
@@ -21,7 +20,10 @@ pytestmark = pytest.mark.requires_unix_sockets
 def test_start_ipc_server_requires_environment() -> None:
     """Starting the IPC server without an environment raises an error."""
     mox = CmdMox()
-    with pytest.raises(MissingEnvironmentError, match="not initialised"):
+    with pytest.raises(
+        MissingEnvironmentError,
+        match=r"Replay shim directory is missing; Replay socket path is missing",
+    ):
         mox._start_ipc_server()
 
 
@@ -116,16 +118,6 @@ def test_replay_detects_environment_loss(monkeypatch: pytest.MonkeyPatch) -> Non
         mox.replay()
 
 
-def test_require_env_attrs_rejects_missing_environment() -> None:
-    """require_env_attrs surfaces the default missing environment message."""
-    with pytest.raises(
-        MissingEnvironmentError, match="Replay environment is not ready"
-    ):
-        _lifecycle_checks.require_env_attrs(
-            typ.cast("EnvironmentManager", None), "shim_dir"
-        )
-
-
 def test_validate_replay_environment_handles_missing_and_file_paths(
     tmp_path: Path,
 ) -> None:
@@ -138,7 +130,7 @@ def test_validate_replay_environment_handles_missing_and_file_paths(
         MissingEnvironmentError,
         match="Replay shim directory does not exist",
     ):
-        _lifecycle_checks.validate_replay_environment(env)
+        CmdMox(environment=env)._replay_paths()
 
     file_path = tmp_path / "not_a_dir"
     file_path.write_text("content")
@@ -147,7 +139,7 @@ def test_validate_replay_environment_handles_missing_and_file_paths(
         MissingEnvironmentError,
         match="Replay shim directory is not a directory",
     ):
-        _lifecycle_checks.validate_replay_environment(env)
+        CmdMox(environment=env)._replay_paths()
 
 
 def test_validate_replay_environment_missing_socket(tmp_path: Path) -> None:
@@ -157,7 +149,7 @@ def test_validate_replay_environment_missing_socket(tmp_path: Path) -> None:
     env.socket_path = None
 
     with pytest.raises(MissingEnvironmentError, match="Replay socket path is missing"):
-        _lifecycle_checks.validate_replay_environment(env)
+        CmdMox(environment=env)._replay_paths()
 
 
 def test_validate_replay_environment_success(tmp_path: Path) -> None:
@@ -166,7 +158,7 @@ def test_validate_replay_environment_success(tmp_path: Path) -> None:
     env.shim_dir = tmp_path
     env.socket_path = tmp_path / "ipc.sock"
 
-    shim_dir, socket_path = _lifecycle_checks.validate_replay_environment(env)
+    shim_dir, socket_path = CmdMox(environment=env)._replay_paths()
     assert shim_dir == tmp_path
     assert socket_path == env.socket_path
 

@@ -13,7 +13,6 @@ from pathlib import Path
 
 from . import _path_utils as path_utils
 from ._validators import validate_positive_finite_timeout
-from .errors import MissingEnvironmentError
 from .fs_retry import robust_rmtree
 
 _MAX_PATH_THRESHOLD: typ.Final[int] = 240
@@ -194,52 +193,6 @@ def _ensure_windows_pathext(original: dict[str, str]) -> None:
     if ".CMD" not in {part.upper() for part in parts}:
         parts.append(".CMD")
     os.environ["PATHEXT"] = os.pathsep.join(parts)
-
-
-# Maps ``EnvironmentManager`` attribute names to their user-facing label and
-# whether the value must resolve to an existing directory.
-ENV_ATTR_RULES: dict[str, tuple[str, bool]] = {
-    "shim_dir": ("Replay shim directory", True),
-    "socket_path": ("Replay socket path", False),
-}
-
-
-def validate_env_attr(env: EnvironmentManager, attr: str) -> str | None:
-    """Return an error message when *attr* is invalid, otherwise ``None``.
-
-    Parameters
-    ----------
-    env : EnvironmentManager
-        Manager whose replay attributes are being validated.
-    attr : str
-        Name of the attribute to validate.
-
-    Returns
-    -------
-    str or None
-        A description of why *attr* is unusable, or ``None`` when valid.
-    """
-    label, requires_dir = ENV_ATTR_RULES.get(
-        attr, (f"Replay {attr.replace('_', ' ')}", False)
-    )
-    value = getattr(env, attr, None)
-
-    if requires_dir:
-        try:
-            ensure_dir_exists(
-                value,
-                name=label,
-                error_type=MissingEnvironmentError,
-                missing_message=f"{label} is missing",
-            )
-        except MissingEnvironmentError as exc:
-            return str(exc)
-        return None
-
-    if value is None:
-        return f"{label} is missing"
-
-    return None
 
 
 def ensure_dir_exists(

@@ -14,9 +14,8 @@ import logging
 import threading
 import typing as typ
 from collections import deque
-from pathlib import Path
 
-from . import _lifecycle_checks, _path_utils
+from . import _path_utils
 from ._controller_dispatch import Phase, _DispatchRuntime
 from ._controller_verification import _VerificationRuntime
 from ._mock_rejection import RejectionLedger
@@ -24,7 +23,6 @@ from .command_runner import CommandRunner
 from .environment import EnvironmentManager
 from .errors import (
     ExpectationConfigurationError,
-    MissingEnvironmentError,
     add_verification_failure_note,
 )
 from .ipc import CallbackIPCServer, CallbackNamedPipeServer
@@ -257,6 +255,15 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             # environment cleanup.
             self._auto_verify(exc)
             return
+        self._teardown(exc_type, exc, tb)
+
+    def _teardown(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: types.TracebackType | None,
+    ) -> None:
+        """Stop the server and restore the entered environment."""
         if self._server is not None:
             try:
                 self._server.stop()
@@ -351,19 +358,13 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
 
         Errors from :func:`cmd_mox.shimgen.ensure_shim` propagate unchanged.
         """
-        shim_dir = self.environment.shim_dir
-        if self._phase is not Phase.REPLAY or shim_dir is None:
+        if self._phase is not Phase.REPLAY:
             return
-        ensure_shim(Path(shim_dir), name)
+        shim_dir, _ = self._replay_paths()
+        ensure_shim(shim_dir, name)
 
     def _start_ipc_server(self) -> None:
-        """Prepare shims and launch the IPC server.
-
-        Raises
-        ------
-        MissingEnvironmentError
-            If the environment manager has not been initialised.
-        """
+        """Prepare shims and launch the IPC server."""
         with self._history_lock:
             self.journal.clear()
             self._verification_log.clear()
@@ -371,15 +372,7 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             self._discarded_stub_calls.clear()
         self._rejections.clear()
         self._passthrough_coordinator.reset()
-        self._commands = self._registered_commands() | self._commands
-        if not self._entered and not _lifecycle_checks.is_environment_initialized(
-            self.environment
-        ):
-            msg = "Environment manager not initialised"
-            raise MissingEnvironmentError(msg)
-        shim_dir, socket_path = _lifecycle_checks.validate_replay_environment(
-            self.environment
-        )
+        shim_dir, socket_path = self._replay_paths()
         create_shims(shim_dir, self._commands)
         server_factory = (
             CallbackNamedPipeServer if _path_utils.IS_WINDOWS else CallbackIPCServer
@@ -657,15 +650,9 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
 
     def _cleanup_after_replay_error(self) -> None:
         """Stop the server and restore the environment after failure."""
-        self.__exit__(None, None, None)
+        self._teardown(None, None, None)
 
     def _finalize_verification(self) -> None:
         """Stop the server, clean up the environment, and update phase."""
-        verify_on_exit = self._verify_on_exit
-        self._verify_on_exit = False
-        try:
-            self.__exit__(None, None, None)
-        finally:
-            self._verify_on_exit = verify_on_exit
-
+        self._teardown(None, None, None)
         self._phase = Phase.VERIFY
