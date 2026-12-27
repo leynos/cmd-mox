@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+import os
 import typing as typ
 from pathlib import Path
 
@@ -356,3 +357,63 @@ def test_execute_command_maps_fallback_timeout_to_124(
 
     assert response.exit_code == 124
     assert response.stderr == "sleepy: timeout after 2.5 seconds"
+
+
+def test_run_passthrough_excludes_the_shim_before_lookup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real command wins even when the invocation PATH starts with a shim."""
+    from cmd_mox.command_runner import PassthroughOptions, run_passthrough
+    from cmd_mox.ipc import PassthroughRequest
+
+    shim_dir = tmp_path / "shims"
+    real_dir = tmp_path / "real"
+    shim_dir.mkdir()
+    real_dir.mkdir()
+    for directory in (shim_dir, real_dir):
+        executable = directory / "tool"
+        executable.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        executable.chmod(0o755)
+
+    captured: dict[str, object] = {}
+
+    def fake_execute(
+        resolved_path: Path,
+        invocation: Invocation,
+        env: dict[str, str],
+        options: LaunchOptions,
+    ) -> Response:
+        """Capture the executable and environment passed to the real launcher."""
+        captured.update(path=resolved_path, env=env, timeout=options.timeout)
+        return Response(exit_code=0)
+
+    monkeypatch.setattr("cmd_mox.command_runner.execute_command", fake_execute)
+    invocation = Invocation(
+        command="tool",
+        args=[],
+        stdin="",
+        env={"PATH": f"{shim_dir}{os.pathsep}{real_dir}"},
+    )
+    directive = PassthroughRequest(
+        invocation_id="example",
+        lookup_path=str(real_dir),
+        extra_env={"EXTRA": "value"},
+        timeout=7.0,
+    )
+
+    response = run_passthrough(
+        invocation, directive, options=PassthroughOptions(shim_dir, None)
+    )
+
+    assert response.exit_code == 0, "passthrough did not return the child status"
+    assert captured["path"] == real_dir / "tool", (
+        "passthrough selected the shim instead of the real command"
+    )
+    env = typ.cast("dict[str, str]", captured["env"])
+    assert str(shim_dir) not in env["PATH"].split(os.pathsep), (
+        "the child environment retained the shim directory"
+    )
+    assert env["EXTRA"] == "value", "passthrough dropped the expectation override"
+    assert captured["timeout"] == pytest.approx(7.0), (
+        "passthrough lost its child timeout"
+    )

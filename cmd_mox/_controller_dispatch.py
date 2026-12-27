@@ -14,6 +14,7 @@ import typing as typ
 
 from . import _diagnostic_format
 from ._mock_rejection import rejection_response
+from .command_runner import PASSTHROUGH_TIMEOUT_SECONDS
 from .errors import UnexpectedCommandError
 from .passthrough import PassthroughConfig
 from .response_policy import (
@@ -33,7 +34,6 @@ if typ.TYPE_CHECKING:
     from collections import deque
 
     from ._mock_rejection import RejectionLedger
-    from .command_runner import CommandRunner
     from .environment import EnvironmentManager
     from .ipc import Invocation, PassthroughResult, Response
     from .passthrough import PassthroughCoordinator
@@ -65,7 +65,6 @@ class _DispatchRuntime:
 
     environment: EnvironmentManager
     journal: deque[Invocation]
-    _runner: CommandRunner
     _fail_fast: bool
     _max_journal_entries: int | None
     _doubles: dict[str, CommandDouble]
@@ -266,7 +265,7 @@ class _DispatchRuntime:
         # Keep overrides and lookup_path separate; the shim merges them.
         config = PassthroughConfig(
             lookup_path=lookup_path,
-            timeout=self._runner.timeout,
+            timeout=PASSTHROUGH_TIMEOUT_SECONDS,
             extra_env=overrides or None,
         )
         return self._passthrough_coordinator.prepare_request(

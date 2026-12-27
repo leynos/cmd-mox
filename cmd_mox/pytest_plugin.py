@@ -293,9 +293,7 @@ class _CmdMoxManager:
             lifecycle_hint=(_AUTO_LIFECYCLE_HINT if self._auto_lifecycle else None),
             fail_fast=flags.fail_fast,
         )
-        # CmdMox wires its command runner to the provided environment during
-        # initialisation, so injecting the worker-scoped manager here ensures the
-        # replay lifecycle observes the correct PATH mutations once entered.
+        # The worker-scoped environment owns PATH changes during replay.
         self._entered = False
         self._exit_stack: contextlib.ExitStack | None = None
 
