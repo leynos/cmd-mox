@@ -345,6 +345,9 @@ class EnvironmentManager:
     ipc_timeout : float or None
         Optional override for shim/server communication timeouts, in seconds.
         ``None`` means no explicit override is exported.
+    ipc_transport : "unix", "named_pipe", or None
+        Local controller transport selected by a prepared environment. ``None``
+        uses the host's local transport policy.
     original_environment : dict[str, str]
         Environment snapshot captured on entry and restored on exit. The
         property returns an empty dictionary outside an active environment.
@@ -380,6 +383,7 @@ class EnvironmentManager:
         self.shim_dir: Path | None = None
         self.socket_path: Path | None = None
         self.ipc_timeout: float | None = None
+        self.ipc_transport: typ.Literal["unix", "named_pipe"] | None = None
         self._created_dir: Path | None = None
         self._prefix = prefix
 

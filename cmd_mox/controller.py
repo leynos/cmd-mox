@@ -27,7 +27,12 @@ from .errors import (
     MissingEnvironmentError,
     add_verification_failure_note,
 )
-from .ipc import CallbackIPCServer, CallbackNamedPipeServer
+from .ipc import (
+    CallbackIPCServer,
+    CallbackNamedPipeServer,
+    server_class_for,
+    transport_for_host,
+)
 from .passthrough import PassthroughCoordinator
 from .shimgen import create_shims, ensure_shim, validate_command_uniqueness
 from .test_doubles import CommandDouble, DoubleKind
@@ -381,13 +386,13 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             self.environment
         )
         create_shims(shim_dir, self._commands)
-        server_factory = (
-            CallbackNamedPipeServer if _path_utils.IS_WINDOWS else CallbackIPCServer
-        )
+        transport = self.environment.ipc_transport or transport_for_host()
+        server_factory = server_class_for(transport)
         self._server = server_factory(
             socket_path,
             self._handle_invocation,
             self._handle_passthrough_result,
+            environment_exporter=self.environment.export_ipc_environment,
         )
         self._server.start()
 

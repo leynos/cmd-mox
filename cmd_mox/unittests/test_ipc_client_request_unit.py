@@ -418,7 +418,7 @@ def test_dispatch_request_sends_over_the_host_transport(
     monkeypatch.setattr(
         ipc_client, "_get_validated_socket_path", lambda: pathlib.Path("ipc")
     )
-    monkeypatch.setattr(ipc_client.path_utils, "IS_WINDOWS", transport == "windows")
+    monkeypatch.setattr("cmd_mox._path_utils.IS_WINDOWS", transport == "windows")
 
     def record(
         name: str,
@@ -511,7 +511,7 @@ def test_dispatch_request_uses_the_environment_socket_path(
 ) -> None:
     """The validated environment path reaches the host transport."""
     monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, os.fspath(pathlib.Path("ipc.sock")))
-    monkeypatch.setattr(ipc_client.path_utils, "IS_WINDOWS", False)
+    monkeypatch.setattr("cmd_mox._path_utils.IS_WINDOWS", False)
     sent: list[tuple[pathlib.Path, bytes, _ConnectionContext]] = []
 
     def send(

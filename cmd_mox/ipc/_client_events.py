@@ -14,10 +14,10 @@ import logging
 import typing as typ
 import uuid
 
-from cmd_mox import _path_utils as path_utils
 from cmd_mox._correlation import bounded_correlation_id
 
 from . import _observability
+from .transport import transport_for_host
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -28,17 +28,6 @@ CONNECT_RETRY_OPERATION: typ.Final[str] = "ipc.client.connect_retry"
 # Client events describe work performed by :mod:`cmd_mox.ipc.client`, so they
 # are attributed to that module's logger rather than this helper module's.
 _CLIENT_LOGGER: typ.Final[logging.Logger] = logging.getLogger("cmd_mox.ipc.client")
-
-
-def client_transport() -> _observability.Transport:
-    """Return the transport name this host uses for IPC.
-
-    Returns
-    -------
-    str
-        ``"named_pipe"`` on Windows hosts and ``"unix"`` elsewhere.
-    """
-    return "named_pipe" if path_utils.IS_WINDOWS else "unix"
 
 
 def resolve_correlation_id(data: cabc.Mapping[str, typ.Any]) -> str:
@@ -85,7 +74,7 @@ class RequestEvent:
         _observability.emit(
             _observability.IPCEvent(
                 operation=REQUEST_OPERATION,
-                transport=client_transport(),
+                transport=transport_for_host(),
                 kind=self.kind,
                 outcome=self.outcome,
                 error_category=self.error_category,
@@ -133,7 +122,6 @@ __all__ = [
     "CONNECT_RETRY_OPERATION",
     "REQUEST_OPERATION",
     "RequestEvent",
-    "client_transport",
     "emit_connect_retry",
     "resolve_correlation_id",
 ]

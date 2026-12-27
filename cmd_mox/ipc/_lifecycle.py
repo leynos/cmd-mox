@@ -19,6 +19,14 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from types import TracebackType
 
+
+class _EnvironmentExporter(typ.Protocol):
+    """Export the endpoint and request timeout for one prepared environment."""
+
+    def __call__(self, *, timeout: float) -> None:
+        """Export the server's timeout to the prepared environment."""
+
+
 #: Longest accept-loop poll interval the Unix backend can represent.
 #: ``socketserver`` hands the interval to a selector, which converts it to a
 #: millisecond timeout held in a C ``int`` and raises :class:`OverflowError`
@@ -188,13 +196,14 @@ class IPCHandlers:
 class _BaseIPCServer[BackendT](_ServerLifecycle[BackendT]):
     """Shared handler wiring for IPC transports."""
 
-    def __init__(
+    def __init__(  # ruff: ignore[too-many-parameters] - one optional exporter extends the existing server constructor
         self,
         socket_path: Path,
         timeout: float = 5.0,
         accept_timeout: float | None = None,
         *,
         handlers: IPCHandlers | None = None,
+        environment_exporter: _EnvironmentExporter | None = None,
     ) -> None:
         """Validate the timeouts and store the optional request handlers.
 
@@ -210,6 +219,7 @@ class _BaseIPCServer[BackendT](_ServerLifecycle[BackendT]):
         handlers = handlers or IPCHandlers()
         self._handler = handlers.handler
         self._passthrough_handler = handlers.passthrough_handler
+        self._environment_exporter = environment_exporter
 
     @staticmethod
     def _dispatch[DispatchArg: (Invocation, PassthroughResult)](
@@ -257,7 +267,10 @@ class _BaseIPCServer[BackendT](_ServerLifecycle[BackendT]):
         raise RuntimeError(msg)
 
     def _export_environment(self) -> None:
-        """Export the IPC socket and timeout to the active environment, if any."""
+        """Export through the bound environment, falling back for direct servers."""
+        if self._environment_exporter is not None:
+            self._environment_exporter(timeout=self.timeout)
+            return
         env_mgr = EnvironmentManager.get_active_manager()
         if env_mgr is not None:
             env_mgr.export_ipc_environment(timeout=self.timeout)
@@ -313,6 +326,7 @@ class _CallbackServerBase[BackendT](_BaseIPCServer[BackendT]):
         *,
         timeout: float = 5.0,
         accept_timeout: float | None = None,
+        environment_exporter: _EnvironmentExporter | None = None,
     ) -> None:
         """Initialise a callback-driven IPC server.
 
@@ -328,4 +342,5 @@ class _CallbackServerBase[BackendT](_BaseIPCServer[BackendT]):
                 handler=handler,
                 passthrough_handler=passthrough_handler,
             ),
+            environment_exporter=environment_exporter,
         )

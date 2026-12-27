@@ -149,7 +149,7 @@ def test_dispatch_validates_the_timeout_once_per_request(
     monkeypatch.setattr(
         ipc_client, "validate_positive_finite_timeout", validated.append
     )
-    monkeypatch.setattr(ipc_client.path_utils, "IS_WINDOWS", False)
+    monkeypatch.setattr("cmd_mox._path_utils.IS_WINDOWS", False)
     monkeypatch.setattr(
         ipc_client, "_get_validated_socket_path", lambda: tmp_path / "ipc.sock"
     )
@@ -243,7 +243,7 @@ def test_invoke_server_does_not_restart_expired_encoding_deadline(
         ipc_client, "_get_validated_socket_path", lambda: tmp_path / "ipc.sock"
     )
     monkeypatch.setattr(ipc_client.time, "monotonic", lambda: now["value"])
-    monkeypatch.setattr(ipc_client.path_utils, "IS_WINDOWS", False)
+    monkeypatch.setattr("cmd_mox._path_utils.IS_WINDOWS", False)
     monkeypatch.setattr(ipc_client.socket, "socket", unexpected_socket)
 
     with pytest.raises(TimeoutError):

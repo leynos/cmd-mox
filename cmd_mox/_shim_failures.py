@@ -12,10 +12,10 @@ import sys
 import time
 import typing as typ
 
-from cmd_mox import _path_utils
 from cmd_mox._correlation import bounded_correlation_id
 from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.ipc import _observability
+from cmd_mox.ipc.transport import transport_for_host
 
 _SHIM_RESPONSE_STREAM_OPERATION = "ipc.shim.response_stream"
 _STDIN_READ_OPERATION: typ.Final[str] = "ipc.shim.stdin_read"
@@ -162,9 +162,7 @@ def _emit_shim_event(
             logger=logger,
         )
         return
-    transport: _observability.Transport = (
-        "named_pipe" if _path_utils.IS_WINDOWS else "unix"
-    )
+    transport = transport_for_host()
     _observability.emit(
         _observability.IPCEvent(
             operation=context.operation,
