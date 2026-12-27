@@ -164,13 +164,34 @@ def _connect_unix_with_retries(
     *,
     deadline: float | None = None,
 ) -> socket.socket:
-    """Connect to *sock_path* retrying on :class:`OSError`.
+    """Connect to a Unix socket within one shared retry budget.
+
+    Each attempt checks the remaining time before opening the socket and
+    again when setting its timeout. Backoff sleeps use the same budget.
+
+    Parameters
+    ----------
+    sock_path : Path
+        Unix domain socket address.
+    context : _ConnectionContext
+        Retry policy, timeout and optional request deadline.
+    deadline : float, optional
+        Absolute monotonic deadline. An explicit value takes precedence
+        over ``context.deadline``. If both are absent, compute the deadline
+        once from ``context.timeout``.
 
     Returns
     -------
     socket.socket
         The connected Unix domain socket.
-    """
+
+    Raises
+    ------
+    TimeoutError
+        If the shared deadline expires.
+    OSError
+        If the connection fails after the configured attempts.
+    """  # ruff: ignore[extraneous-docstring-exception] - propagated by retry helpers
     address = str(sock_path)
     request_deadline = resolve_deadline(
         context.timeout,
