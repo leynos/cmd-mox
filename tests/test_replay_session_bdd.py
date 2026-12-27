@@ -6,8 +6,6 @@ from pathlib import Path
 
 from pytest_bdd import scenario
 
-from tests.steps.replay_session import *  # ruff: ignore[star-import] - pytest-bdd registers step definitions through star imports
-
 FEATURES_DIR = Path(__file__).resolve().parent.parent / "features"
 
 

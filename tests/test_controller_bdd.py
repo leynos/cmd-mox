@@ -37,9 +37,6 @@ class ReplayInterruptionState(typ.TypedDict):
     manager_active: EnvironmentManager | None
 
 
-from tests.steps import *  # ruff: ignore[star-import, module-import-not-at-top-of-file] - pytest-bdd registers step definitions through star imports; it sits after this module's own definitions so the star import cannot shadow them
-
-
 @scenario(
     str(FEATURES_DIR / "controller.feature"),
     "replay-backed spy consumes duplicate recordings in order",

@@ -7,31 +7,11 @@ import typing as typ
 import pytest
 from pytest_bdd import given, then, when
 
-from cmd_mox.controller import CmdMox
-
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
+    from cmd_mox.controller import CmdMox
     from cmd_mox.test_doubles import CommandDouble
-
-
-@given("a CmdMox controller", target_fixture="mox")
-def create_controller() -> cabc.Generator[CmdMox, None, None]:
-    """Create a fresh CmdMox controller with proper cleanup.
-
-    Yields
-    ------
-    CmdMox
-        A fresh controller instance that will be cleaned up after the test.
-    """
-    mox = CmdMox()
-    try:
-        yield mox
-    finally:
-        # Ensure cleanup even if the test raises
-        if mox._entered:
-            mox.__exit__(None, None, None)
 
 
 @given('a spy for "git" with passthrough enabled', target_fixture="spy")
