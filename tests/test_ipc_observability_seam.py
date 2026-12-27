@@ -21,8 +21,8 @@ from cmd_mox.ipc import (
     Response,
     RetryConfig,
     _client_events,
+    _dispatch,
     _observability,
-    _server_core,
     invoke_server,
     report_passthrough_result,
 )
@@ -437,7 +437,7 @@ def test_client_and_server_share_one_correlation_id(
     assert started.message_size is not None, "Start event must record the size"
     assert succeeded.outcome == "success", "Second client event must be the success"
     assert succeeded.duration_ms is not None, "Success event must record a duration"
-    [dispatch] = _events_for(events, _server_core.DISPATCH_OPERATION)
+    [dispatch] = _events_for(events, _dispatch.DISPATCH_OPERATION)
     assert dispatch.correlation_id == succeeded.correlation_id, (
         "Client and server must share one correlation id"
     )
@@ -530,7 +530,7 @@ def test_passthrough_result_preserves_its_invocation_identifier(
         report_passthrough_result(result, timeout=5.0)
 
     assert captured, "Passthrough handler was not invoked"
-    [dispatch] = _events_for(events, _server_core.DISPATCH_OPERATION)
+    [dispatch] = _events_for(events, _dispatch.DISPATCH_OPERATION)
     assert dispatch.correlation_id == "passthrough-123", "Wrong correlation id"
 
 
@@ -538,14 +538,14 @@ def test_envelope_round_trip_reaches_the_model_unchanged() -> None:
     """The envelope fields must not leak into the validated model."""
     invocation = Invocation(command="git", args=["status"], stdin="", env={})
     payload, correlation_id = _build_request_envelope(
-        _server_core.KIND_INVOCATION, invocation_to_payload(invocation)
+        _dispatch.KIND_INVOCATION, invocation_to_payload(invocation)
     )
 
-    parsed = _server_core._parse_payload(payload)
+    parsed = _dispatch._parse_payload(payload)
 
-    assert parsed is not None, "Envelope did not parse"
+    assert isinstance(parsed, _dispatch._Accepted), "Envelope did not parse"
     assert parsed.correlation_id == correlation_id, "Envelope id was not carried"
-    validated = parsed.validate()
+    validated = parsed.request
     assert isinstance(validated, Invocation), "Envelope broke model construction"
     assert validated.command == "git", "Model body was not preserved"
     assert json.loads(payload)["correlation_id"] == correlation_id, "Wire field missing"

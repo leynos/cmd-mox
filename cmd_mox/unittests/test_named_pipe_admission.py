@@ -16,8 +16,8 @@ import typing as typ
 import pytest
 
 from cmd_mox.ipc import _observability, named_pipe
+from cmd_mox.ipc._dispatch import _RequestResult
 from cmd_mox.ipc._named_pipe_limits import acquire_client_slot
-from cmd_mox.ipc._server_core import _RequestResult
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,
     FakeWin32File,

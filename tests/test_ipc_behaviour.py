@@ -25,7 +25,7 @@ from cmd_mox.environment import (
     temporary_env,
 )
 from cmd_mox.ipc import Invocation, PassthroughResult, Response, _observability
-from cmd_mox.ipc._server_core import _encode_response
+from cmd_mox.ipc._dispatch import _encode_response
 from cmd_mox.ipc.server import CallbackIPCServer
 from cmd_mox.ipc.wire import response_from_payload
 from cmd_mox.unittests.test_invocation_journal import _shim_cmd_path
@@ -381,7 +381,7 @@ def test_raw_malformed_request_gets_a_rejection_frame(
     caplog: pytest.LogCaptureFixture, short_unix_socket_path: Path
 ) -> None:
     """Malformed wire bytes receive an error frame through the real server."""
-    caplog.set_level(logging.INFO, logger="cmd_mox.ipc._server_core")
+    caplog.set_level(logging.INFO, logger="cmd_mox.ipc._dispatch")
 
     socket_path = short_unix_socket_path
     with (

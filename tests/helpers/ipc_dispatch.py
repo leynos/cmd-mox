@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import typing as typ
 
-from cmd_mox.ipc import _observability, _server_core
+from cmd_mox.ipc import _dispatch, _observability
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -42,7 +42,7 @@ def dispatch_events(caplog: pytest.LogCaptureFixture) -> list[dict[str, object]]
     return [
         record.__dict__
         for record in caplog.records
-        if record.__dict__.get("operation") == _server_core.DISPATCH_OPERATION
+        if record.__dict__.get("operation") == _dispatch.DISPATCH_OPERATION
     ]
 
 

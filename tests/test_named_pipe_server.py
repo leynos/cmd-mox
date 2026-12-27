@@ -225,7 +225,7 @@ def test_named_pipe_server_passthrough_handler_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Passthrough exceptions keep their class over the named pipe."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     socket_path = tmp_path / "ipc.sock"
 
     def failing_handler(_result: PassthroughResult) -> Response:

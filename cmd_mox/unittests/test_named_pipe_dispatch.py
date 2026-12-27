@@ -13,8 +13,8 @@ import time
 import pytest
 
 from cmd_mox.ipc import _observability, named_pipe
+from cmd_mox.ipc._dispatch import _RequestResult
 from cmd_mox.ipc._named_pipe_limits import PipeReadCancelled
-from cmd_mox.ipc._server_core import _RequestResult
 from cmd_mox.ipc.windows import ERROR_BROKEN_PIPE, ERROR_NO_DATA
 from cmd_mox.unittests._named_pipe_fakes import (  # ruff: ignore[unused-import] - re-exported pytest fixtures
     UNEXPECTED_WINERROR,

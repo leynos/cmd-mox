@@ -13,8 +13,8 @@ from cmd_mox.ipc import (
     IPCServer,
     PassthroughResult,
     Response,
+    _dispatch,
     _observability,
-    _server_core,
 )
 from tests.helpers.ipc_dispatch import (
     assert_bounded_duration,
@@ -31,7 +31,7 @@ if typ.TYPE_CHECKING:
 # ``IPCServer`` only stores values, so nothing binds a socket and the module
 # needs no ``requires_unix_sockets`` gate.
 
-_ERROR_KINDS = [_server_core.KIND_INVOCATION, _server_core.KIND_PASSTHROUGH_RESULT]
+_ERROR_KINDS = [_dispatch.KIND_INVOCATION, _dispatch.KIND_PASSTHROUGH_RESULT]
 
 # Distinctive payload values that must never reach the dispatch record. Using
 # non-empty stream and argument values keeps the leak scan meaningful, since an
@@ -49,7 +49,7 @@ _SECRETS = (
 
 def _request_payload(kind: str) -> dict[str, object]:
     """Return a valid request payload for *kind*."""
-    if kind == _server_core.KIND_INVOCATION:
+    if kind == _dispatch.KIND_INVOCATION:
         return {
             "kind": kind,
             "command": "s3cr3t-command",
@@ -77,7 +77,7 @@ def _server_raising(socket_path: Path, kind: str, error: BaseException) -> IPCSe
         """Raise *error* from the passthrough callback."""
         raise error
 
-    if kind == _server_core.KIND_INVOCATION:
+    if kind == _dispatch.KIND_INVOCATION:
         return IPCServer(socket_path, handlers=IPCHandlers(handler=failing_invocation))
     return IPCServer(
         socket_path,
@@ -94,14 +94,14 @@ def test_request_pipeline_logs_handler_failure(
     message: str | None,
 ) -> None:
     """Handler failures should report the original class and bounded metadata."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     counters_before = _observability.counter_snapshot()
     expected_stderr = message or "ValueError"
     error = ValueError() if message is None else ValueError(message)
     ipc_server = _server_raising(tmp_path / "ipc.sock", kind, error)
 
     with _observability.capture_ipc_events() as emitted:
-        result = _server_core._request_pipeline(
+        result = _dispatch._request_pipeline(
             ipc_server, json.dumps(_request_payload(kind)).encode()
         )
 
@@ -116,7 +116,7 @@ def test_request_pipeline_logs_handler_failure(
     assert event["kind"] == kind, "Wrong request kind"
     assert event["outcome"] == "handler_error", "Wrong outcome"
     assert event["error_category"] == "ValueError", "Real exception class lost"
-    if kind == _server_core.KIND_PASSTHROUGH_RESULT:
+    if kind == _dispatch.KIND_PASSTHROUGH_RESULT:
         assert event["invocation_id"] == "passthrough-123", "Wrong invocation id"
     else:
         assert "invocation_id" not in event, "Invocation ID must be omitted"
@@ -152,12 +152,12 @@ def test_request_pipeline_propagates_control_flow_exceptions(
     case: _ControlFlowCase,
 ) -> None:
     """Control-flow exceptions must escape without a dispatch record."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     interrupt = case.exception_type(case.request_id)
     ipc_server = _server_raising(tmp_path / "ipc.sock", kind, interrupt)
 
     with pytest.raises(case.exception_type) as excinfo:
-        _server_core._request_pipeline(
+        _dispatch._request_pipeline(
             ipc_server, json.dumps(_request_payload(kind)).encode()
         )
 

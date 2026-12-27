@@ -17,7 +17,7 @@ from cmd_mox.ipc import (
     IPCServer,
     PassthroughResult,
     Response,
-    _server_core,
+    _dispatch,
     report_passthrough_result,
 )
 from tests.helpers.ipc_dispatch import dispatch_events
@@ -35,7 +35,7 @@ def test_ipcserver_passthrough_handler_exception(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A socket-level passthrough failure keeps the real exception class."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     socket_path = tmp_path / "ipc.sock"
 
     def failing_handler(_result: PassthroughResult) -> Response:
@@ -59,5 +59,5 @@ def test_ipcserver_passthrough_handler_exception(
     assert response.stderr == "boom", "The message must reach the shim unchanged"
     assert not response.stdout, "A failure must not emit stdout"
     [event] = dispatch_events(caplog)
-    assert event["kind"] == _server_core.KIND_PASSTHROUGH_RESULT, "Wrong kind"
+    assert event["kind"] == _dispatch.KIND_PASSTHROUGH_RESULT, "Wrong kind"
     assert event["error_category"] == "ValueError", "Real exception class lost"

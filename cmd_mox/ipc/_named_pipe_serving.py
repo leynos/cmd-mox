@@ -29,12 +29,12 @@ import typing as typ
 
 from . import _observability
 from ._connection_events import ConnectionReport, connection_reporter
+from ._dispatch import _request_pipeline
 from ._named_pipe_limits import (
     PipeReadCancelled,
     WorkerEvent,
     emit_worker_event,
 )
-from ._server_core import _request_pipeline
 from .windows import ERROR_BROKEN_PIPE, ERROR_NO_DATA, PipeMessageTooLargeError
 
 if typ.TYPE_CHECKING:
