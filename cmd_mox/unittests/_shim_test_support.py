@@ -43,6 +43,7 @@ class _DummyStdin:
         self._data = data
         self._is_tty = is_tty
         self.read_calls = 0
+        self.isatty_calls = 0
 
     def isatty(self) -> bool:
         """Report the terminal status configured for this test double.
@@ -52,6 +53,7 @@ class _DummyStdin:
         bool
             The terminal status supplied when the double was created.
         """
+        self.isatty_calls += 1
         return self._is_tty
 
     def read(self) -> str:

@@ -325,7 +325,7 @@ def test_windows_worker_rejects_late_completion(
         timeout=1.0,
         deadline=1.0,
         clock=clock,
-        plan=capture._Plan("win32", handle=_HANDLE),
+        plan=capture._Win32Plan(handle=_HANDLE, modules=harness.modules()),
         system=system,
     )
 
@@ -356,6 +356,10 @@ def test_windows_handle_completes_without_cancellation() -> None:
         == ""
     ), "an immediate EOF should capture no text"
     assert failures == [], "the reader asked for data after EOF"
+    windows = typ.cast("_WindowsSystemDouble", system.windows)
+    assert windows.module_requests == [None], (
+        "the reader should reuse modules resolved during planning"
+    )
     assert harness.cancelled == [], "a completed read must not be cancelled"
     assert harness.closed == [], "no thread handle should be opened"
 
@@ -433,47 +437,21 @@ def test_plan_falls_back_when_the_win32_modules_are_missing() -> None:
 def test_plan_for_a_windows_handle_records_the_resolved_handle() -> None:
     """The Windows plan carries the handle resolved from the stream."""
     stream = _Stream()
+    modules = (object(), object(), object())
     windows = _WindowsSystemDouble(
         windows_flag=True,
         handle_override=_HANDLE,
-        modules_override=(object(), object(), object()),
+        modules_override=modules,
     )
     system = _SystemDouble(windows=windows)
 
     plan = capture._plan_stdin(stream, system=system)
 
-    assert plan == capture._Plan("win32", handle=_HANDLE), (
-        "the Windows plan should record only its resolved handle"
+    assert plan == capture._Win32Plan(handle=_HANDLE, modules=modules), (
+        "the Windows plan should record its resolved handle and modules"
     )
     assert windows.handle_requests == [stream], (
         "the Windows handle was not resolved from the captured stream"
-    )
-
-
-# --- Read-time fallbacks ----------------------------------------------------
-
-
-def test_windows_read_falls_back_when_the_plan_lacks_a_handle() -> None:
-    """A Windows plan without a handle reads the stream directly."""
-    system = _SystemDouble(
-        windows=_WindowsSystemDouble(
-            windows_flag=True,
-            handle_override=None,
-            modules_override=(object(), object(), object()),
-        )
-    )
-    stream = _Stream("fallback with modules")
-    worker_capture = capture._Capture(
-        stream,
-        1.0,
-        1.0,
-        _Clock(),
-        capture._Plan("win32", handle=None),
-        system,
-    )
-
-    assert capture._read_win32(worker_capture) == "fallback with modules", (
-        "a handleless Windows plan did not fall back to a direct read"
     )
 
 
@@ -605,7 +583,7 @@ def test_windows_cancel_grace_uses_the_capture_clock(
         0.5,
         0.0,
         clock,
-        capture._Plan("win32", handle=_HANDLE),
+        capture._Win32Plan(handle=_HANDLE, modules=harness.modules()),
         system,
     )
 

@@ -32,7 +32,7 @@ def test_worker_spec_records_every_capture_field() -> None:
         1.25,
         3.5,
         clock,
-        capture._Plan("fallback"),
+        capture._FallbackPlan(),
         system,
     )
     abandoned: list[threading.Thread] = []

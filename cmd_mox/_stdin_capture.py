@@ -85,9 +85,6 @@ class _StdinStream(typ.Protocol):
     the strategies that need a descriptor resolve it dynamically.
     """
 
-    def isatty(self) -> bool:
-        """Return whether the stream is attached to a terminal."""
-
     @property
     def encoding(self) -> str | None:
         """Text encoding used by the stream."""
@@ -108,13 +105,41 @@ class _DescribedStream(typ.Protocol):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _Plan:
-    """Strategy chosen for one stream, plus what that strategy needs."""
+class _PollPlan:
+    """A pollable descriptor and its selected poller."""
 
-    strategy: _Strategy
-    descriptor: int | None = None
-    poller: _Poller | None = None
-    handle: object | None = None
+    descriptor: int
+    poller: _Poller
+    strategy: typ.Literal["poll"] = dataclasses.field(default="poll", init=False)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _RegularPlan:
+    """A regular-file descriptor read by a bounded worker."""
+
+    descriptor: int
+    strategy: typ.Literal["regular"] = dataclasses.field(default="regular", init=False)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Win32Plan:
+    """A Windows handle and the modules resolved while planning."""
+
+    handle: object
+    modules: tuple[object, object, object]
+    strategy: typ.Literal["win32"] = dataclasses.field(default="win32", init=False)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _FallbackPlan:
+    """A stream that requires a bounded plain-text reader worker."""
+
+    strategy: typ.Literal["fallback"] = dataclasses.field(
+        default="fallback", init=False
+    )
+
+
+type _Plan = _PollPlan | _RegularPlan | _Win32Plan | _FallbackPlan
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -209,8 +234,8 @@ def read_stdin(
     Parameters
     ----------
     stream:
-        Text stream to capture. A stream that reports itself as a terminal is
-        not read at all.
+        Text stream to capture. The shim excludes interactive streams before
+        calling this reader.
     timeout:
         Deadline in seconds, measured from the start of the capture. The shim
         passes what start-up left of the deadline it anchored from
@@ -227,7 +252,7 @@ def read_stdin(
     Returns
     -------
     str
-        The decoded text, empty for a terminal or empty input.
+        The decoded text, empty for empty input.
 
     Notes
     -----
@@ -236,9 +261,6 @@ def read_stdin(
     propagate from whichever read strategy ran; the shim reports them through
     its own bounded diagnostic.
     """
-    if stream.isatty():
-        # An interactive prompt belongs to the user; the shim must not consume it.
-        return ""
     # The deadline is computed once and shared by every step below, so a slow
     # stream cannot accumulate a fresh budget per chunk.
     deadline = options.clock() + timeout
@@ -249,14 +271,14 @@ def read_stdin(
     if options.on_selected is not None:
         options.on_selected(plan.strategy)
     capture = _Capture(stream, timeout, deadline, options.clock, plan, system)
-    match capture.plan.strategy:
-        case "win32":
+    match capture.plan:
+        case _Win32Plan():
             return _read_win32(capture)
-        case "regular":
+        case _RegularPlan():
             return _read_regular_file(capture)
-        case "poll":
+        case _PollPlan():
             return _read_polled(capture)
-        case _:
+        case _FallbackPlan():
             return _read_fallback(capture)
 
 
@@ -273,17 +295,17 @@ def _plan_stdin(stream: _StdinStream, *, system: StdinSystem = SYSTEM_STDIN) -> 
         handle = windows.stdin_handle(stream)
         # Require the pywin32 modules too: without them the read degrades to
         # the fallback worker, and the plan must name the strategy that runs.
-        if handle and windows.modules() is not None:
-            return _Plan("win32", handle=handle)
-        return _Plan("fallback")
+        if handle and (modules := windows.modules()) is not None:
+            return _Win32Plan(handle=handle, modules=modules)
+        return _FallbackPlan()
     try:
         descriptor = _stream_descriptor(stream)
     except (AttributeError, OSError, ValueError):
         # In-memory and test-double streams have no descriptor to wait on.
-        return _Plan("fallback")
+        return _FallbackPlan()
     poller = system.create_poller(descriptor)
     if poller is None:
-        return _Plan("fallback")
+        return _FallbackPlan()
     try:
         is_regular = system.is_regular_file(descriptor)
     except OSError:
@@ -293,8 +315,8 @@ def _plan_stdin(stream: _StdinStream, *, system: StdinSystem = SYSTEM_STDIN) -> 
         # keeps the polled read that already accepted it.
         is_regular = False
     if is_regular:
-        return _Plan("regular", descriptor=descriptor)
-    return _Plan("poll", descriptor=descriptor, poller=poller)
+        return _RegularPlan(descriptor=descriptor)
+    return _PollPlan(descriptor=descriptor, poller=poller)
 
 
 def _stream_descriptor(stream: _StdinStream) -> int:
@@ -341,15 +363,13 @@ def _stdin_decoder(
     )
 
 
-def _decode(decoder: io.IncrementalNewlineDecoder, chunk: bytes) -> str:
-    """Decode one chunk, finalizing the decoder at EOF.
-
-    Returns
-    -------
-    str
-        Decoded text for *chunk*.
-    """
-    return decoder.decode(chunk, final=not chunk)
+def _decode_until_eof(
+    decoder: io.IncrementalNewlineDecoder, chunks: cabc.Iterable[bytes]
+) -> str:
+    """Decode non-empty byte chunks and flush the decoder at EOF."""
+    decoded = [decoder.decode(chunk) for chunk in chunks]
+    decoded.append(decoder.decode(b"", final=True))
+    return "".join(decoded)
 
 
 def _worker_value[T](outcome: dict[str, object]) -> T:
@@ -451,9 +471,8 @@ def _read_regular_file(capture: _Capture) -> str:
     str
         The decoded text read through EOF.
     """
-    descriptor = capture.plan.descriptor
-    if descriptor is None:
-        return _read_fallback(capture)
+    plan = typ.cast("_RegularPlan", capture.plan)
+    descriptor = plan.descriptor
     decoder = _stdin_decoder(
         capture.stream,
         translate_newlines=capture.system.windows.is_windows,
@@ -464,13 +483,11 @@ def _read_regular_file(capture: _Capture) -> str:
 
     def read_all() -> str:
         """Read raw bytes from the descriptor until EOF and return the text."""
-        chunks: list[str] = []
         # Raw reads avoid holding TextIOWrapper's buffer lock if this worker
         # outlives the deadline and the interpreter starts shutting down.
-        while chunk := read_descriptor(descriptor, _READ_CHUNK):
-            chunks.append(decoder.decode(chunk))
-        chunks.append(_decode(decoder, b""))
-        return "".join(chunks)
+        return _decode_until_eof(
+            decoder, iter(partial(read_descriptor, descriptor, _READ_CHUNK), b"")
+        )
 
     return _await_worker(read_all, _worker_spec(capture, _do_not_cancel))
 
@@ -483,10 +500,9 @@ def _read_win32(capture: _Capture) -> str:
     str
         The decoded text read through EOF.
     """
-    handle = capture.plan.handle
-    modules = capture.system.windows.modules()
-    if handle is None or modules is None:
-        return _read_fallback(capture)
+    plan = typ.cast("_Win32Plan", capture.plan)
+    handle = plan.handle
+    modules = plan.modules
     win32_file = typ.cast("_Win32File", modules[0])
     win32_api = typ.cast("_bounded_thread._Win32Api", modules[1])
     win32_errors = typ.cast("_bounded_thread._PyWinTypes", modules[2])
@@ -540,11 +556,9 @@ def _read_win32_until_eof(
     str
         The decoded text read through EOF.
     """
-    chunks: list[str] = []
-    while chunk := _read_win32_chunk(win32file, pywintypes, handle):
-        chunks.append(decoder.decode(chunk))
-    chunks.append(_decode(decoder, b""))
-    return "".join(chunks)
+    return _decode_until_eof(
+        decoder, iter(partial(_read_win32_chunk, win32file, pywintypes, handle), b"")
+    )
 
 
 def _read_win32_chunk(
@@ -624,18 +638,17 @@ def _wait_for_readiness(context: _PollContext) -> None:
             return
 
 
-def _poll_context(capture: _Capture) -> _PollContext | None:
-    """Build the polled-read context, or ``None`` without a usable descriptor.
+def _poll_context(capture: _Capture) -> _PollContext:
+    """Build the polled-read context from a complete poll plan.
 
     Returns
     -------
-    _PollContext or None
-        Context for the polled reader, or ``None`` when the plan lacks one.
+    _PollContext
+        Context for the polled reader.
     """
-    descriptor = capture.plan.descriptor
-    poller = capture.plan.poller
-    if descriptor is None or poller is None:
-        return None
+    plan = typ.cast("_PollPlan", capture.plan)
+    descriptor = plan.descriptor
+    poller = plan.poller
     return _PollContext(
         descriptor, poller, capture.timeout, capture.deadline, capture.clock
     )
@@ -650,8 +663,6 @@ def _read_polled(capture: _Capture) -> str:
         The decoded text read through EOF.
     """
     context = _poll_context(capture)
-    if context is None:
-        return _read_fallback(capture)
     read_chunk = getattr(getattr(capture.stream, "buffer", None), "read1", None)
     if not callable(read_chunk):
         return _read_raw_polled(capture, context)
@@ -673,31 +684,26 @@ def _read_buffered(
     return _decode_polled_chunks(
         capture,
         context,
-        partial(_read_buffered_chunk, context, read_chunk),
+        partial(_read_buffered_chunk, read_chunk),
     )
 
 
 def _read_buffered_chunk(
-    context: _PollContext, read_chunk: cabc.Callable[[int], bytes | None]
+    read_chunk: cabc.Callable[[int], bytes | None],
 ) -> bytes | None:
     """Read a chunk while distinguishing a temporary empty read from EOF.
 
     Returns
     -------
     bytes or None
-        The next chunk, empty bytes at EOF, or ``None`` after a readiness wait.
+        The next chunk, empty bytes at EOF, or ``None`` for no progress.
     """
     try:
         chunk = read_chunk(_POLL_CHUNK)
     except BlockingIOError:
         # read1() may report "some bytes are ready, not enough for a line".
         chunk = None
-    if chunk:
-        return chunk
-    if chunk == b"":
-        return b""
-    _wait_for_readiness(context)
-    return None
+    return chunk
 
 
 def _decode_polled_chunks(
@@ -720,15 +726,21 @@ def _decode_polled_chunks(
         capture.stream,
         translate_newlines=capture.system.windows.is_windows,
     )
-    chunks: list[str] = []
+    return _decode_until_eof(decoder, _polled_chunks(context, next_chunk))
+
+
+def _polled_chunks(
+    context: _PollContext, next_chunk: cabc.Callable[[], bytes | None]
+) -> cabc.Iterator[bytes]:
+    """Yield ready chunks, retrying a buffered read that makes no progress."""
     while True:
         _wait_for_readiness(context)
         chunk = next_chunk()
         if chunk is None:
             continue
-        chunks.append(_decode(decoder, chunk))
         if not chunk:
-            return "".join(chunks)
+            return
+        yield chunk
 
 
 def _read_raw_polled(capture: _Capture, context: _PollContext) -> str:

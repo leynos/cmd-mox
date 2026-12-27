@@ -44,6 +44,7 @@ def test_create_invocation_skips_tty_stdin(monkeypatch: pytest.MonkeyPatch) -> N
     assert invocation.args == ["--flag"], "invocation arguments were not recorded"
     assert invocation.stdin == "", "TTY stdin must not be captured"
     assert dummy_stdin.read_calls == 0, "TTY stdin was read"
+    assert dummy_stdin.isatty_calls == 1, "TTY stdin was classified more than once"
     assert invocation.env["EXTRA"] == "value", "environment was not copied"
 
 
@@ -58,6 +59,7 @@ def test_create_invocation_reads_stdin_when_not_tty(
     invocation = _create_invocation("shim", timeout=1.0)
 
     assert invocation.stdin == "payload", "non-TTY stdin was not captured"
+    assert dummy_stdin.isatty_calls == 1, "stdin was classified more than once"
     assert dummy_stdin.read_calls == 1, "non-TTY stdin was not read exactly once"
 
 
