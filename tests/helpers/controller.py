@@ -126,13 +126,41 @@ def execute_command_with_details(
     env = os.environ | {params.env_var: params.env_val}
     decoded_args = decode_placeholders(params.args)
     argv = [params.cmd, *shlex.split(decoded_args)]
-    argv = escape_windows_batch_args(argv)
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - the test executes a command path prepared by the test harness
-        argv,
-        input=params.stdin,
+    return run_command_process(argv, check=params.check, env=env, stdin=params.stdin)
+
+
+def run_command_process(
+    argv: list[str],
+    *,
+    check: bool,
+    env: dict[str, str] | None = None,
+    stdin: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run a test command with bounded waiting and explicit input.
+
+    Parameters
+    ----------
+    argv : list[str]
+        Executable and unescaped arguments.
+    check : bool
+        Raise on a non-zero exit when true.
+    env : dict[str, str], optional
+        Child environment. Defaults to the current environment.
+    stdin : str, optional
+        Text to send. Without a payload the child receives immediate EOF.
+
+    Returns
+    -------
+    subprocess.CompletedProcess[str]
+        Exit status and captured text streams.
+    """
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - test-controlled executable
+        escape_windows_batch_args(argv),
+        input=stdin,
+        stdin=subprocess.DEVNULL if stdin is None else None,
         capture_output=True,
         text=True,
-        check=params.check,
+        check=check,
         shell=False,
         env=env,
         timeout=RUN_TIMEOUT_SECONDS,

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import textwrap
@@ -12,10 +11,12 @@ import typing as typ
 
 from pytest_bdd import parsers, then, when
 
+from examples._utils import resolve_command
 from tests.helpers.controller import (
+    RUN_TIMEOUT_SECONDS,
     CommandExecution,
-    escape_windows_batch_args,
     execute_command_with_details,
+    run_command_process,
 )
 from tests.helpers.parameters import (
     CommandInputs,
@@ -26,71 +27,6 @@ from tests.helpers.parameters import (
 
 if typ.TYPE_CHECKING:  # pragma: no cover - typing only
     from cmd_mox.controller import CmdMox
-
-
-def _try_resolve_windows_cmd(cmd: str) -> str | None:
-    """Try to resolve a .cmd variant on Windows if not already a .cmd file.
-
-    Returns
-    -------
-    str | None
-        The resolved ``.cmd`` path, or ``None`` if not on Windows, *cmd*
-        already ends in ``.cmd``, or no variant was found.
-    """
-    if os.name != "nt":
-        return None
-    if cmd.lower().endswith(".cmd"):
-        return None
-    return shutil.which(f"{cmd}.cmd")
-
-
-def _resolve_command(cmd: str) -> str:
-    """Return an executable path for *cmd*, respecting PATHEXT on Windows.
-
-    Returns
-    -------
-    str
-        The resolved executable path, or *cmd* unchanged if unresolved.
-    """
-    if resolved := shutil.which(cmd):
-        return resolved
-    if windows_cmd := _try_resolve_windows_cmd(cmd):
-        return windows_cmd
-    return cmd
-
-
-def _run(
-    argv: list[str],
-    *,
-    check: bool,
-    env: dict[str, str] | None = None,
-) -> subprocess.CompletedProcess[str]:
-    """Execute *argv* with consistent subprocess settings.
-
-    Parameters
-    ----------
-    argv : list[str]
-        Command invocation, including arguments.
-    check : bool
-        When True, raise :class:`CalledProcessError` for non-zero exits.
-    env : dict[str, str] or None
-        Environment for the child process, inheriting ``os.environ`` when
-        omitted.
-
-    Returns
-    -------
-    subprocess.CompletedProcess[str]
-        The completed command process and its captured output.
-    """
-    argv = escape_windows_batch_args(argv)
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - the test executes a command path prepared by the test harness
-        argv,
-        capture_output=True,
-        text=True,
-        check=check,
-        shell=False,
-        env=env,
-    )
 
 
 @when(
@@ -105,8 +41,8 @@ def run_command(mox: CmdMox, cmd: str) -> subprocess.CompletedProcess[str]:
     subprocess.CompletedProcess[str]
         The completed command process and its captured output.
     """
-    resolved = _resolve_command(cmd)
-    return _run([resolved], check=True)
+    resolved = resolve_command(cmd)
+    return run_command_process([resolved], check=True)
 
 
 @then(
@@ -138,7 +74,7 @@ def run_command_failure(cmd: str) -> subprocess.CompletedProcess[str]:
     subprocess.CompletedProcess[str]
         The completed command process and its captured output.
     """
-    return _run([_resolve_command(cmd)], check=False)
+    return run_command_process([resolve_command(cmd)], check=False)
 
 
 @when(
@@ -158,13 +94,13 @@ def run_command_env_failure(
         The completed command process and its captured output.
     """
     env = os.environ | {var: val}
-    return _run([_resolve_command(cmd)], check=False, env=env)
+    return run_command_process([resolve_command(cmd)], check=False, env=env)
 
 
 def _argv_for(cmd: str, args: str) -> list[str]:
     """Return the resolved argv for *cmd* and its placeholder-decoded arguments."""
     decoded = decode_placeholders(args)
-    return [_resolve_command(cmd), *shlex.split(decoded)]
+    return [resolve_command(cmd), *shlex.split(decoded)]
 
 
 @when(
@@ -187,7 +123,7 @@ def run_command_args(
     subprocess.CompletedProcess[str]
         The completed command process and its captured output.
     """
-    return _run(_argv_for(cmd, args), check=failure is None)
+    return run_command_process(_argv_for(cmd, args), check=failure is None)
 
 
 @when(
@@ -211,6 +147,8 @@ def run_shell_command(
         text=True,
         check=True,
         shell=True,
+        stdin=subprocess.DEVNULL,
+        timeout=RUN_TIMEOUT_SECONDS,
     )
 
 
@@ -282,7 +220,7 @@ def run_command_with_block(mox: CmdMox, cmd: str) -> subprocess.CompletedProcess
     original_env = os.environ.copy()
     with mox:
         mox.replay()
-        result = _run([_resolve_command(cmd)], check=True)
+        result = run_command_process([resolve_command(cmd)], check=True)
     assert os.environ == original_env, "Assertion failed"
     return result
 
@@ -347,4 +285,4 @@ def run_shim_sequence(sequence: str) -> subprocess.CompletedProcess[str]:
         """
     )
     argv = [sys.executable, "-c", script, *commands]
-    return subprocess.run(argv, capture_output=True, text=True, check=True, shell=False)  # ruff: ignore[subprocess-without-shell-equals-true] - the test executes a command path prepared by the test harness
+    return run_command_process(argv, check=True)

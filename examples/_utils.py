@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 
 
@@ -13,4 +14,8 @@ def resolve_command(name: str) -> str:
     str
         The resolved executable path, or ``name`` when it is not on ``PATH``.
     """
-    return shutil.which(name) or name
+    if resolved := shutil.which(name):
+        return resolved
+    if os.name == "nt" and not name.lower().endswith(".cmd"):
+        return shutil.which(f"{name}.cmd") or name
+    return name
