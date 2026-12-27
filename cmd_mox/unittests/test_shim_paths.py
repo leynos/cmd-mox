@@ -10,11 +10,10 @@ from pathlib import Path
 import pytest
 
 from cmd_mox import _path_utils as path_utils
+from cmd_mox import command_runner as runner
 from cmd_mox import shim
 from cmd_mox.command_runner import validate_override_path as _validate_override_path
-from cmd_mox.environment import CMOX_IPC_SOCKET_ENV, CMOX_REAL_COMMAND_ENV_PREFIX
-from cmd_mox.ipc import Invocation, PassthroughRequest, Response
-from cmd_mox.shim import _merge_passthrough_path, _resolve_passthrough_target
+from cmd_mox.ipc import Response
 from cmd_mox.unittests._shim_test_support import _DummyStdin
 
 if typ.TYPE_CHECKING:
@@ -113,7 +112,7 @@ def test_build_search_path_posix_merges_with_colon_pathsep(
     merged_path = " :/opt/bin::/custom/bin: "
     lookup_path = " :/usr/local/bin::/usr/bin: "
 
-    result = shim._build_search_path(merged_path, lookup_path, shim_dir=None)
+    result = runner._build_search_path(merged_path, lookup_path, shim_dir=None)
 
     assert result == ":".join([
         "/opt/bin",
@@ -132,7 +131,7 @@ def test_build_search_path_trims_and_preserves_order(
 
     merged_path = " :/usr/local/bin::/custom/bin: /another/bin :"
 
-    result = shim._build_search_path(merged_path, "", shim_dir=None)
+    result = runner._build_search_path(merged_path, "", shim_dir=None)
 
     assert result.split(":") == [
         "/usr/local/bin",
@@ -150,7 +149,7 @@ def test_build_search_path_filters_shim_directory(
     merged_path = os.pathsep.join([os.fspath(shim_dir), "/usr/local/bin"])
     lookup_path = os.pathsep.join(["/custom/bin", os.fspath(shim_dir)])
 
-    result = shim._build_search_path(merged_path, lookup_path, shim_dir=shim_dir)
+    result = runner._build_search_path(merged_path, lookup_path, shim_dir=shim_dir)
 
     assert result.split(os.pathsep) == ["/usr/local/bin", "/custom/bin"], (
         "the shim directory was not filtered from PATH"
@@ -164,10 +163,10 @@ def test_build_search_path_handles_missing_env_path(
     monkeypatch.setattr("cmd_mox._path_utils.IS_WINDOWS", False)
     lookup_path = os.pathsep.join(["/bin", "/usr/bin"])
 
-    assert shim._build_search_path(None, lookup_path, shim_dir=None) == lookup_path, (
+    assert runner._build_search_path(None, lookup_path, shim_dir=None) == lookup_path, (
         "missing PATH should fall back to the command lookup path"
     )
-    assert shim._build_search_path("", lookup_path, shim_dir=None) == lookup_path, (
+    assert runner._build_search_path("", lookup_path, shim_dir=None) == lookup_path, (
         "empty PATH should fall back to the command lookup path"
     )
 
@@ -253,117 +252,19 @@ def test_validate_override_path_accepts_relative_executable(
     assert result.is_absolute(), "resolved executable path was not absolute"
 
 
-def test_merge_passthrough_path_filters_shim_directory(
+def test_build_search_path_is_case_insensitive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The shim directory should be removed when constructing lookup paths."""
-    shim_dir = tmp_path / "shim"
-    shim_dir.mkdir()
-    socket_path = shim_dir / "ipc.sock"
-    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, os.fspath(socket_path))
-
-    env_path = os.pathsep.join([os.fspath(shim_dir), "/usr/bin", "/opt/tools"])
-    lookup_path = os.pathsep.join(["/custom/bin", "/usr/bin"])
-
-    merged = _merge_passthrough_path(env_path, lookup_path)
-
-    assert merged.split(os.pathsep) == ["/usr/bin", "/opt/tools", "/custom/bin"], (
-        "passthrough PATH merge retained the shim or lost a command directory"
-    )
-
-
-def test_merge_passthrough_path_is_case_insensitive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Duplicate entries differing only in case should collapse on Windows."""
-    monkeypatch.setattr(shim.os, "pathsep", ";")
+    """Duplicate entries differing only in case collapse on Windows."""
+    monkeypatch.setattr(runner.os, "pathsep", ";")
     monkeypatch.setattr("cmd_mox._path_utils.IS_WINDOWS", True)
     shim_dir = tmp_path / "Shim"
     shim_dir.mkdir()
-    socket_path = shim_dir / "ipc.sock"
-    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, os.fspath(socket_path))
 
-    separator = shim.os.pathsep
-    env_path = separator.join([os.fspath(shim_dir), r"C:\Tools"])
-    lookup_path = separator.join([r"c:\tools", r"C:\Other"])
+    env_path = ";".join([os.fspath(shim_dir), r"C:\Tools"])
+    lookup_path = ";".join([r"c:\tools", r"C:\Other"])
+    merged = runner._build_search_path(env_path, lookup_path, shim_dir)
 
-    merged = shim._merge_passthrough_path(env_path, lookup_path)
-
-    assert merged.split(separator) == [r"C:\Tools", r"C:\Other"], (
-        "Windows PATH merge did not deduplicate case-insensitive entries"
-    )
-
-
-def test_resolve_passthrough_target_prefers_override(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Environment overrides should bypass PATH resolution entirely."""
-    script = tmp_path / "real"
-    script.write_text("#!/bin/sh\necho real\n")
-    script.chmod(0o755)
-
-    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}echo", os.fspath(script))
-
-    directive = PassthroughRequest(
-        invocation_id="abc",
-        lookup_path="/bin",
-        extra_env={},
-        timeout=30,
-    )
-    invocation = Invocation(command="echo", args=[], stdin="", env={})
-    env = {"PATH": "/usr/bin"}
-
-    resolved = _resolve_passthrough_target(invocation, directive, env)
-
-    assert resolved == script, "configured executable override was not selected"
-
-
-def test_resolve_passthrough_target_merges_paths(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PATH resolution should exclude the shim directory and de-duplicate entries."""
-    shim_dir = tmp_path / "shim"
-    shim_dir.mkdir()
-    socket_path = shim_dir / "ipc.sock"
-    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, os.fspath(socket_path))
-
-    invocation = Invocation(command="echo", args=[], stdin="", env={})
-    directive = PassthroughRequest(
-        invocation_id="abc",
-        lookup_path=os.pathsep.join(["/custom/bin", "/usr/bin"]),
-        extra_env={},
-        timeout=30,
-    )
-    env = {
-        "PATH": _merge_passthrough_path(
-            os.pathsep.join([os.fspath(shim_dir), "/usr/bin"]),
-            directive.lookup_path,
-        )
-    }
-
-    captured_path: str | None = None
-
-    def fake_resolve(command: str, path: str, override: str | None = None) -> Path:
-        """Capture the lookup path and return the expected executable.
-
-        Returns
-        -------
-        Path
-            The executable path expected by the resolution test.
-        """
-        nonlocal captured_path
-        captured_path = path
-        assert override is None, "unexpected override bypassed PATH resolution"
-        return Path("/usr/bin/echo")
-
-    monkeypatch.setattr(shim, "resolve_command_with_override", fake_resolve)
-
-    resolved = _resolve_passthrough_target(invocation, directive, env)
-
-    assert isinstance(resolved, Path), "PATH lookup did not return an executable path"
-    assert captured_path == env["PATH"], (
-        "resolved lookup path was not passed to PATH search"
-    )
-    assert env["PATH"].split(os.pathsep) == ["/usr/bin", "/custom/bin"], (
-        "PATH search retained the shim directory or a duplicate entry"
+    assert merged.split(";") == [r"C:\Tools", r"C:\Other"], (
+        "Windows PATH merge retained the shim or duplicate entries"
     )

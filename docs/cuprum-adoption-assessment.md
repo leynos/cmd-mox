@@ -49,9 +49,10 @@ execution abstraction" goal. The resolution is recorded below.
 ### Passthrough launch: `cmd_mox/shim.py` and `cmd_mox/command_runner.py`
 
 This is the only production path that launches a real child. The shim receives a
-`PassthroughRequest` from the controller's IPC server, resolves the real
-executable (removing the shim directory from the search path so execution
-cannot recurse into the mock), and runs it.
+`PassthroughRequest` from the controller's IPC server and passes its shim
+directory and executable override to `run_passthrough()` in
+`command_runner.py`. That function builds the child environment, removes the
+shim directory from command lookup and `PATH`, then runs the real child.
 
 Classification: **Adapted**. The launch now goes through Cuprum inside
 `cmd_mox/_cuprum_execution.py`, and `execute_command` in `command_runner.py`
@@ -144,28 +145,20 @@ The Cuprum adoption found a pre-existing CPython 3.12 start-up failure when
 `cmd_mox.platform` as a compatibility import. The shim no longer needs an
 import-path bootstrap to preload the standard-library module.
 
-### `CommandRunner`: timeout holder, not a launcher
+### Passthrough timeout and command runner
 
-`CommandRunner` is retained as the owner of the 30-second passthrough timeout
-that the controller passes into each `PassthroughRequest`. It never launches
-anything; the launch happens in the shim.
-
-This adoption deleted the class's dead `run`, `_prepare_environment` and
-`_execute_command` methods. Once `execute_command` stopped calling
-`_execute_command`, nothing in production reached `run`, and the Skylos tier
-reported all three as dead code. Removing them is the same cleanup
-[issue #419](https://github.com/leynos/cmd-mox/issues/419) proposes; the rest
-of that issue — moving passthrough execution and deleting the runner entirely —
-is still open and out of scope here.
-
-Classification: **Retained** as a timeout holder and environment reference. It
-is bookkeeping, not process creation.
+The controller uses `PASSTHROUGH_TIMEOUT_SECONDS` for the 30-second child
+execution timeout sent in each `PassthroughRequest`. `run_passthrough()` in
+`command_runner.py` owns command resolution, environment construction and the
+real launch. Issue #419 removed the former `CommandRunner` timeout holder and
+moved the shim's path-selection logic here. The Cuprum adoption had already
+removed its unused `run`, `_prepare_environment` and `_execute_command` methods.
 
 ### `PassthroughCoordinator`
 
 Bookkeeping only: it records pending requests, times them, and finalizes
 results. It launches nothing. Classification: **Retained**, and out of scope by
-the same test as `CommandRunner`.
+the same test as `run_passthrough`.
 
 ### IPC socket and named-pipe transport: `cmd_mox/ipc/*`
 
@@ -186,8 +179,7 @@ means the standard library is deliberately kept.
 
 | Site                                                                                                                                        | Resolution                                                                         | Args / env / cwd                                                         | Streams                                      | Timeout / cleanup                                                                                                  | Errors                                                                     | Observability / platform         | Class                           |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- | -------------------------------- | ------------------------------- |
-| Passthrough launch (`shim.py` → `execute_command` → `_cuprum_execution`)                                                                    | absolute path from merged `PATH`, shim dir removed; `CMOX_REAL_COMMAND_*` override | argv verbatim; `PATH`+invocation+expectation env merged; no `cwd` change | text capture of stdout/stderr; stdin as text | controller-supplied timeout; `INHERIT` session; descendants not reaped; import excluded from IPC budget            | 127/126/124/126-generic; never a traceback; fallback timeout mapped to 124 | shim IPC events; POSIX + Windows | **Adapted**                     |
-| `CommandRunner`                                                                                                                             | none (bookkeeping)                                                                 | none                                                                     | none                                         | holds the 30 s timeout                                                                                             | none                                                                       | none                             | **Retained**                    |
+| Passthrough launch (`shim.py` → `run_passthrough` → `execute_command` → `_cuprum_execution`)                                                | absolute path from merged `PATH`, shim dir removed; `CMOX_REAL_COMMAND_*` override | argv verbatim; `PATH`+invocation+expectation env merged; no `cwd` change | text capture of stdout/stderr; stdin as text | controller-supplied timeout; `INHERIT` session; descendants not reaped; import excluded from IPC budget            | 127/126/124/126-generic; never a traceback; fallback timeout mapped to 124 | shim IPC events; POSIX + Windows | **Adapted**                     |
 | `PassthroughCoordinator`                                                                                                                    | none                                                                               | none                                                                     | none                                         | per-request timing                                                                                                 | none                                                                       | duration recorded                | **Retained**                    |
 | `cmd_mox/ipc/*`                                                                                                                             | none (transport)                                                                   | n/a                                                                      | byte stream over socket / named pipe         | transport deadlines                                                                                                | transport errors                                                           | shim IPC events; POSIX + Windows | **Retained** (excluded)         |
 | `shimgen.py`                                                                                                                                | none (writes links/`.cmd`)                                                         | n/a                                                                      | n/a                                          | n/a                                                                                                                | collision errors                                                           | `.cmd` on Windows                | **Retained**                    |
@@ -282,8 +274,8 @@ covers:
   showing each carries its own budget rather than serializing on one.
 
 The independent-deadline property has one limit: the passthrough _child_
-execution timeout is a fixed 30 seconds (from `CommandRunner.timeout`), not
-per-call, so a real child that outright times out while an overlapping peer
+execution timeout is a fixed 30 seconds (from `PASSTHROUGH_TIMEOUT_SECONDS`),
+not per-call, so a real child that outright times out while an overlapping peer
 succeeds would need a 30-second wall-clock wait. The coordinator's per-request
 independent timing is therefore covered at the unit level
 (`cmd_mox/unittests/test_controller_passthrough.py` with injected clocks), and

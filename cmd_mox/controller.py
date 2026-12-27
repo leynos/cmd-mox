@@ -20,7 +20,6 @@ from . import _lifecycle_checks, _path_utils
 from ._controller_dispatch import Phase, _DispatchRuntime
 from ._controller_verification import _VerificationRuntime
 from ._mock_rejection import RejectionLedger
-from .command_runner import CommandRunner
 from .environment import EnvironmentManager
 from .errors import (
     ExpectationConfigurationError,
@@ -142,7 +141,6 @@ class CmdMox(_DispatchRuntime, _VerificationRuntime):
             environment if environment is not None else EnvironmentManager()
         )
         self._server: CallbackIPCServer | CallbackNamedPipeServer | None = None
-        self._runner = CommandRunner(self.environment)
         self._entered = False
         self._phase = Phase.RECORD
         self._lifecycle_hint = lifecycle_hint

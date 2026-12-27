@@ -55,7 +55,7 @@ class PassthroughCoordinator:
     -------------------
     Pending entries are assigned a monotonic deadline of
     ``max(timeout, cleanup_ttl)`` from creation time. The ``timeout`` value
-    originates from :attr:`~cmd_mox.command_runner.CommandRunner.timeout`,
+    uses ``cmd_mox.command_runner.PASSTHROUGH_TIMEOUT_SECONDS``,
     while ``cleanup_ttl`` is set via this class's constructor. Because
     ``cleanup_ttl`` may exceed ``timeout``, entries can persist longer than
     the per-request timeout would suggest. Stale pending entries are pruned

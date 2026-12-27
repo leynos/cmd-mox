@@ -9,30 +9,10 @@ import subprocess
 import typing as typ
 from pathlib import Path
 
-from .ipc import Invocation, Response
+from . import _path_utils as path_utils
+from .ipc import Invocation, PassthroughRequest, Response
 
-if typ.TYPE_CHECKING:  # pragma: no cover - used for type hints
-    from .environment import EnvironmentManager
-
-
-class CommandRunner:
-    """Hold the passthrough timeout and the managed environment.
-
-    CmdMox launches real commands in the shim, not in the pytest process, so
-    this class no longer runs a command itself. It carries the timeout the
-    controller puts in each ``PassthroughRequest``; the launch belongs to
-    :func:`execute_command`.
-    """
-
-    def __init__(self, env_mgr: EnvironmentManager, *, timeout: float = 30.0) -> None:
-        """Store the environment manager and the subprocess timeout."""
-        self._env_mgr = env_mgr
-        self._timeout = timeout
-
-    @property
-    def timeout(self) -> float:
-        """The configured subprocess timeout."""
-        return self._timeout
+PASSTHROUGH_TIMEOUT_SECONDS = 30.0
 
 
 def validate_override_path(command: str, override: str) -> Path | Response:
@@ -101,6 +81,120 @@ def prepare_environment(
         A new mapping where extra overrides take precedence.
     """
     return {"PATH": original_path} | invocation_env | extra_env
+
+
+def _build_search_path(
+    merged_path: str | None,
+    lookup_path: str,
+    shim_dir: Path | None,
+) -> str:
+    """Build a search PATH excluding the shim directory.
+
+    Parameters
+    ----------
+    merged_path : str or None
+        Existing PATH entries to prepend.
+    lookup_path : str
+        Additional lookup entries.
+    shim_dir : pathlib.Path or None
+        Directory to exclude from the resulting search path.
+
+    Returns
+    -------
+    str
+        Ordered, de-duplicated path entries separated for the host platform.
+    """
+    shim_identity = (
+        path_utils.normalize_path_string(os.fspath(shim_dir))
+        if shim_dir is not None
+        else None
+    )
+    raw_entries: list[str] = []
+    if merged_path:
+        raw_entries.extend(merged_path.split(os.pathsep))
+    raw_entries.extend(lookup_path.split(os.pathsep))
+
+    path_parts: list[str] = []
+    seen: set[str] = set()
+
+    for raw_entry in raw_entries:
+        entry = raw_entry.strip()
+        if not entry:
+            continue
+        identity = path_utils.normalize_path_string(entry)
+        if shim_identity and identity == shim_identity:
+            continue
+        if identity in seen:
+            continue
+        seen.add(identity)
+        path_parts.append(entry)
+
+    return os.pathsep.join(path_parts)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PassthroughOptions:
+    """Process-specific inputs for one passthrough launch.
+
+    Attributes
+    ----------
+    shim_dir : pathlib.Path or None
+        Directory holding the active shims, excluded from child lookup.
+    override : str or None
+        Explicit real executable selected by the shim environment.
+    cuprum_available : bool
+        Whether the interpreter can launch through Cuprum.
+    """
+
+    shim_dir: Path | None
+    override: str | None
+    cuprum_available: bool = True
+
+
+def run_passthrough(
+    invocation: Invocation,
+    directive: PassthroughRequest,
+    *,
+    options: PassthroughOptions,
+) -> Response:
+    """Resolve and run a real command requested by a passthrough spy.
+
+    The shim directory is removed from both lookup and child ``PATH`` so the
+    real launch cannot invoke the same shim recursively.
+
+    Parameters
+    ----------
+    invocation : Invocation
+        The command, arguments, stdin and caller environment.
+    directive : PassthroughRequest
+        The original lookup path, expectation overrides and child timeout.
+    options : PassthroughOptions
+        Shim directory, executable override and selected launch backend.
+
+    Returns
+    -------
+    Response
+        The real command outcome or a command resolution error.
+    """
+    env = prepare_environment(
+        directive.lookup_path, directive.extra_env, invocation.env
+    )
+    env["PATH"] = _build_search_path(
+        env["PATH"], directive.lookup_path, options.shim_dir
+    )
+    resolved = resolve_command_with_override(
+        invocation.command, env["PATH"], options.override
+    )
+    if isinstance(resolved, Response):
+        return resolved
+    return execute_command(
+        resolved,
+        invocation,
+        env,
+        LaunchOptions(
+            timeout=directive.timeout, cuprum_available=options.cuprum_available
+        ),
+    )
 
 
 def _translate_launch_failure(

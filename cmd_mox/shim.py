@@ -37,12 +37,7 @@ from cmd_mox._shim_failures import (  # ruff: ignore[module-import-not-at-top-of
     _exit_ipc_error,
     _write_response_stream,
 )
-from cmd_mox.command_runner import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
-    LaunchOptions,
-    execute_command,
-    prepare_environment,
-    resolve_command_with_override,
-)
+from cmd_mox.command_runner import PassthroughOptions, run_passthrough  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
 from cmd_mox.environment import (  # ruff: ignore[module-import-not-at-top-of-file] - shim adds the package root before package imports
     CMOX_IPC_SOCKET_ENV,
     CMOX_IPC_TIMEOUT_ENV,
@@ -567,151 +562,24 @@ def _handle_passthrough(
         )
 
 
-def _shim_directory_from_env() -> Path | None:
-    """Return the shim directory recorded in the IPC socket variable, if any.
-
-    Returns
-    -------
-    pathlib.Path or None
-        Parent directory of the configured socket, or ``None`` when unset.
-    """
-    socket_path = os.environ.get(CMOX_IPC_SOCKET_ENV)
-    return Path(socket_path).parent if socket_path else None
-
-
-def _merge_passthrough_path(env_path: str | None, lookup_path: str) -> str:
-    """Combine PATH values while filtering the shim directory and duplicates.
-
-    Parameters
-    ----------
-    env_path : str or None
-        PATH value returned by the server environment preparation.
-    lookup_path : str
-        Fallback search path supplied by the passthrough directive.
-
-    Returns
-    -------
-    str
-        De-duplicated search path excluding the shim directory.
-    """
-    shim_dir = _shim_directory_from_env()
-    return _build_search_path(env_path, lookup_path, shim_dir)
-
-
-def _build_search_path(
-    merged_path: str | None,
-    lookup_path: str,
-    shim_dir: Path | None,
-) -> str:
-    """Build a search PATH excluding the shim directory.
-
-    Parameters
-    ----------
-    merged_path : str or None
-        Existing PATH entries to prepend.
-    lookup_path : str
-        Additional lookup entries.
-    shim_dir : pathlib.Path or None
-        Directory to exclude from the resulting search path.
-
-    Returns
-    -------
-    str
-        Ordered, de-duplicated path entries separated for the host platform.
-    """
-    shim_identity = (
-        path_utils.normalize_path_string(os.fspath(shim_dir))
-        if shim_dir is not None
-        else None
-    )
-    raw_entries: list[str] = []
-    if merged_path:
-        raw_entries.extend(merged_path.split(os.pathsep))
-    raw_entries.extend(lookup_path.split(os.pathsep))
-
-    path_parts: list[str] = []
-    seen: set[str] = set()
-
-    for raw_entry in raw_entries:
-        entry = raw_entry.strip()
-        if not entry:
-            continue
-        identity = path_utils.normalize_path_string(entry)
-        if shim_identity and identity == shim_identity:
-            continue
-        if identity in seen:
-            continue
-        seen.add(identity)
-        path_parts.append(entry)
-
-    return os.pathsep.join(path_parts)
-
-
-def _resolve_passthrough_target(
-    invocation: Invocation, directive: PassthroughRequest, env: dict[str, str]
-) -> Path | Response:
-    """Determine the executable path to use for passthrough execution.
-
-    Parameters
-    ----------
-    invocation : Invocation
-        Invocation whose command should be resolved.
-    directive : PassthroughRequest
-        Lookup path and passthrough settings from the server.
-    env : dict[str, str]
-        Environment used for command lookup.
-
-    Returns
-    -------
-    pathlib.Path or Response
-        Resolved executable path, or an error response when resolution fails.
-    """
-    search_path = env.get("PATH", directive.lookup_path)
-    return resolve_command_with_override(
-        invocation.command,
-        search_path,
-        override=os.environ.get(f"{CMOX_REAL_COMMAND_ENV_PREFIX}{invocation.command}"),
-    )
-
-
 def _run_real_command(
     invocation: Invocation,
     directive: PassthroughRequest,
     *,
     cuprum_available: bool = True,
 ) -> Response:
-    """Resolve and execute the real command as instructed by *directive*.
-
-    Parameters
-    ----------
-    invocation : Invocation
-        Invocation to pass to the real command.
-    directive : PassthroughRequest
-        Lookup path, environment, and timeout settings.
-    cuprum_available : bool, optional
-        Whether to launch through Cuprum, as decided by :meth:`warm` in
-        ``_handle_passthrough``. ``False`` selects the standard-library
-        fallback.
-
-    Returns
-    -------
-    Response
-        Real command result or a response describing resolution failure.
-    """
-    env = prepare_environment(
-        directive.lookup_path, directive.extra_env, invocation.env
-    )
-    env["PATH"] = _merge_passthrough_path(env.get("PATH"), directive.lookup_path)
-    resolved = _resolve_passthrough_target(invocation, directive, env)
-
-    if isinstance(resolved, Response):
-        return resolved
-
-    return execute_command(
-        resolved,
+    """Pass the shim's process environment to the real-command runner."""
+    socket_path = os.environ.get(CMOX_IPC_SOCKET_ENV)
+    shim_dir = Path(socket_path).parent if socket_path else None
+    override = os.environ.get(f"{CMOX_REAL_COMMAND_ENV_PREFIX}{invocation.command}")
+    return run_passthrough(
         invocation,
-        env,
-        LaunchOptions(timeout=directive.timeout, cuprum_available=cuprum_available),
+        directive,
+        options=PassthroughOptions(
+            shim_dir=shim_dir,
+            override=override,
+            cuprum_available=cuprum_available,
+        ),
     )
 
 

@@ -1239,7 +1239,8 @@ deprecated alias for `create_shims()`.
    copies the environment into an `Invocation`.
 6. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
    the reply sends the invocation through `_handle_passthrough()` and
-   `_run_real_command()`, and `report_passthrough_result()` returns the result.
+   `_run_real_command()` and `cmd_mox.command_runner.run_passthrough()`;
+   `report_passthrough_result()` returns the result.
 7. `_write_response()` applies the response environment, then writes `stdout`
    and `stderr`, then raises `SystemExit` with the response's status.
 8. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
@@ -1271,6 +1272,12 @@ exit-code contract. The rationale, the classification of every other execution
 site, and the retained-mechanism justifications are in
 [the Cuprum adoption assessment](cuprum-adoption-assessment.md).
 
+`cmd_mox.command_runner.run_passthrough()` builds the child's environment and
+search path, excludes the shim directory, resolves an executable override when
+set, and calls `execute_command()`. The controller supplies the shared
+`PASSTHROUGH_TIMEOUT_SECONDS` setting in each request. The shim only forwards
+its process-specific socket directory and override to this function.
+
 Implementation constraints for anyone editing this path:
 
 - **The Cuprum import is deferred to the passthrough branch.** Cuprum's import
@@ -1280,7 +1287,7 @@ Implementation constraints for anyone editing this path:
   the deferral in a child interpreter.
 - **Availability is threaded, not global.** `_cuprum_execution.warm()` returns a
   frozen `ImportOutcome(available, elapsed)`; the shim passes `available`
-  through `_run_real_command` and `execute_command` into
+  through `_run_real_command`, `run_passthrough` and `execute_command` into
   `run_command(cuprum_available=...)`. There is no module-level launch-backend
   state.
 - **The Cuprum import is excluded from the IPC budget.** The shim warms Cuprum
