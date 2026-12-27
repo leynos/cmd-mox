@@ -30,6 +30,8 @@ class TestReplayFluentAPI:
         result = spy.replay(fixture_path)
 
         assert result is spy
+        assert spy.replay_session is not None
+        assert spy.replay_session.strict_matching is True
 
     @pytest.mark.parametrize(
         "mode_case",
@@ -169,7 +171,9 @@ class TestReplayFluentAPI:
         mox = CmdMox()
         fixture_path = write_minimal_replay_fixture(tmp_path)
 
-        with pytest.raises(ValueError, match=r"replay.*passthrough"):
+        with pytest.raises(
+            ValueError, match=r"^replay\(\) cannot be combined with passthrough\(\)$"
+        ):
             mox.spy("git").passthrough().replay(fixture_path)
 
     def test_passthrough_rejects_replay_combination(self, tmp_path: Path) -> None:
@@ -177,7 +181,9 @@ class TestReplayFluentAPI:
         mox = CmdMox()
         fixture_path = write_minimal_replay_fixture(tmp_path)
 
-        with pytest.raises(ValueError, match=r"passthrough.*replay"):
+        with pytest.raises(
+            ValueError, match=r"^passthrough\(\) cannot be combined with replay\(\)$"
+        ):
             mox.spy("git").replay(fixture_path).passthrough()
 
     def test_replay_raises_when_session_already_attached(self, tmp_path: Path) -> None:
@@ -188,7 +194,10 @@ class TestReplayFluentAPI:
 
         spy = mox.spy("git").replay(first)
 
-        with pytest.raises(RuntimeError, match="already"):
+        with pytest.raises(
+            RuntimeError,
+            match=r"^replay\(\) already called; finalize the existing session first$",
+        ):
             spy.replay(second)
 
     @pytest.mark.parametrize("kind", ["stub", "mock"])
@@ -197,7 +206,7 @@ class TestReplayFluentAPI:
         mox = CmdMox()
         fixture_path = write_minimal_replay_fixture(tmp_path)
 
-        with pytest.raises(ValueError, match=r"replay.*only valid for spies"):
+        with pytest.raises(ValueError, match=r"^replay\(\) is only valid for spies$"):
             getattr(mox, kind)("git").replay(fixture_path)
 
 
