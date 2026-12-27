@@ -138,9 +138,13 @@ def handle_git(invocation):
 def test_two_git_calls(cmd_mox):
     git = cmd_mox.spy("git").runs(handle_git)
 
-    subprocess.run([shutil.which("git"), "fetch"], check=True)
+    subprocess.run([shutil.which("git"), "fetch"], stdin=subprocess.DEVNULL, check=True)
     head = subprocess.run(
-        [shutil.which("git"), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        [shutil.which("git"), "rev-parse", "HEAD"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout
 
     assert head == "abc123\n"
@@ -176,7 +180,9 @@ from cmd_mox import Any, Regex
 def test_clone(cmd_mox):
     cmd_mox.mock("git").with_matching_args(Regex(r"^clone$"), Any()).returns()
 
-    result = subprocess.run([shutil.which("git"), "clone", "https://example.com/repo.git"])
+    result = subprocess.run(
+        [shutil.which("git"), "clone", "https://example.com/repo.git"], stdin=subprocess.DEVNULL
+    )
 
     assert result.returncode == 0
 ```
@@ -195,7 +201,9 @@ from cmd_mox import Any
 def test_clone(cmd_mox):
     cmd_mox.mock("git").with_matching_args("clone", Any()).returns()
 
-    result = subprocess.run([shutil.which("git"), "clone", "https://example.com/repo.git"])
+    result = subprocess.run(
+        [shutil.which("git"), "clone", "https://example.com/repo.git"], stdin=subprocess.DEVNULL
+    )
 
     assert result.returncode == 0
 ```
@@ -289,7 +297,13 @@ def handler(invocation):
 def test_handler_reads_the_invocation(cmd_mox):
     cmd_mox.stub("greet").with_env({"HELLO": "world"}).runs(handler)
 
-    result = subprocess.run([shutil.which("greet")], capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        [shutil.which("greet")],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
 
     assert result.stdout == "world"
     assert "HELLO" not in os.environ
