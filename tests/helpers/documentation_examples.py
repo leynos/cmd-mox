@@ -7,8 +7,10 @@ it.
 ``tested-example``
     A Python fence the suite executes. A fence that defines ``test_*``
     functions runs under pytest with the CmdMox plugin enabled, exactly as a
-    reader's suite would run it; any other fence runs as a script. Either way
-    it must contain an ``assert`` so a passing run proves an outcome.
+    reader's suite would run it. Definition-only examples also use pytest so
+    custom collection patterns work; remaining fences run as scripts. Either way
+    a pytest example must execute an assertion, while a script must contain
+    a module-level ``assert``, so a passing run proves an outcome.
 ``conftest-example``
     A Python fence showing how to enable the plugin. The suite writes it as
     the ``conftest.py`` beside every pytest-style example from the same
@@ -109,13 +111,20 @@ class Example:
 
     @property
     def is_pytest_module(self) -> bool:
-        """Whether pytest would collect tests from the example's module.
+        """Whether the example should be checked under pytest.
 
-        A module-level ``test_*`` function or a ``Test*`` class makes the
-        example a pytest module, so its assertions run inside collected tests
-        rather than being skipped by a plain script run.
+        Conventional test names select pytest. Other top-level definitions
+        select pytest when the module has no script-level outcome check, so
+        custom collection patterns can still discover their tests.
         """
-        return any(_is_collected_test(node) for node in ast.parse(self.code).body)
+        statements = ast.parse(self.code).body
+        if any(_is_collected_test(node) for node in statements):
+            return True
+        has_definition = any(
+            isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            for node in statements
+        )
+        return has_definition and not _has_outcome_assertion(self.code)
 
 
 def _is_collected_test(node: ast.stmt) -> bool:
@@ -138,76 +147,10 @@ def _real_assertions(node: ast.AST) -> cabc.Iterator[ast.Assert]:
         yield from _real_assertions(child)
 
 
-def _class_opts_out_of_collection(body: list[ast.stmt]) -> bool:
-    """Return whether a ``Test*`` class body stops pytest collecting it.
-
-    Returns
-    -------
-    bool
-        Whether the class defines ``__init__`` or ``__new__``, or its final
-        top-level ``__test__`` assignment is falsy, matching pytest's rules.
-    """
-    dunder_test: object = True
-    for statement in body:
-        match statement:
-            case ast.Assign(
-                targets=[ast.Name(id="__test__")], value=ast.Constant(value=value)
-            ):
-                dunder_test = value
-            case ast.FunctionDef(name="__init__" | "__new__"):
-                return True
-            case _:
-                pass
-    return not dunder_test
-
-
-def _collected_test_bodies(
-    statements: cabc.Iterable[ast.stmt],
-) -> cabc.Iterator[ast.AST]:
-    """Yield the functions pytest collects from ``statements``.
-
-    This models pytest's default collection rules: ``test_*`` functions and
-    the ``test_*`` methods of ``Test*`` classes, including ``Test*`` classes
-    nested inside them, except classes that opt out with ``__test__ = False``
-    or by defining ``__init__``. Collection customised through configuration
-    or plugins is out of scope; the gated documents use the defaults.
-
-    Yields
-    ------
-    ast.AST
-        Each collected test function or method.
-    """
-    for node in statements:
-        match node:
-            case ast.ClassDef(name=name, body=body) if name.startswith(
-                "Test"
-            ) and not _class_opts_out_of_collection(body):
-                yield from _collected_test_bodies(body)
-            case ast.FunctionDef(name=name) | ast.AsyncFunctionDef(name=name) if (
-                name.startswith("test_")
-            ):
-                yield node
-            case _:
-                pass
-
-
 def _has_outcome_assertion(code: str) -> bool:
-    """Return whether running ``code`` checks something that can actually fail.
-
-    Only assertions that execute count: module-level statements, and the
-    bodies of the tests pytest collects. An ``assert`` on a constant, such as
-    ``assert True``, proves nothing, and one inside a helper function, a class
-    body, or a nested definition counts only if something runs it, which the
-    gate does not try to prove, so it is not accepted as the outcome check.
-
-    Returns
-    -------
-    bool
-        Whether the code executes at least one non-constant ``assert``.
-    """
+    """Return whether a script has a non-constant module-level assertion."""
     tree = ast.parse(code)
-    scopes: list[ast.AST] = [tree, *_collected_test_bodies(tree.body)]
-    return any(next(_real_assertions(scope), None) is not None for scope in scopes)
+    return next(_real_assertions(tree), None) is not None
 
 
 def _dedent_body(lines: list[str], indent: str) -> str:
@@ -311,7 +254,7 @@ def _consume_fence(
     if kind not in CHECKED:
         return end + 1, None
     code = _dedent_body(lines[start:end], indent)
-    if kind == "tested":
+    if kind == "tested" and not Example(path, name, kind, code).is_pytest_module:
         _require(
             _has_outcome_assertion(code),
             f"{path}:{start}: example has no outcome check",
@@ -552,23 +495,31 @@ def run_example(
     """
     module = workdir / f"test_{example.name.replace('-', '_')}.py"
     module.write_text(example.code, encoding="utf-8")
+    environment = _child_environment()
     if example.is_pytest_module:
         (workdir / "conftest.py").write_text(conftest, encoding="utf-8")
+        count_path = workdir / "assertion-count.txt"
+        environment["DOC_EXAMPLE_MODULE_PATH"] = str(module)
+        environment["DOC_EXAMPLE_ASSERTION_COUNT_PATH"] = str(count_path)
         command = [
             sys.executable,
             "-m",
             "pytest",
             "-p",
             "no:cacheprovider",
+            "-p",
+            "tests.helpers.documentation_assertion_plugin",
+            "-o",
+            "enable_assertion_pass_hook=true",
             "-q",
             module.name,
         ]
     else:
         command = [sys.executable, module.name]
-    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and generated file
         command,
         cwd=workdir,
-        env=_child_environment(),
+        env=environment,
         # A shim reads open stdin to EOF, so an inherited pipe would stall it.
         stdin=subprocess.DEVNULL,
         capture_output=True,
@@ -576,6 +527,16 @@ def run_example(
         check=False,
         timeout=120,
     )
+    if example.is_pytest_module and result.returncode == 0:
+        count = int(count_path.read_text(encoding="utf-8"))
+        if count == 0:
+            return subprocess.CompletedProcess(
+                result.args,
+                1,
+                result.stdout,
+                result.stderr + "\nexample has no executed assertions",
+            )
+    return result
 
 
 def describe_failure(example: Example, result: subprocess.CompletedProcess[str]) -> str:

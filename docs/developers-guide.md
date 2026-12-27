@@ -818,13 +818,13 @@ in `features/documentation.feature`. Design decision
 [8.10](python-native-command-mocking-design.md#810-design-decisions-for-api-documentation-completeness)
 records the rationale.
 
-| Marker                                | Fence                 | What the suite does                                                                                                                                                                                  |
-| ------------------------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<!-- tested-example: NAME -->`       | `python`              | Runs it in a fresh interpreter. A module-level `test_*` function or `Test*` class runs under pytest; anything else runs as a script. It must contain an `assert` on something other than a constant. |
-| `<!-- conftest-example: NAME -->`     | `python`              | Writes it as the `conftest.py` for that document's pytest examples. A document without one inherits the README's; at most one per document.                                                          |
-| `<!-- fixture-example: NAME -->`      | `json`                | Loads it with `FixtureFile.from_dict()`.                                                                                                                                                             |
-| `<!-- shell-example: NAME -->`        | `shell`               | Publishes it without running it.                                                                                                                                                                     |
-| `<!-- illustrative-example: NAME -->` | any declared language | Publishes it without running it, but only when a bullet elsewhere in the document names it and gives a reason.                                                                                       |
+| Marker                                | Fence                 | What the suite does                                                                                                                                                                                                      |
+| ------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `<!-- tested-example: NAME -->`       | `python`              | Runs it in a fresh interpreter. A module-level `test_*` function or `Test*` class runs under pytest and must execute a passing assertion; anything else runs as a script and needs a non-constant module-level `assert`. |
+| `<!-- conftest-example: NAME -->`     | `python`              | Writes it as the `conftest.py` for that document's pytest examples. A document without one inherits the README's; at most one per document.                                                                              |
+| `<!-- fixture-example: NAME -->`      | `json`                | Loads it with `FixtureFile.from_dict()`.                                                                                                                                                                                 |
+| `<!-- shell-example: NAME -->`        | `shell`               | Publishes it without running it.                                                                                                                                                                                         |
+| `<!-- illustrative-example: NAME -->` | any declared language | Publishes it without running it, but only when a bullet elsewhere in the document names it and gives a reason.                                                                                                           |
 
 _Table 2: Documentation example markers._
 
@@ -838,6 +838,11 @@ Rules contributors meet in practice:
   checkout first on `PYTHONPATH`, and no inherited `PYTEST_*`, `CMOX_*`, or
   `CMD_MOX_*` variables. Resolve shimmed commands with `shutil.which` so the
   example also holds on Windows.
+- Pytest examples enable pytest's assertion pass hook. The example gate counts
+  assertions reached in the example module and rejects a successful run with
+  none, including runs where a skip marker or collection settings hide them. An
+  example with only definitions also runs under pytest, so custom
+  `python_classes` or `python_functions` settings can collect its tests.
 
 Under mutation testing, the contracts that execute an example in a child
 interpreter — `test_published_example_behaves_as_documented` and
