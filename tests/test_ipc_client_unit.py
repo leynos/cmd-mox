@@ -736,3 +736,27 @@ def test_unix_request_shares_deadline_across_generated_io_phases(
             f"response-{index}".encode() for index in range(scenario.response_chunks)
         )
         assert response == expected, "The successful request lost response fragments"
+
+
+def test_passthrough_report_uses_explicit_endpoint(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A report keeps the endpoint captured before the child command ran."""
+    endpoint = tmp_path / "ipc.sock"
+    seen: list[pathlib.Path | None] = []
+
+    def fake_send(
+        kind: str, data: dict[str, typ.Any], context: _ConnectionContext
+    ) -> Response:
+        """Observe the endpoint stored in the client request context."""
+        seen.append(context.socket_path)
+        return Response(exit_code=0)
+
+    monkeypatch.setattr("cmd_mox.ipc.client._send_request", fake_send)
+    report_passthrough_result(
+        PassthroughResult(invocation_id="one", stdout="", stderr="", exit_code=0),
+        timeout=1.0,
+        socket_path=endpoint,
+    )
+
+    assert seen == [endpoint], "the report discarded its captured endpoint"

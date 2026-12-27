@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from cmd_mox import CmdMox, Invocation, Response, shim
+from cmd_mox import CmdMox, Invocation, Response
+from cmd_mox import _shim_runtime as shim
 from cmd_mox.ipc import _observability
 
 
@@ -38,9 +39,11 @@ def test_passthrough_spans(monkeypatch: pytest.MonkeyPatch) -> None:
         "passthrough.execute",
         "passthrough.finalize",
     ], "Missing or reordered passthrough phases"
-    assert invocation.invocation_id, "Preparation did not generate an identifier"
+    directive = response.passthrough
+    assert directive is not None, "Preparation did not return a directive"
+    assert directive.invocation_id, "Preparation did not generate an identifier"
     for span in spans:
-        assert span.correlation_id == invocation.invocation_id, "Lost request identity"
+        assert span.correlation_id == directive.invocation_id, "Lost request identity"
         assert span.duration_ms is not None, "Missing timing"
         assert span.duration_ms >= 0, "Invalid timing"
         assert span.outcome == "success", "Unexpected phase failure"

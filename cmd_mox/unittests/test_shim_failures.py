@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from cmd_mox._shim_failures import _redirect_descriptor_to_null
+from cmd_mox._shim_output import _redirect_descriptor_to_null
 
 
 @pytest.mark.parametrize(
@@ -40,9 +40,9 @@ def test_redirect_descriptor_to_null_closes_temporary_descriptor(
         close_calls.append(descriptor)
 
     with monkeypatch.context() as scoped:
-        scoped.setattr("cmd_mox._shim_failures.os.open", fake_open)
-        scoped.setattr("cmd_mox._shim_failures.os.dup2", fake_dup2)
-        scoped.setattr("cmd_mox._shim_failures.os.close", fake_close)
+        scoped.setattr("cmd_mox._shim_output.os.open", fake_open)
+        scoped.setattr("cmd_mox._shim_output.os.dup2", fake_dup2)
+        scoped.setattr("cmd_mox._shim_output.os.close", fake_close)
 
         _redirect_descriptor_to_null(1)
 

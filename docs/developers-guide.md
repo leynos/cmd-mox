@@ -1231,18 +1231,19 @@ deprecated alias for `create_shims()`.
    `_platform_support.py`, which cannot shadow the standard-library `platform`.
 2. The compatibility import `cmd_mox.platform` resolves to that same module
    through `cmd_mox.__init__`; the public helper exports keep their names.
-3. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
-   otherwise takes the executable name the shim was invoked under.
-4. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
-   monotonic deadline.
+3. `ShimConfig.from_environ()` reads the endpoint, timeout, command identity
+   and real-command override once. A missing endpoint or invalid timeout emits
+   a bounded `ipc.shim.config` event and exits with an `IPC error:` diagnostic.
+4. `main()` anchors one monotonic deadline from that validated config.
 5. `_create_invocation()` captures standard input under that deadline and
    copies the environment into an `Invocation`.
 6. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
    the reply sends the invocation through `_handle_passthrough()` and
    `_run_real_command()` and `cmd_mox.command_runner.run_passthrough()`;
    `report_passthrough_result()` returns the result.
-7. `_write_response()` applies the response environment, then writes `stdout`
-   and `stderr`, then raises `SystemExit` with the response's status.
+7. `_write_response()` writes `stdout` and `stderr`, then raises `SystemExit`
+   with the response's status. Response environment metadata does not alter the
+   short-lived shim process environment.
 8. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
     worker outlived its deadline does it flush the streams and call `os._exit()`
     with the same status.
@@ -1271,6 +1272,10 @@ The passthrough path runs the real command through the pinned Cuprum release
 exit-code contract. The rationale, the classification of every other execution
 site, and the retained-mechanism justifications are in
 [the Cuprum adoption assessment](cuprum-adoption-assessment.md).
+
+The shim passes the endpoint stored in `ShimConfig` to both `invoke_server()`
+and `report_passthrough_result()`. The IPC client still reads `CMOX_IPC_SOCKET`
+for callers that do not supply an endpoint.
 
 `cmd_mox.command_runner.run_passthrough()` builds the child's environment and
 search path, excludes the shim directory, resolves an executable override when
@@ -1537,9 +1542,9 @@ supported client and server names; `tests/test_ipc_public_api.py` pins that
 The runtime path through this stack is the same on both transports:
 
 1. The generated shim imports the package from its installed root.
-2. `_resolve_command_name()` determines which command the shim represents.
-3. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
-   monotonic deadline from it.
+2. `ShimConfig.from_environ()` binds the command identity, endpoint, timeout
+   and real-command override once.
+3. `main()` anchors one monotonic deadline from the validated timeout.
 4. `_create_invocation()` captures standard input within that deadline and
    copies the environment.
 5. `invoke_server()` encodes the invocation and sends it over the host's
@@ -1548,8 +1553,8 @@ The runtime path through this stack is the same on both transports:
    `handle_invocation`, and the controller's response travels back.
 7. A response carrying a passthrough directive sends the shim to the real
    command; `report_passthrough_result()` returns the result to the server.
-8. `_write_response()` applies any response environment, writes the standard
-   streams, and exits with the response's status.
+8. `_write_response()` writes the standard streams and exits with the response's
+   status. It does not mutate the shim process environment.
 
 Transport handling and dispatch stay apart: the transports own framing and
 connection limits, and the shared core owns parsing, validation, dispatch, and

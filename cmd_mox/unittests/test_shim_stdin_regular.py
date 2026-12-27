@@ -9,7 +9,7 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.shim import _create_invocation
+from cmd_mox._shim_runtime import _create_invocation
 from cmd_mox.unittests._shim_test_support import (
     _assert_exit_code,
     _DummyStdin,

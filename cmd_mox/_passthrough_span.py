@@ -12,13 +12,11 @@ from .ipc import _observability
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from .domain import Invocation, PassthroughRequest, PassthroughResult
-
 
 @contextlib.contextmanager
 def _passthrough_span(
     phase: typ.Literal["prepare", "execute", "finalize"],
-    request: Invocation | PassthroughRequest | PassthroughResult,
+    read_identifier: cabc.Callable[[], str | None],
 ) -> cabc.Generator[None]:
     """Read the identifier on exit because preparation may allocate it."""
     started = time.perf_counter()
@@ -31,7 +29,7 @@ def _passthrough_span(
             operation=f"passthrough.{phase}",
             duration_ms=_observability.elapsed_ms(started),
             outcome=outcome,
-            correlation_id=bounded_correlation_id(request.invocation_id),
+            correlation_id=bounded_correlation_id(read_identifier()),
         )
         # Logging in the shim could contaminate the child's stderr.
         if phase == "execute":

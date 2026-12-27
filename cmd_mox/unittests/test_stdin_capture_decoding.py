@@ -12,6 +12,7 @@ cannot hide behind a matching oracle.
 
 from __future__ import annotations
 
+import io
 import itertools
 import os
 import types
@@ -52,6 +53,7 @@ _TEXT = st.text(
 )
 # Fractions are mapped onto the payload length, keeping generated cut points
 # meaningful for both empty and multi-byte payloads.
+_ENCODINGS = st.sampled_from(["utf-8", "utf-16", "latin-1"])
 _SPLITS = st.lists(
     st.floats(
         min_value=0.0,
@@ -79,18 +81,20 @@ def _split(payload: bytes, fractions: cabc.Iterable[float]) -> list[bytes]:
     ]
 
 
-def _expected(text: str, *, translate_newlines: bool) -> str:
-    """Return the text the capture decoder contract produces for *text*.
+def _expected(payload: bytes, encoding: str, *, translate_newlines: bool) -> str:
+    """Read *payload* with the matching text wrapper settings.
 
     Returns
     -------
     str
-        *text* unchanged when newline translation is off, or with newlines
-        normalized when it is on, matching ``TextIOWrapper``.
+        The independent ``TextIOWrapper`` result.
     """
-    if translate_newlines:
-        return text.replace("\r\n", "\n").replace("\r", "\n")
-    return text
+    with io.TextIOWrapper(
+        io.BytesIO(payload),
+        encoding=encoding,
+        newline=None if translate_newlines else "",
+    ) as reference:
+        return reference.read()
 
 
 def _scripted(
@@ -116,6 +120,14 @@ def _scripted(
         return next(replay)
 
     return read
+
+
+def test_shared_decoder_flushes_an_incomplete_sequence_at_eof() -> None:
+    """A truncated final character raises instead of silently losing bytes."""
+    decoder = capture._stdin_decoder(_DescriptorStream(0), translate_newlines=False)
+
+    with pytest.raises(UnicodeDecodeError):
+        capture._decode_until_eof(decoder, [b"complete ", b"\xc3"])
 
 
 def _capture(
@@ -157,7 +169,7 @@ def _read_regular_bytes(payload: bytes, *, stream: object) -> str:
     try:
         result = capture._read_regular_file(
             _capture(
-                capture._Plan("regular", descriptor=read_fd),
+                capture._RegularPlan(descriptor=read_fd),
                 stream=typ.cast("capture._StdinStream", stream),
                 clock=_Clock(),
                 system=system,
@@ -242,13 +254,15 @@ def test_regular_file_defaults_to_strict_error_handling() -> None:
 
 @_POSIX_ONLY
 @settings(max_examples=40, deadline=None)
-@given(text=_TEXT, splits=_SPLITS)
+@given(text=_TEXT, splits=_SPLITS, encoding=_ENCODINGS)
 def test_regular_file_decode_is_independent_of_chunk_boundaries(
     text: str,
     splits: list[float],
+    encoding: str,
 ) -> None:
     """Regular-file reads decode a payload identically for every byte split."""
-    chunks = _split(text.encode(), splits)
+    payload = text.encode(encoding, errors="replace")
+    chunks = _split(payload, splits)
     read_fd, write_fd = os.pipe()
     os.close(write_fd)
     # A per-example system keeps the injected read local to each input; the
@@ -257,8 +271,8 @@ def test_regular_file_decode_is_independent_of_chunk_boundaries(
     try:
         result = capture._read_regular_file(
             _capture(
-                capture._Plan("regular", descriptor=read_fd),
-                stream=_DescriptorStream(read_fd),
+                capture._RegularPlan(descriptor=read_fd),
+                stream=_encoded_stream(read_fd, encoding),
                 clock=_Clock(),
                 system=system,
             )
@@ -266,12 +280,19 @@ def test_regular_file_decode_is_independent_of_chunk_boundaries(
     finally:
         os.close(read_fd)
 
-    assert result == _expected(text, translate_newlines=False), (
+    assert result == _expected(payload, encoding, translate_newlines=False), (
         "chunk boundaries changed the decoded text"
     )
 
 
-def _read_raw_polled_pipe(read_fd: int, chunks: list[bytes]) -> str:
+def _encoded_stream(descriptor: int, encoding: str) -> _DescriptorStream:
+    """Build a descriptor stream with the generated text encoding."""
+    stream = _DescriptorStream(descriptor)
+    stream.encoding = encoding
+    return stream
+
+
+def _read_raw_polled_pipe(read_fd: int, chunks: list[bytes], encoding: str) -> str:
     """Capture raw polled reads from *read_fd* replaying *chunks*.
 
     Returns
@@ -282,8 +303,8 @@ def _read_raw_polled_pipe(read_fd: int, chunks: list[bytes]) -> str:
     poller = _ScriptedPoller(events=[(0, 1)])
     return capture._read_raw_polled(
         _capture(
-            capture._Plan("poll", descriptor=read_fd, poller=poller),
-            stream=_DescriptorStream(read_fd),
+            capture._PollPlan(descriptor=read_fd, poller=poller),
+            stream=_encoded_stream(read_fd, encoding),
             clock=_Clock(),
             system=_SystemDouble(read_override=_scripted(chunks)),
         ),
@@ -291,7 +312,7 @@ def _read_raw_polled_pipe(read_fd: int, chunks: list[bytes]) -> str:
     )
 
 
-def _read_buffered_pipe(read_fd: int, chunks: list[bytes]) -> str:
+def _read_buffered_pipe(read_fd: int, chunks: list[bytes], encoding: str) -> str:
     """Capture buffered polled reads from *read_fd* replaying *chunks*.
 
     Returns
@@ -299,14 +320,15 @@ def _read_buffered_pipe(read_fd: int, chunks: list[bytes]) -> str:
     str
         The text decoded by the buffered polled strategy.
     """
+    stream = _DescriptorStdin(read_fd, buffer=_BufferedInput([*chunks, b""]))
+    stream.encoding = encoding
     return capture._read_polled(
         _capture(
-            capture._Plan(
-                "poll",
+            capture._PollPlan(
                 descriptor=read_fd,
                 poller=_ScriptedPoller(events=[(0, 1)]),
             ),
-            stream=_DescriptorStdin(read_fd, buffer=_BufferedInput([*chunks, b""])),
+            stream=stream,
             clock=_Clock(),
         )
     )
@@ -315,16 +337,18 @@ def _read_buffered_pipe(read_fd: int, chunks: list[bytes]) -> str:
 def _assert_decode_independent_of_chunk_boundaries(
     text: str,
     splits: list[float],
-    read: cabc.Callable[[int, list[bytes]], str],
+    encoding: str,
+    read: cabc.Callable[[int, list[bytes], str], str],
 ) -> None:
     """Assert *read* decodes *text* identically for every generated split."""
+    payload = text.encode(encoding, errors="replace")
     read_fd, write_fd = os.pipe()
     os.close(write_fd)
     try:
-        result = read(read_fd, _split(text.encode(), splits))
+        result = read(read_fd, _split(payload, splits), encoding)
     finally:
         os.close(read_fd)
-    assert result == _expected(text, translate_newlines=False), (
+    assert result == _expected(payload, encoding, translate_newlines=False), (
         "chunk boundaries changed the decoded text"
     )
 
@@ -338,27 +362,30 @@ def _assert_decode_independent_of_chunk_boundaries(
     ],
 )
 @settings(max_examples=40, deadline=None)
-@given(text=_TEXT, splits=_SPLITS)
+@given(text=_TEXT, splits=_SPLITS, encoding=_ENCODINGS)
 def test_polled_decode_is_independent_of_chunk_boundaries(
-    read: cabc.Callable[[int, list[bytes]], str],
+    read: cabc.Callable[[int, list[bytes], str], str],
     text: str,
     splits: list[float],
+    encoding: str,
 ) -> None:
     """Polled reads decode a payload identically for every byte split."""
-    _assert_decode_independent_of_chunk_boundaries(text, splits, read)
+    _assert_decode_independent_of_chunk_boundaries(text, splits, encoding, read)
 
 
 @settings(max_examples=40, deadline=None)
-@given(text=_TEXT, splits=_SPLITS)
+@given(text=_TEXT, splits=_SPLITS, encoding=_ENCODINGS)
 def test_windows_handle_decode_is_independent_of_chunk_boundaries(
     text: str,
     splits: list[float],
+    encoding: str,
 ) -> None:
     """Windows handle reads decode a payload identically for every byte split."""
-    chunks = _split(text.encode(), splits)
+    payload = text.encode(encoding, errors="replace")
+    chunks = _split(payload, splits)
     replay = iter([*chunks, b""])
     win32file = types.SimpleNamespace(ReadFile=lambda _handle, _size: (0, next(replay)))
-    stream = _DescriptorStream(0)
+    stream = _encoded_stream(0, encoding)
 
     result = capture._read_win32_until_eof(
         typ.cast("capture._Win32File", win32file),
@@ -367,7 +394,7 @@ def test_windows_handle_decode_is_independent_of_chunk_boundaries(
         capture._stdin_decoder(stream, translate_newlines=os.name == "nt"),
     )
 
-    assert result == _expected(text, translate_newlines=os.name == "nt"), (
+    assert result == _expected(payload, encoding, translate_newlines=os.name == "nt"), (
         "chunk boundaries changed the decoded text"
     )
 
@@ -383,7 +410,7 @@ def test_regular_file_decode_translates_newlines_on_windows() -> None:
         1.0,
         1.0,
         _Clock(),
-        capture._Plan("regular", descriptor=0),
+        capture._RegularPlan(descriptor=0),
         system,
     )
 

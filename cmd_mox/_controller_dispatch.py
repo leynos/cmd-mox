@@ -259,7 +259,8 @@ class _DispatchRuntime:
         self, double: CommandDouble, invocation: Invocation
     ) -> Response:
         """Record passthrough intent and return instructions for the shim."""
-        with _passthrough_span("prepare", invocation):
+        identifier = invocation.invocation_id
+        with _passthrough_span("prepare", lambda: identifier):
             overrides = apply_expectation_env(double, invocation)
             lookup_path = self.environment.original_environment.get(
                 "PATH", os.environ.get("PATH", "")
@@ -270,13 +271,16 @@ class _DispatchRuntime:
                 timeout=PASSTHROUGH_TIMEOUT_SECONDS,
                 extra_env=overrides or None,
             )
-            return self._passthrough_coordinator.prepare_request(
+            response = self._passthrough_coordinator.prepare_request(
                 double, invocation, config, expectation_env=overrides
             )
+            if response.passthrough is not None:
+                identifier = response.passthrough.invocation_id
+            return response
 
     def _handle_passthrough_result(self, result: PassthroughResult) -> Response:
         """Finalize a passthrough invocation once the shim reports results."""
-        with _passthrough_span("finalize", result):
+        with _passthrough_span("finalize", lambda: result.invocation_id):
             double, invocation, resp = self._passthrough_coordinator.finalize_result(
                 result
             )

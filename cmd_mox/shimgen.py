@@ -32,7 +32,7 @@ import warnings
 from pathlib import Path
 
 from cmd_mox import _path_utils as path_utils
-from cmd_mox.environment import ensure_dir_exists
+from cmd_mox.environment import CMOX_SHIM_COMMAND_ENV, ensure_dir_exists
 from cmd_mox.fs_retry import DEFAULT_UNLINK_RETRY, retry_unlink
 from cmd_mox.shim_health import (
     ShimHealth,
@@ -219,7 +219,7 @@ def _format_windows_launcher(python_executable: str, shim_path: Path) -> str:
         ":: user arguments. Enabling it would consume carets during %* expansion,\n"
         ":: changing the argv seen by Python when shims pass arguments through.\n"
         "setlocal ENABLEEXTENSIONS DISABLEDELAYEDEXPANSION\n"
-        'set "CMOX_SHIM_COMMAND=%~n0"\n'
+        f'set "{CMOX_SHIM_COMMAND_ENV}=%~n0"\n'
         f'"{escaped_python}" "{escaped_shim}" %*\n'
     )
 

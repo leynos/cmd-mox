@@ -89,10 +89,10 @@ def test_shim_forwards_streams() -> None:
 
 @scenario(
     str(FEATURES_DIR / "controller.feature"),
-    "shim merges environment overrides across invocations",
+    "shim response environment stays local to each invocation",
 )
-def test_shim_merges_env_overrides() -> None:
-    """Shim persists environment overrides between invocations."""
+def test_shim_response_environment_is_isolated() -> None:
+    """Response metadata never mutates later shim invocations."""
     pass
 
 

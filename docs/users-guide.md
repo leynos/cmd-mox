@@ -857,7 +857,7 @@ binary of the same name.
 The process that starts the shim must still receive `CMOX_IPC_SOCKET` and be
 able to reach the socket. Launchers such as `sudo` and systemd often filter the
 environment; configure them to pass the variable through, or the shim exits with
-`IPC socket not specified`.
+`IPC error: socket not specified`.
 
 ### Libraries that snapshot the environment
 
@@ -1542,8 +1542,10 @@ unwind, so the exit follows the deadline closely rather than exactly.
 
 ### Other shim errors
 
-- `IPC socket not specified`: the shim ran without `CMOX_IPC_SOCKET`, usually
-  because a launcher filtered the environment or replay had not started.
+- `IPC error: socket not specified`: the shim ran without `CMOX_IPC_SOCKET`,
+  usually because a launcher filtered the environment or replay had not started.
+- `IPC error: invalid CMOX_IPC_TIMEOUT`: the timeout is not a positive,
+  finite number of seconds.
 - `IPC error: ...` with another reason: the shim could not connect, or the
   exchange timed out.
 - A non-empty request that the test process cannot parse or validate gets a

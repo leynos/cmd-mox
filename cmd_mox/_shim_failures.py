@@ -4,24 +4,22 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import io
 import json
 import logging
-import os
 import sys
-import time
 import typing as typ
 
 from cmd_mox import _path_utils
 from cmd_mox._correlation import bounded_correlation_id
+from cmd_mox._shim_config import ShimConfigError
 from cmd_mox.errors import StdinTimeoutError
 from cmd_mox.ipc import _observability
 
-_SHIM_RESPONSE_STREAM_OPERATION = "ipc.shim.response_stream"
 _STDIN_READ_OPERATION: typ.Final[str] = "ipc.shim.stdin_read"
 
 type _FailureOperation = typ.Literal[
     "ipc_request",
+    "config",
     "stdin_read",
     "passthrough_report",
     "response_write",
@@ -32,17 +30,16 @@ type _ShimEventOperation = typ.Literal[
     "ipc.shim.response_stream",
     "ipc.shim.passthrough_report",
     "ipc.shim.ipc_request",
+    "ipc.shim.config",
 ]
-type _ShimEventOutcome = typ.Literal[
+type ShimEventOutcome = typ.Literal[
     "success", "read_failed", "write_failed", "flush_failed", "deadline_expired"
 ]
-type _ResponseFailure = tuple[
-    typ.Literal["response_write", "response_flush"], Exception
-]
+type ResponseFailure = tuple[typ.Literal["response_write", "response_flush"], Exception]
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class _ShimEventContext:
+class ShimEventContext:
     """Capture bounded metadata shared by one shim observability event.
 
     ``strategy``, ``worker_alive`` and ``outstanding_workers`` describe the
@@ -51,7 +48,7 @@ class _ShimEventContext:
     """
 
     operation: _ShimEventOperation
-    outcome: _ShimEventOutcome
+    outcome: ShimEventOutcome
     started: float
     correlation_id: str | None
     strategy: _observability.StdinStrategy | None = None
@@ -85,7 +82,7 @@ _ERROR_CATEGORIES: tuple[tuple[type[Exception], str], ...] = (
 )
 
 
-def _exit_ipc_error(
+def exit_ipc_error(
     exc: Exception,
     exit_code: int = 1,
     *,
@@ -107,12 +104,15 @@ def _safe_error_detail(exc: Exception, operation: _FailureOperation) -> str:
     str
         Safe message selected from the operation and timeout state.
     """
-    if isinstance(exc, StdinTimeoutError):
-        # This message is built by cmd-mox itself and carries only the
-        # configured deadline, so it can be printed verbatim. Every other
-        # exception is mapped to a fixed string so its text cannot leak.
-        return str(exc)
-    return _ERROR_DETAILS[isinstance(exc, TimeoutError), operation]
+    match exc:
+        case ShimConfigError():
+            return exc.safe_detail
+        case StdinTimeoutError():
+            # The timeout carries only the configured deadline. Other
+            # exception text could expose command or environment values.
+            return str(exc)
+        case _:
+            return _ERROR_DETAILS[isinstance(exc, TimeoutError), operation]
 
 
 def _bounded_error_category(exc: Exception) -> str:
@@ -133,8 +133,8 @@ def _bounded_error_category(exc: Exception) -> str:
     )
 
 
-def _emit_shim_event(
-    context: _ShimEventContext, *, error_category: str | None = None
+def emit_shim_event(
+    context: ShimEventContext, *, error_category: str | None = None
 ) -> None:
     """Emit bounded shim metadata without exception or stream content.
 
@@ -178,82 +178,6 @@ def _emit_shim_event(
     )
 
 
-def _emit_shim_failure(context: _ShimEventContext, exc: Exception) -> None:
+def emit_shim_failure(context: ShimEventContext, exc: Exception) -> None:
     """Emit bounded shim failure metadata without exception details."""
-    _emit_shim_event(context, error_category=_bounded_error_category(exc))
-
-
-def _write_response_stream(
-    stream_name: typ.Literal["stdout", "stderr"],
-    text: str,
-    *,
-    correlation_id: str | None = None,
-) -> _ResponseFailure | None:
-    """Write one response stream and return its failure, if any."""
-    stream = getattr(sys, stream_name)
-    started = time.perf_counter()
-
-    def record_failure(
-        outcome: typ.Literal["write_failed", "flush_failed"],
-        failure_started: float,
-        exc: Exception,
-    ) -> _ResponseFailure:
-        """Emit bounded failure metadata and replace the failed stream.
-
-        Returns
-        -------
-        _ResponseFailure
-            The failure operation and original exception.
-        """
-        failure_operation: typ.Literal["response_write", "response_flush"]
-        if outcome == "write_failed":
-            failure_operation = "response_write"
-        else:
-            failure_operation = "response_flush"
-        _emit_shim_failure(
-            _ShimEventContext(
-                _SHIM_RESPONSE_STREAM_OPERATION,
-                outcome,
-                failure_started,
-                correlation_id,
-            ),
-            exc,
-        )
-        _replace_failed_stream_with_sink(stream_name, stream)
-        return failure_operation, exc
-
-    try:
-        stream.write(text)
-    except (OSError, ValueError) as exc:
-        return record_failure("write_failed", started, exc)
-    started = time.perf_counter()
-    try:
-        stream.flush()
-    except (OSError, ValueError) as exc:
-        return record_failure("flush_failed", started, exc)
-    return None
-
-
-def _replace_failed_stream_with_sink(
-    stream_name: typ.Literal["stdout", "stderr"], failed_stream: object
-) -> None:
-    """Prevent interpreter shutdown from retrying a failed stream flush."""
-    original_name = f"__{stream_name}__"
-    original_stream = getattr(sys, original_name, None)
-    sink = io.StringIO()
-    if failed_stream is original_stream:
-        descriptor = 1 if stream_name == "stdout" else 2
-        _redirect_descriptor_to_null(descriptor)
-        setattr(sys, original_name, sink)
-    setattr(sys, stream_name, sink)
-
-
-def _redirect_descriptor_to_null(descriptor: int) -> None:
-    """Best-effort redirect of one descriptor to the null device."""
-    with contextlib.suppress(OSError):
-        sink_descriptor = os.open(os.devnull, os.O_WRONLY)
-        if sink_descriptor != descriptor:
-            try:
-                os.dup2(sink_descriptor, descriptor)
-            finally:
-                os.close(sink_descriptor)
+    emit_shim_event(context, error_category=_bounded_error_category(exc))

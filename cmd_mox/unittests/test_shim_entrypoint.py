@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
+from cmd_mox import _path_utils as path_utils
 from cmd_mox import shim
+from cmd_mox.environment import (
+    CMOX_IPC_SOCKET_ENV,
+    CMOX_IPC_TIMEOUT_ENV,
+    CMOX_SHIM_COMMAND_ENV,
+)
 from cmd_mox.ipc import Invocation, Response
 
 
@@ -18,15 +24,12 @@ def test_main_anchors_deadline_and_executes(
     each IPC step its own full timeout.
     """
     calls: list[object] = []
-    monkeypatch.setattr(shim.path_utils, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", is_windows)
     monkeypatch.setattr(shim.time, "monotonic", lambda: 100.0)
 
-    monkeypatch.setattr(
-        shim, "_resolve_command_name", lambda: calls.append("resolve") or "shim"
-    )
-    monkeypatch.setattr(
-        shim, "_validate_environment", lambda: calls.append("validate") or 1.0
-    )
+    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "/run/example.sock")
+    monkeypatch.setenv(CMOX_IPC_TIMEOUT_ENV, "1.0")
+    monkeypatch.setenv(CMOX_SHIM_COMMAND_ENV, "shim")
 
     invocation = Invocation(
         command="shim", args=[], stdin="", env={}, invocation_id="bootstrap-id"
@@ -43,7 +46,7 @@ def test_main_anchors_deadline_and_executes(
     monkeypatch.setattr(
         shim,
         "_execute_invocation",
-        lambda inv, timeout, *, deadline: (
+        lambda inv, timeout, *, deadline, config: (
             calls.append(("execute", inv, timeout, deadline)) or response
         ),
     )
@@ -60,8 +63,6 @@ def test_main_anchors_deadline_and_executes(
     shim.main()
 
     assert calls == [
-        "resolve",
-        "validate",
         (
             "create",
             "shim",
