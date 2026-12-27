@@ -189,90 +189,112 @@ def finalize_unstarted_session(session: RecordingSession) -> LifecycleError:
 @then("the fixture file exists on disk")
 def fixture_file_exists(session: RecordingSession) -> None:
     """Assert that the fixture file was written to disk."""
-    assert session.fixture_path.exists(), "Assertion failed"
+    assert session.fixture_path.exists(), "Expected session.fixture_path.exists()"
 
 
 @then("the fixture file does not exist")
 def fixture_file_does_not_exist(session: RecordingSession) -> None:
     """Assert that no fixture file was written."""
-    assert not session.fixture_path.exists(), "Assertion failed"
+    assert not session.fixture_path.exists(), "Unexpected session.fixture_path.exists()"
 
 
 @then("a lifecycle error is raised")
 def lifecycle_error_was_raised(lifecycle_error: LifecycleError) -> None:
     """Assert that a LifecycleError was captured."""
-    assert isinstance(lifecycle_error, LifecycleError), "Assertion failed"
+    assert isinstance(lifecycle_error, LifecycleError), (
+        "Expected isinstance(lifecycle_error, LifecycleError)"
+    )
 
 
 @then(parsers.re(r"the fixture contains (?P<count>\d+) recordings?"))
 def fixture_has_n_recordings(fixture: FixtureFile, count: str) -> None:
     """Assert the fixture contains exactly *count* recordings."""
-    assert len(fixture.recordings) == int(count), "Assertion failed"
+    assert len(fixture.recordings) == int(count), (
+        "len(fixture.recordings) should equal int(count)"
+    )
 
 
 @then(parsers.re(r"the fixture contains (?P<count>\d+) scrubbing rules?"))
 def fixture_has_n_scrubbing_rules(session: RecordingSession, count: str) -> None:
     """Assert the saved fixture contains exactly *count* scrubbing rules."""
     loaded = FixtureFile.load(session.fixture_path)
-    assert len(loaded.scrubbing_rules) == int(count), "Assertion failed"
+    assert len(loaded.scrubbing_rules) == int(count), (
+        "len(loaded.scrubbing_rules) should equal int(count)"
+    )
 
 
 @then(parsers.parse('the scrubbing rule pattern is "{pattern}"'))
 def scrubbing_rule_pattern_is(session: RecordingSession, pattern: str) -> None:
     """Assert the first saved rule has *pattern*."""
     loaded = FixtureFile.load(session.fixture_path)
-    assert loaded.scrubbing_rules[0].pattern == pattern, "Assertion failed"
+    assert loaded.scrubbing_rules[0].pattern == pattern, (
+        "loaded.scrubbing_rules[0].pattern should equal pattern"
+    )
 
 
 @then(parsers.parse('the scrubbing rule applied_to includes "{field}"'))
 def scrubbing_rule_applied_to_includes(session: RecordingSession, field: str) -> None:
     """Assert the first saved rule targets *field*."""
     loaded = FixtureFile.load(session.fixture_path)
-    assert field in loaded.scrubbing_rules[0].applied_to, "Assertion failed"
+    assert field in loaded.scrubbing_rules[0].applied_to, (
+        "field should be in loaded.scrubbing_rules[0].applied_to"
+    )
 
 
 @then(parsers.parse('the recording command is "{cmd}"'))
 def recording_command_is(fixture: FixtureFile, cmd: str) -> None:
     """Assert the first recording's command matches *cmd*."""
-    assert fixture.recordings[0].command == cmd, "Assertion failed"
+    assert fixture.recordings[0].command == cmd, (
+        "fixture.recordings[0].command should equal cmd"
+    )
 
 
 @then(parsers.parse('the recording args are "{args}"'))
 def recording_args_are(fixture: FixtureFile, args: str) -> None:
     """Assert the first recording's args match *args*."""
-    assert fixture.recordings[0].args == args.split(), "Assertion failed"
+    assert fixture.recordings[0].args == args.split(), (
+        "fixture.recordings[0].args should equal args.split()"
+    )
 
 
 @then(parsers.parse('the fixture env_subset does not contain "{key}"'))
 def env_subset_excludes(fixture: FixtureFile, key: str) -> None:
     """Assert the first recording's env_subset excludes *key*."""
-    assert key not in fixture.recordings[0].env_subset, "Assertion failed"
+    assert key not in fixture.recordings[0].env_subset, (
+        "key should be absent from fixture.recordings[0].env_subset"
+    )
 
 
 @then(parsers.parse('the fixture env_subset contains "{key}"'))
 def env_subset_includes(fixture: FixtureFile, key: str) -> None:
     """Assert the first recording's env_subset includes *key*."""
-    assert key in fixture.recordings[0].env_subset, "Assertion failed"
+    assert key in fixture.recordings[0].env_subset, (
+        "key should be in fixture.recordings[0].env_subset"
+    )
 
 
 @then("the fixture metadata contains the current platform")
 def metadata_has_platform(fixture: FixtureFile) -> None:
     """Assert fixture metadata platform matches the current platform."""
-    assert fixture.metadata.platform == sys.platform, "Assertion failed"
+    assert fixture.metadata.platform == sys.platform, (
+        "fixture.metadata.platform should equal sys.platform"
+    )
 
 
 @then("the fixture metadata contains a valid ISO8601 timestamp")
 def metadata_has_timestamp(fixture: FixtureFile) -> None:
     """Assert fixture metadata contains a valid, parseable ISO8601 timestamp."""
-    assert fixture.metadata.created_at, "Assertion failed"
+    assert fixture.metadata.created_at, "Expected fixture.metadata.created_at"
     parsed = dt.datetime.fromisoformat(fixture.metadata.created_at)
-    assert isinstance(parsed, dt.datetime), "Assertion failed"
+    assert isinstance(parsed, dt.datetime), "Expected isinstance(parsed, dt.datetime)"
 
 
 @then("the fixture metadata contains the Python version")
 def metadata_has_python_version(fixture: FixtureFile) -> None:
     """Assert fixture metadata python_version matches the current runtime."""
-    assert fixture.metadata.python_version == sys.version, "Assertion failed"
+    assert fixture.metadata.python_version == sys.version, (
+        "fixture.metadata.python_version should equal sys.version"
+    )
 
 
 # -- Steps for fixture migration scenario ------------------------------------
@@ -331,20 +353,28 @@ def load_fixture_file(fixture_path: Path) -> FixtureFile:
 @then(parsers.parse('the loaded fixture has version "{version}"'))
 def loaded_fixture_has_version(loaded_fixture: FixtureFile, version: str) -> None:
     """Assert the loaded fixture's version matches."""
-    assert loaded_fixture.version == version, "Assertion failed"
+    assert loaded_fixture.version == version, (
+        "loaded_fixture.version should equal version"
+    )
 
 
 @then(parsers.re(r"the loaded fixture contains (?P<count>\d+) recordings?"))
 def loaded_fixture_has_n_recordings(loaded_fixture: FixtureFile, count: str) -> None:
     """Assert the loaded fixture contains exactly *count* recordings."""
-    assert len(loaded_fixture.recordings) == int(count), "Assertion failed"
+    assert len(loaded_fixture.recordings) == int(count), (
+        "len(loaded_fixture.recordings) should equal int(count)"
+    )
 
 
 @then("the loaded fixture metadata is preserved")
 def loaded_fixture_metadata_preserved(loaded_fixture: FixtureFile) -> None:
     """Assert key metadata fields survive migration unchanged."""
-    assert loaded_fixture.metadata.cmdmox_version == "0.1.0", "Assertion failed"
-    assert loaded_fixture.metadata.platform == sys.platform, "Assertion failed"
+    assert loaded_fixture.metadata.cmdmox_version == "0.1.0", (
+        "loaded_fixture.metadata.cmdmox_version should equal '0.1.0'"
+    )
+    assert loaded_fixture.metadata.platform == sys.platform, (
+        "loaded_fixture.metadata.platform should equal sys.platform"
+    )
 
 
 # -- Steps for atomic fixture persistence scenarios --------------------------
@@ -470,7 +500,7 @@ def new_session_records_and_finalizes(
 def fixture_file_loads_with_one_recording(fixture_context: _FixtureContext) -> None:
     """Assert the fixture on disk is loadable and holds one recording."""
     loaded = FixtureFile.load(fixture_context.path)
-    assert len(loaded.recordings) == 1, "Assertion failed"
+    assert len(loaded.recordings) == 1, "len(loaded.recordings) should equal 1"
 
 
 @then("the fixture file still loads with 1 recording")
@@ -480,7 +510,7 @@ def fixture_file_still_loads_with_one_recording(
     """Assert the previous fixture survived the failed save."""
     assert fixture_context.error is not None, "finalizing should have failed"
     loaded = FixtureFile.load(fixture_context.path)
-    assert len(loaded.recordings) == 1, "Assertion failed"
+    assert len(loaded.recordings) == 1, "len(loaded.recordings) should equal 1"
 
 
 @then("the fixture file is readable and writable only by its owner")

@@ -195,7 +195,9 @@ def spy_with_corrupt_replay_fixture(
 @then(parsers.cfparse('the spy "{cmd}" should not have a replay session attached'))
 def spy_has_no_replay_session(mox: CmdMox, cmd: str) -> None:
     """Assert the spy has no attached replay session."""
-    assert not mox.spies[cmd].has_replay_session, "Assertion failed"
+    assert not mox.spies[cmd].has_replay_session, (
+        "Unexpected mox.spies[cmd].has_replay_session"
+    )
 
 
 @then(parsers.cfparse('the invocation error message should contain "{text}"'))
@@ -203,4 +205,4 @@ def invocation_error_contains(
     invocation_error: UnexpectedCommandError, text: str
 ) -> None:
     """Assert the captured invocation error contains *text*."""
-    assert text in str(invocation_error), "Assertion failed"
+    assert text in str(invocation_error), "text should be in str(invocation_error)"

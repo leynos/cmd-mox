@@ -345,9 +345,15 @@ def test_call_hook_does_not_warn_on_ordinary_test_failure(
     )
     output = result.stdout.str() + result.stderr.str()
 
-    assert result.ret == pytest.ExitCode.TESTS_FAILED, "Assertion failed"
-    assert "AssertionError: ordinary test failure" in output, "Assertion failed"
-    assert "PluggyTeardownRaisedWarning" not in output, "Assertion failed"
+    assert result.ret == pytest.ExitCode.TESTS_FAILED, (
+        "result.ret should equal pytest.ExitCode.TESTS_FAILED"
+    )
+    assert "AssertionError: ordinary test failure" in output, (
+        "'AssertionError: ordinary test failure' should be in output"
+    )
+    assert "PluggyTeardownRaisedWarning" not in output, (
+        "'PluggyTeardownRaisedWarning' should be absent from output"
+    )
 
 
 @pytest.mark.parametrize(
@@ -414,11 +420,21 @@ def test_call_hook_preserves_body_exception_during_verification_failure(
     )
     output = result.stdout.str() + result.stderr.str()
 
-    assert result.ret == test_case.expected_exit, "Assertion failed"
-    assert f"{exception_name}: {test_case.message}" in output, "Assertion failed"
-    assert "Failed: cmd_mox verification" not in output, "Assertion failed"
-    assert "cmd_mox teardown failure" not in output, "Assertion failed"
-    assert "PluggyTeardownRaisedWarning" not in output, "Assertion failed"
+    assert result.ret == test_case.expected_exit, (
+        "result.ret should equal test_case.expected_exit"
+    )
+    assert f"{exception_name}: {test_case.message}" in output, (
+        "Output must name the exception and explain its cause"
+    )
+    assert "Failed: cmd_mox verification" not in output, (
+        "'Failed: cmd_mox verification' should be absent from output"
+    )
+    assert "cmd_mox teardown failure" not in output, (
+        "'cmd_mox teardown failure' should be absent from output"
+    )
+    assert "PluggyTeardownRaisedWarning" not in output, (
+        "'PluggyTeardownRaisedWarning' should be absent from output"
+    )
 
 
 def test_teardown_error_reports_failure(

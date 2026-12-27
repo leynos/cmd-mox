@@ -106,10 +106,10 @@ def test_ipcserver_default_invocation_behaviour(
         invocation = Invocation(command="cmd", args=["--flag"], stdin="", env={})
         response = invoke_server(invocation, timeout=1.0)
 
-    assert response.stdout == "cmd", "Assertion failed"
+    assert response.stdout == "cmd", "response.stdout should equal 'cmd'"
     assert isinstance(response.stderr, str), "stderr must be a string"
-    assert not response.stderr, "Assertion failed"
-    assert response.exit_code == 0, "Assertion failed"
+    assert not response.stderr, "Unexpected response.stderr"
+    assert response.exit_code == 0, "response.exit_code should equal 0"
 
 
 @pytest.mark.usefixtures("tmp_path")
@@ -136,11 +136,11 @@ def test_ipcserver_invocation_handler(
         invocation = Invocation(command="cmd", args=["--flag"], stdin="", env={})
         response = invoke_server(invocation, timeout=1.0)
 
-    assert seen, "Assertion failed"
-    assert seen[0].command == "cmd", "Assertion failed"
-    assert response.stdout == "handled", "Assertion failed"
-    assert response.stderr == "err", "Assertion failed"
-    assert response.exit_code == 2, "Assertion failed"
+    assert seen, "Expected seen"
+    assert seen[0].command == "cmd", "seen[0].command should equal 'cmd'"
+    assert response.stdout == "handled", "response.stdout should equal 'handled'"
+    assert response.stderr == "err", "response.stderr should equal 'err'"
+    assert response.exit_code == 2, "response.exit_code should equal 2"
 
 
 @pytest.mark.usefixtures("tmp_path")
@@ -160,10 +160,12 @@ def test_ipcserver_handler_exception(
         invocation = Invocation(command="cmd", args=[], stdin="", env={})
         response = invoke_server(invocation, timeout=1.0)
 
-    assert response.exit_code == 1, "Assertion failed"
-    assert "handler failed" in response.stderr, "Assertion failed"
+    assert response.exit_code == 1, "response.exit_code should equal 1"
+    assert "handler failed" in response.stderr, (
+        "'handler failed' should be in response.stderr"
+    )
     assert isinstance(response.stdout, str), "stdout must be a string"
-    assert not response.stdout, "Assertion failed"
+    assert not response.stdout, "Unexpected response.stdout"
 
 
 @pytest.mark.usefixtures("tmp_path")
@@ -183,10 +185,12 @@ def test_ipcserver_default_passthrough_error(
         )
         response = report_passthrough_result(result, timeout=1.0)
 
-    assert response.exit_code == 1, "Assertion failed"
-    assert "Unhandled passthrough result for 123" in response.stderr, "Assertion failed"
+    assert response.exit_code == 1, "response.exit_code should equal 1"
+    assert "Unhandled passthrough result for 123" in response.stderr, (
+        "'Unhandled passthrough result for 123' should be in response.stderr"
+    )
     assert isinstance(response.stdout, str), "stdout must be a string"
-    assert not response.stdout, "Assertion failed"
+    assert not response.stdout, "Unexpected response.stdout"
 
 
 @pytest.mark.usefixtures("tmp_path")
@@ -226,10 +230,12 @@ def test_ipcserver_passthrough_handler(
         )
         response = report_passthrough_result(result, timeout=1.0)
 
-    assert seen, "Assertion failed"
-    assert seen[0].invocation_id == "123", "Assertion failed"
-    assert response.stdout == "passthrough", "Assertion failed"
-    assert response.exit_code == 5, "Assertion failed"
+    assert seen, "Expected seen"
+    assert seen[0].invocation_id == "123", "seen[0].invocation_id should equal '123'"
+    assert response.stdout == "passthrough", (
+        "response.stdout should equal 'passthrough'"
+    )
+    assert response.exit_code == 5, "response.exit_code should equal 5"
 
 
 def test_handle_invocation_default(tmp_path: Path) -> None:
@@ -239,10 +245,10 @@ def test_handle_invocation_default(tmp_path: Path) -> None:
 
     response = server.handle_invocation(invocation)
 
-    assert response.stdout == "cmd", "Assertion failed"
+    assert response.stdout == "cmd", "response.stdout should equal 'cmd'"
     assert isinstance(response.stderr, str), "stderr must be a string"
-    assert not response.stderr, "Assertion failed"
-    assert response.exit_code == 0, "Assertion failed"
+    assert not response.stderr, "Unexpected response.stderr"
+    assert response.exit_code == 0, "response.exit_code should equal 0"
 
 
 def test_handle_invocation_custom_handler(tmp_path: Path) -> None:
@@ -262,10 +268,12 @@ def test_handle_invocation_custom_handler(tmp_path: Path) -> None:
 
     response = server.handle_invocation(invocation)
 
-    assert [item.command for item in seen] == ["cmd"], "Assertion failed"
-    assert response.stdout == "handled", "Assertion failed"
-    assert response.stderr == "err", "Assertion failed"
-    assert response.exit_code == 3, "Assertion failed"
+    assert [item.command for item in seen] == ["cmd"], (
+        "[item.command for item in seen] should equal ['cmd']"
+    )
+    assert response.stdout == "handled", "response.stdout should equal 'handled'"
+    assert response.stderr == "err", "response.stderr should equal 'err'"
+    assert response.exit_code == 3, "response.exit_code should equal 3"
 
 
 def test_parse_payload_handles_invalid_utf8(caplog: pytest.LogCaptureFixture) -> None:
@@ -274,8 +282,8 @@ def test_parse_payload_handles_invalid_utf8(caplog: pytest.LogCaptureFixture) ->
 
     result = _server_core._parse_payload(b"\xff\xfe")
 
-    assert result is None, "Assertion failed"
-    assert "malformed JSON" in caplog.text, "Assertion failed"
+    assert result is None, "result should be None"
+    assert "malformed JSON" in caplog.text, "'malformed JSON' should be in caplog.text"
 
 
 @pytest.mark.parametrize(
@@ -324,11 +332,15 @@ def test_parse_payload_returns_handler_metadata(
 
     parsed = _server_core._parse_payload(raw)
 
-    assert parsed is not None, "Assertion failed"
-    assert parsed.kind == kind, "Assertion failed"
-    assert parsed.validator is expected_validator, "Assertion failed"
-    assert parsed.processor is expected_processor, "Assertion failed"
-    assert parsed.payload == payload, "Assertion failed"
+    assert parsed is not None, "parsed should not be None"
+    assert parsed.kind == kind, "parsed.kind should equal kind"
+    assert parsed.validator is expected_validator, (
+        "parsed.validator should be expected_validator"
+    )
+    assert parsed.processor is expected_processor, (
+        "parsed.processor should be expected_processor"
+    )
+    assert parsed.payload == payload, "parsed.payload should equal payload"
 
 
 def test_request_pipeline_validates_and_dispatches(tmp_path: Path) -> None:
@@ -356,11 +368,11 @@ def test_request_pipeline_validates_and_dispatches(tmp_path: Path) -> None:
     result = _server_core._request_pipeline(ipc_server, raw)
 
     response_bytes = result.response_bytes
-    assert response_bytes is not None, "Assertion failed"
-    assert handled == ["echo"], "Assertion failed"
+    assert response_bytes is not None, "response_bytes should not be None"
+    assert handled == ["echo"], "handled should equal ['echo']"
     payload = json.loads(response_bytes.decode("utf-8"))
     assert payload == {"stdout": "ok", "stderr": "", "exit_code": 0, "env": {}}, (
-        "Assertion failed"
+        "payload should equal {'stdout': 'ok', 'stderr': '', 'exit_code': 0, 'env': {}}"
     )
 
 
@@ -545,7 +557,9 @@ def test_request_pipeline_rejects_unknown_kind(
     assert "could not be parsed" in response["stderr"], (
         "Unknown request kind did not receive a diagnostic"
     )
-    assert "Unknown IPC payload kind" in caplog.text, "Assertion failed"
+    assert "Unknown IPC payload kind" in caplog.text, (
+        "'Unknown IPC payload kind' should be in caplog.text"
+    )
 
 
 def test_request_pipeline_rejects_malformed_json_without_leaking_payload(

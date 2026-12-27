@@ -30,7 +30,9 @@ def test_users_guide_api_reference_lists_all_public_symbols() -> None:
 def test_users_guide_does_not_reference_removed_platform_helper() -> None:
     """Avoid drift: the docs should not reference deprecated helper names."""
     text = USERS_GUIDE_PATH.read_text(encoding="utf-8")
-    assert "is_supported_platform" not in text, "Assertion failed"
+    assert "is_supported_platform" not in text, (
+        "'is_supported_platform' should be absent from text"
+    )
 
 
 def test_users_guide_drops_the_windows_shim_override_claim() -> None:

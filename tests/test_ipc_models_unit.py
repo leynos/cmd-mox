@@ -70,7 +70,7 @@ def test_passthrough_request_to_payload_includes_defaults() -> None:
         "lookup_path": "/bin/echo",
         "extra_env": {},
         "timeout": 30.0,
-    }, "Assertion failed"
+    }, "The wire payload must preserve all passthrough fields"
 
 
 def test_passthrough_result_to_payload() -> None:
@@ -188,6 +188,6 @@ def test_invocation_apply_updates_result_fields() -> None:
 
     invocation.apply(resp=response)
 
-    assert invocation.stdout == "new", "Assertion failed"
-    assert invocation.stderr == "err", "Assertion failed"
-    assert invocation.exit_code == 5, "Assertion failed"
+    assert invocation.stdout == "new", "invocation.stdout should equal 'new'"
+    assert invocation.stderr == "err", "invocation.stderr should equal 'err'"
+    assert invocation.exit_code == 5, "invocation.exit_code should equal 5"

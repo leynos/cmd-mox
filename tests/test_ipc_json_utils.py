@@ -17,19 +17,23 @@ def test_parse_json_safely_accepts_valid_object() -> None:
     payload = {"kind": "invocation"}
     data = json.dumps(payload).encode("utf-8")
 
-    assert parse_json_safely(data) == payload, "Assertion failed"
+    assert parse_json_safely(data) == payload, (
+        "parse_json_safely(data) should equal payload"
+    )
 
 
 def test_parse_json_safely_rejects_non_objects() -> None:
     """parse_json_safely should return None for non-object JSON values."""
-    assert parse_json_safely(b"[]") is None, "Assertion failed"
-    assert parse_json_safely(b"123") is None, "Assertion failed"
+    assert parse_json_safely(b"[]") is None, "parse_json_safely(b'[]') should be None"
+    assert parse_json_safely(b"123") is None, "parse_json_safely(b'123') should be None"
 
 
 def test_parse_json_safely_handles_invalid_utf8() -> None:
     """Non-UTF-8 payloads should be treated as parse failures."""
     # ``b"\x80"`` is not valid UTF-8 and previously raised ``UnicodeDecodeError``.
-    assert parse_json_safely(b"\x80") is None, "Assertion failed"
+    assert parse_json_safely(b"\x80") is None, (
+        "parse_json_safely(b'\\x80') should be None"
+    )
 
 
 @pytest.mark.parametrize(

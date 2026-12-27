@@ -111,15 +111,21 @@ def _assert_platform_skip(expected_reason: str, *, reason: str | None = None) ->
 def test_is_supported_true_for_windows() -> None:
     """Windows is a supported platform."""
     with pytest.warns(DeprecationWarning, match=_PLATFORM_WARNING):
-        assert platform.unsupported_reason("win32") is None, "Assertion failed"
+        assert platform.unsupported_reason("win32") is None, (
+            "platform.unsupported_reason('win32') should be None"
+        )
     with pytest.warns(DeprecationWarning, match=_PLATFORM_WARNING):
-        assert platform.is_supported("win32") is True, "Assertion failed"
+        assert platform.is_supported("win32") is True, (
+            "platform.is_supported('win32') should be True"
+        )
 
 
 def test_is_supported_true_for_linux() -> None:
     """Linux is a supported platform."""
     with pytest.warns(DeprecationWarning, match=_PLATFORM_WARNING):
-        assert platform.is_supported("linux") is True, "Assertion failed"
+        assert platform.is_supported("linux") is True, (
+            "platform.is_supported('linux') should be True"
+        )
 
 
 def test_override_env_forces_windows(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -183,7 +189,9 @@ def test_skip_if_unsupported_uses_custom_reason_with_override(
     ):
         platform.skip_if_unsupported(reason=custom_reason)
 
-    assert str(excinfo.value) == custom_reason, "Assertion failed"
+    assert str(excinfo.value) == custom_reason, (
+        "str(excinfo.value) should equal custom_reason"
+    )
 
 
 def test_skip_if_unsupported_ignores_reason_on_supported_platform() -> None:

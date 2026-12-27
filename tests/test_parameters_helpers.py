@@ -43,12 +43,16 @@ _PLACEHOLDER_TEXT = st.lists(
 )
 def test_decode_placeholders_expands_tokens(raw: str, expected: str) -> None:
     """All supported placeholder tokens should expand to their replacements."""
-    assert parameters.decode_placeholders(raw) == expected, "Assertion failed"
+    assert parameters.decode_placeholders(raw) == expected, (
+        "parameters.decode_placeholders(raw) should equal expected"
+    )
 
 
 def test_decode_placeholders_preserves_empty_string() -> None:
     """Decoding an empty string should return an empty string."""
-    assert not parameters.decode_placeholders(""), "Assertion failed"
+    assert not parameters.decode_placeholders(""), (
+        "Unexpected parameters.decode_placeholders('')"
+    )
 
 
 @given(_PLACEHOLDER_TEXT)

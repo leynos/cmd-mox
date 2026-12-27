@@ -21,16 +21,16 @@ def test_stub_response_env_is_isolated() -> None:
             cmd="foo", args="", stdin="", env_var="A", env_val="1"
         )
         result = execute_command_with_details(params)
-        assert result.stdout == "ok", "Assertion failed"
-        assert result.returncode == 0, "Assertion failed"
-        assert stub.response.env == {}, "Assertion failed"
+        assert result.stdout == "ok", "result.stdout should equal 'ok'"
+        assert result.returncode == 0, "result.returncode should equal 0"
+        assert stub.response.env == {}, "stub.response.env should equal {}"
 
         stub2 = mox.stub("foo").with_env({"B": "2"}).returns(stdout="ok").times(1)
         params = CommandExecution(
             cmd="foo", args="", stdin="", env_var="B", env_val="2"
         )
         result = execute_command_with_details(params)
-        assert result.stdout == "ok", "Assertion failed"
-        assert result.returncode == 0, "Assertion failed"
-        assert stub.response.env == {}, "Assertion failed"
-        assert stub2.response.env == {}, "Assertion failed"
+        assert result.stdout == "ok", "result.stdout should equal 'ok'"
+        assert result.returncode == 0, "result.returncode should equal 0"
+        assert stub.response.env == {}, "stub.response.env should equal {}"
+        assert stub2.response.env == {}, "stub2.response.env should equal {}"

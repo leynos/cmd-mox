@@ -68,7 +68,7 @@ def _record(cmd_mox: CmdMox, label: str) -> None:
         text=True,
         check=True,
     )
-    assert result.stdout.strip() == label, "Assertion failed"  # ruff: ignore[assert] - executed as a pytest test
+    assert result.stdout.strip() == label, "result.stdout.strip() should equal label"  # ruff: ignore[assert] - executed as a pytest test
 
 
 def test_alpha(cmd_mox: CmdMox) -> None:

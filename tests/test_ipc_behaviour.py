@@ -78,7 +78,7 @@ def _run_unserved_shim(
     subprocess.CompletedProcess[str]
         The completed process from running the unserved shim.
     """
-    assert env.shim_dir is not None, "Assertion failed"
+    assert env.shim_dir is not None, "env.shim_dir should not be None"
     create_shims(env.shim_dir, [command])
     return _execute_shim(env, command, check=False)
 
@@ -96,17 +96,21 @@ def _invoke_command_via_ipc(
     subprocess.CompletedProcess[str]
         The completed process from running the shim against the server.
     """
-    assert env.shim_dir is not None, "Assertion failed"
+    assert env.shim_dir is not None, "env.shim_dir should not be None"
     socket_path = env.socket_path
-    assert socket_path is not None, "Assertion failed"
+    assert socket_path is not None, "socket_path should not be None"
     server_timeout = timeout if timeout is not None else 5.0
 
     with IPCServer(socket_path, timeout=server_timeout):
         create_shims(env.shim_dir, [command])
 
         expected_timeout = str(server_timeout)
-        assert os.environ[CMOX_IPC_SOCKET_ENV] == str(socket_path), "Assertion failed"
-        assert os.environ[CMOX_IPC_TIMEOUT_ENV] == expected_timeout, "Assertion failed"
+        assert os.environ[CMOX_IPC_SOCKET_ENV] == str(socket_path), (
+            "os.environ[CMOX_IPC_SOCKET_ENV] should equal str(socket_path)"
+        )
+        assert os.environ[CMOX_IPC_TIMEOUT_ENV] == expected_timeout, (
+            "os.environ[CMOX_IPC_TIMEOUT_ENV] should equal expected_timeout"
+        )
 
         return _run_shim(env, command)
 
@@ -127,9 +131,9 @@ def _run_shim_against_socket_peer(
     tuple[subprocess.CompletedProcess[str], float]
         The subprocess result and its elapsed wall-clock duration in seconds.
     """
-    assert env.shim_dir is not None, "Assertion failed"
+    assert env.shim_dir is not None, "env.shim_dir should not be None"
     socket_path = env.socket_path
-    assert socket_path is not None, "Assertion failed"
+    assert socket_path is not None, "socket_path should not be None"
     create_shims(env.shim_dir, [command])
 
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -183,17 +187,23 @@ def test_shim_invokes_via_ipc() -> None:
     """End-to-end shim invocation using the IPC server."""
     with EnvironmentManager() as env:
         result = _invoke_command_via_ipc(env, "foo")
-        assert result.stdout.strip() == "foo", "Assertion failed"
-        assert not result.stderr, "Assertion failed"
-        assert result.returncode == 0, "Assertion failed"
+        assert result.stdout.strip() == "foo", (
+            "result.stdout.strip() should equal 'foo'"
+        )
+        assert not result.stderr, "Unexpected result.stderr"
+        assert result.returncode == 0, "result.returncode should equal 0"
 
 
 def test_ipc_server_exports_custom_timeout() -> None:
     """Starting the server with a custom timeout updates the environment."""
     with EnvironmentManager() as env:
         result = _invoke_command_via_ipc(env, "qux", timeout=1.25)
-        assert os.environ[CMOX_IPC_TIMEOUT_ENV] == "1.25", "Assertion failed"
-        assert result.stdout.strip() == "qux", "Assertion failed"
+        assert os.environ[CMOX_IPC_TIMEOUT_ENV] == "1.25", (
+            "os.environ[CMOX_IPC_TIMEOUT_ENV] should equal '1.25'"
+        )
+        assert result.stdout.strip() == "qux", (
+            "result.stdout.strip() should equal 'qux'"
+        )
 
 
 def test_shim_errors_when_socket_unset() -> None:
@@ -201,9 +211,11 @@ def test_shim_errors_when_socket_unset() -> None:
     with EnvironmentManager() as env:
         os.environ.pop(CMOX_IPC_SOCKET_ENV, None)
         result = _run_unserved_shim(env, "bar")
-        assert not result.stdout, "Assertion failed"
-        assert result.stderr.strip() == "IPC socket not specified", "Assertion failed"
-        assert result.returncode == 1, "Assertion failed"
+        assert not result.stdout, "Unexpected result.stdout"
+        assert result.stderr.strip() == "IPC socket not specified", (
+            "result.stderr.strip() should equal 'IPC socket not specified'"
+        )
+        assert result.returncode == 1, "result.returncode should equal 1"
 
 
 def test_shim_errors_on_invalid_timeout() -> None:
@@ -216,11 +228,11 @@ def test_shim_errors_on_invalid_timeout() -> None:
             CMOX_IPC_TIMEOUT_ENV: "nan",
         }):
             result = _run_unserved_shim(env, "baz")
-        assert not result.stdout, "Assertion failed"
+        assert not result.stdout, "Unexpected result.stdout"
         assert result.stderr == "IPC error: invalid CMOX_IPC_TIMEOUT\n", (
             "Shim did not emit the bounded invalid-timeout diagnostic"
         )
-        assert result.returncode == 1, "Assertion failed"
+        assert result.returncode == 1, "result.returncode should equal 1"
 
 
 def test_generated_shim_reports_server_rejection() -> None:
@@ -405,15 +417,15 @@ def test_environment_manager_warns_when_shim_replaced(
         caplog.at_level(logging.WARNING, logger="cmd_mox.environment"),
         EnvironmentManager() as env,
     ):
-        assert env.shim_dir is not None, "Assertion failed"
+        assert env.shim_dir is not None, "env.shim_dir should not be None"
         original = env.shim_dir
         env.shim_dir = replacement
 
-    assert original is not None, "Assertion failed"
-    assert original.exists(), "Assertion failed"
-    assert replacement.exists(), "Assertion failed"
+    assert original is not None, "original should not be None"
+    assert original.exists(), "Expected original.exists()"
+    assert replacement.exists(), "Expected replacement.exists()"
     # The manager should drop ownership of the replacement directory when skipping.
-    assert env.shim_dir is None, "Assertion failed"
+    assert env.shim_dir is None, "env.shim_dir should be None"
     assert any(
         record.levelno == logging.WARNING
         and record.message.startswith(
@@ -469,7 +481,7 @@ def _run_shim_with_delayed_stdin(
         stderr=subprocess.PIPE,
         text=True,
     ) as process:
-        assert process.stdin is not None, "Assertion failed"
+        assert process.stdin is not None, "process.stdin should not be None"
         stdin = process.stdin
 
         def close_after_hold() -> None:
@@ -487,8 +499,8 @@ def _run_shim_with_delayed_stdin(
             writer.join(timeout=hold_seconds + 5.0)
 
         # ``communicate`` cannot serve here: the writer thread owns stdin.
-        assert process.stdout is not None, "Assertion failed"
-        assert process.stderr is not None, "Assertion failed"
+        assert process.stdout is not None, "process.stdout should not be None"
+        assert process.stderr is not None, "process.stderr should not be None"
         stdout = process.stdout.read()
         stderr = process.stderr.read()
     return subprocess.CompletedProcess(process.args, returncode, stdout, stderr)
@@ -542,14 +554,14 @@ def test_shim_stdin_and_ipc_draw_on_the_same_budget(
 
     with EnvironmentManager() as env:
         socket_path = env.socket_path
-        assert socket_path is not None, "Assertion failed"
+        assert socket_path is not None, "socket_path should not be None"
         with CallbackIPCServer(
             socket_path,
             handler,
             _reject_passthrough,
             timeout=_SHARED_BUDGET_SECONDS,
         ):
-            assert env.shim_dir is not None, "Assertion failed"
+            assert env.shim_dir is not None, "env.shim_dir should not be None"
             create_shims(env.shim_dir, ["shared-budget"])
             result = _run_shim_with_delayed_stdin(
                 env, "shared-budget", hold_seconds=_STDIN_HOLD_SECONDS
@@ -587,9 +599,9 @@ def test_withheld_reply_keeps_the_committed_effect_and_the_retry_repeats_it() ->
         EnvironmentManager() as env,
         _observability.capture_ipc_events() as events,
     ):
-        assert env.shim_dir is not None, "Assertion failed"
+        assert env.shim_dir is not None, "env.shim_dir should not be None"
         socket_path = env.socket_path
-        assert socket_path is not None, "Assertion failed"
+        assert socket_path is not None, "socket_path should not be None"
         with CallbackIPCServer(
             socket_path,
             handler,

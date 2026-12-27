@@ -32,6 +32,8 @@ def test_passthrough_spy_executes_real_command(
         shell=False,
     )
 
-    assert result.stdout.strip() == "hello", "Assertion failed"
-    assert spy.call_count == 1, "Assertion failed"
+    assert result.stdout.strip() == "hello", (
+        "result.stdout.strip() should equal 'hello'"
+    )
+    assert spy.call_count == 1, "spy.call_count should equal 1"
     spy.assert_called_with("-c", "print('hello')")
