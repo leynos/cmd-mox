@@ -521,6 +521,7 @@ def _handle_passthrough(
     # once. This lets a harness with a tight CMOX_IPC_TIMEOUT still report the
     # child's result, and keeps the fallback choice out of module state.
     from cmd_mox import _cuprum_execution
+    from cmd_mox._passthrough_span import _passthrough_span
 
     import_outcome = _cuprum_execution.warm()
     if deadline is not None:
@@ -532,9 +533,10 @@ def _handle_passthrough(
         time.perf_counter(),
         invocation.invocation_id,
     )
-    result_response = _run_real_command(
-        invocation, directive, cuprum_available=import_outcome.available
-    )
+    with _passthrough_span("execute", directive):
+        result_response = _run_real_command(
+            invocation, directive, cuprum_available=import_outcome.available
+        )
     passthrough_result = PassthroughResult(
         invocation_id=directive.invocation_id,
         stdout=result_response.stdout,

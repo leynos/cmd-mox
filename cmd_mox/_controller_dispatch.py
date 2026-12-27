@@ -14,6 +14,7 @@ import typing as typ
 
 from . import _diagnostic_format
 from ._mock_rejection import rejection_response
+from ._passthrough_span import _passthrough_span
 from .command_runner import PASSTHROUGH_TIMEOUT_SECONDS
 from .errors import UnexpectedCommandError
 from .passthrough import PassthroughConfig
@@ -258,24 +259,28 @@ class _DispatchRuntime:
         self, double: CommandDouble, invocation: Invocation
     ) -> Response:
         """Record passthrough intent and return instructions for the shim."""
-        overrides = apply_expectation_env(double, invocation)
-        lookup_path = self.environment.original_environment.get(
-            "PATH", os.environ.get("PATH", "")
-        )
-        # Keep overrides and lookup_path separate; the shim merges them.
-        config = PassthroughConfig(
-            lookup_path=lookup_path,
-            timeout=PASSTHROUGH_TIMEOUT_SECONDS,
-            extra_env=overrides or None,
-        )
-        return self._passthrough_coordinator.prepare_request(
-            double, invocation, config, expectation_env=overrides
-        )
+        with _passthrough_span("prepare", invocation):
+            overrides = apply_expectation_env(double, invocation)
+            lookup_path = self.environment.original_environment.get(
+                "PATH", os.environ.get("PATH", "")
+            )
+            # Keep overrides and lookup_path separate; the shim merges them.
+            config = PassthroughConfig(
+                lookup_path=lookup_path,
+                timeout=PASSTHROUGH_TIMEOUT_SECONDS,
+                extra_env=overrides or None,
+            )
+            return self._passthrough_coordinator.prepare_request(
+                double, invocation, config, expectation_env=overrides
+            )
 
     def _handle_passthrough_result(self, result: PassthroughResult) -> Response:
         """Finalize a passthrough invocation once the shim reports results."""
-        double, invocation, resp = self._passthrough_coordinator.finalize_result(result)
-        double.record_invocation(invocation)
-        self._record_completed_invocation(invocation, double)
-        self._passthrough_coordinator.mark_recorded(invocation.invocation_id)
+        with _passthrough_span("finalize", result):
+            double, invocation, resp = self._passthrough_coordinator.finalize_result(
+                result
+            )
+            double.record_invocation(invocation)
+            self._record_completed_invocation(invocation, double)
+            self._passthrough_coordinator.mark_recorded(invocation.invocation_id)
         return resp
