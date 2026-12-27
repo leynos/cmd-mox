@@ -31,14 +31,19 @@ class TestRecordFluentAPI:
         """record() raises ValueError when passthrough is not enabled."""
         mox = CmdMox()
         double = getattr(mox, kind)("git")
-        with pytest.raises(ValueError, match=r"record.*requires passthrough"):
+        with pytest.raises(
+            ValueError, match=r"^record\(\) requires passthrough\(\); call it first$"
+        ):
             double.record(tmp_path / "fixture.json")
 
     def test_record_raises_when_session_already_active(self, tmp_path: Path) -> None:
         """record() raises when a recording session is already attached."""
         mox = CmdMox()
         spy = mox.spy("git").passthrough().record(tmp_path / "first.json")
-        with pytest.raises(RuntimeError, match="already"):
+        with pytest.raises(
+            RuntimeError,
+            match=r"^record\(\) already called; finalize the existing session first$",
+        ):
             spy.record(tmp_path / "second.json")
 
     def test_record_creates_recording_session(self, tmp_path: Path) -> None:
