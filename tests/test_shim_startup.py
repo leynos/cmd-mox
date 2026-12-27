@@ -292,3 +292,25 @@ def test_package_platform_alias_cannot_shadow_stdlib() -> None:
     assert importlib.import_module("platform") is stdlib_platform, (
         "the compatibility import displaced the standard-library module"
     )
+
+
+def test_shim_import_defers_controller_until_public_api_use() -> None:
+    """A fresh shim process needs no controller or doubles to make an IPC call."""
+    probe = """
+import sys
+import cmd_mox.shim
+for module in ('controller', 'test_doubles', 'expectations'):
+    assert 'cmd_mox.' + module not in sys.modules, module
+from cmd_mox import CmdMox, CommandDouble, Expectation
+for cls in (CmdMox, CommandDouble, Expectation):
+    assert getattr(cmd_mox, cls.__name__) is cls
+"""
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed probe and interpreter
+        [sys.executable, "-c", probe],
+        stdin=subprocess.DEVNULL,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
