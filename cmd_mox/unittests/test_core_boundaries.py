@@ -46,7 +46,7 @@ def test_retry_boundaries() -> None:
         validators.validate_retry_jitter(jitter=True)
     with pytest.raises(TypeError, match=r"^budget must be a real number$") as failure:
         validators.validate_optional_timeout(timeout=False, name="budget")
-    assert isinstance(failure.value.__cause__, TypeError), "Lost timeout cause"
+    assert failure.value.__cause__ is None, "Timeout error was wrapped"
 
 
 @pytest.mark.parametrize("value", [-0.01, math.inf, math.nan])
@@ -60,7 +60,7 @@ def test_non_finite_retry_values(value: float) -> None:
         validators.validate_retry_jitter(value)
     with pytest.raises(ValueError, match=r"^budget must be > 0 and finite$") as failure:
         validators.validate_optional_timeout(value, name="budget")
-    assert isinstance(failure.value.__cause__, ValueError), "Lost invalid timeout cause"
+    assert failure.value.__cause__ is None, "Invalid timeout was wrapped"
 
 
 def test_worker_outcomes() -> None:

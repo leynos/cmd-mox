@@ -475,14 +475,15 @@ def test_recording_keeps_the_request_snapshot(end: float, expected_ms: int) -> N
     invocation = Invocation(
         command="echo", args=["initial"], stdin="input", env={"A": "old"}
     )
-    _prepare(
+    directive = _prepare(
         coordinator,
         double,
         invocation,
         PassthroughConfig(lookup_path="/bin", timeout=5.0),
-    )
-    identifier = invocation.invocation_id
-    assert identifier is not None, "Missing passthrough identifier"
+    ).passthrough
+    assert directive is not None, "Missing passthrough directive"
+    identifier = directive.invocation_id
+    assert identifier, "Missing passthrough identifier"
     invocation.args.clear()
     invocation.env.clear()
     _, stored, response = coordinator.finalize_result(

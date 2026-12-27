@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import numbers
 import typing as typ
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
@@ -16,15 +17,10 @@ def _validate_numeric(
     invalid_message: str,
     rejection: cabc.Callable[[float], bool],
 ) -> None:
-    """Reject a bool *value* and values failing *rejection*.
+    """Reject non-real values and values failing *rejection*.
 
-    Every retry and timeout knob is validated the same way: ``bool`` is
-    rejected first because it is an ``int`` subclass that would otherwise slip
-    through an ``isinstance(value, int)`` check, then the bound is applied.
-    Only the bound and the wording differ between callers. The bound is
-    applied through *rejection* rather than an ``isinstance`` gate so that any
-    real-number type honouring the comparison — ``int``, ``float``,
-    ``Decimal`` — is still accepted.
+    The numeric gate gives each caller's invalid input the same named error.
+    Booleans are excluded because they are also integer instances.
 
     Parameters
     ----------
@@ -40,11 +36,11 @@ def _validate_numeric(
     Raises
     ------
     TypeError
-        If *value* is a bool, or (from the comparison) not a real number.
+        If *value* is a bool or not a ``numbers.Real`` instance.
     ValueError
         If *value* is numeric but *rejection* reports it out of bounds.
     """
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, numbers.Real):
         msg = f"{name} must be a real number"
         raise TypeError(msg)
 
@@ -93,13 +89,15 @@ def _validate_finite_minimum(
     )
 
 
-def validate_positive_finite_timeout(timeout: float) -> None:
+def validate_positive_finite_timeout(timeout: float, *, name: str = "timeout") -> None:
     """Ensure *timeout* represents a usable IPC timeout value.
 
     Parameters
     ----------
     timeout : float
         IPC timeout in seconds.
+    name : str, optional
+        Parameter name used in error messages.
 
     Raises
     ------
@@ -108,7 +106,7 @@ def validate_positive_finite_timeout(timeout: float) -> None:
     ValueError
         If *timeout* is not finite and strictly positive.
     """  # ruff: ignore[extraneous-docstring-exception] - _validate_finite_minimum raises these caller-visible failures
-    _validate_finite_minimum(timeout, name="timeout", minimum=0.0, exclusive=True)
+    _validate_finite_minimum(timeout, name=name, minimum=0.0, exclusive=True)
 
 
 def validate_optional_timeout(timeout: float | None, *, name: str) -> None:
@@ -127,19 +125,11 @@ def validate_optional_timeout(timeout: float | None, *, name: str) -> None:
         If *timeout* is not ``None`` or a real number.
     ValueError
         If a supplied timeout is not finite and strictly positive.
-    """
+    """  # ruff: ignore[extraneous-docstring-exception] - delegated validation raises these named errors
     if timeout is None:
         return
 
-    try:
-        validate_positive_finite_timeout(timeout)
-    except TypeError as exc:
-        msg = f"{name} must be a real number"
-        raise TypeError(msg) from exc
-    except ValueError as exc:
-        msg = f"{name} must be > 0 and finite"
-        raise ValueError(msg) from exc
-    return
+    validate_positive_finite_timeout(timeout, name=name)
 
 
 def _validate_int_minimum(value: int, *, name: str, minimum: int) -> None:
