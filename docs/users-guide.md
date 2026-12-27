@@ -789,11 +789,11 @@ not expose the others.
 
 ## Run commands the way the code does
 
-On POSIX, the shim starts with `#!/usr/bin/env python3`. If you set the
-child's `PATH`, keep a working `python3` on it. To use the test interpreter,
-create a symlink named `python3` pointing to `sys.executable` in a temporary
-support directory. Put that directory after the shims and before the host's
-Python directories on the child's `PATH`.
+On POSIX, the shim starts with `#!/usr/bin/env python3`. If you set the child's
+`PATH`, keep a working `python3` on it. To use the test interpreter, create a
+symlink named `python3` pointing to `sys.executable` in a temporary support
+directory. Put that directory after the shims and before the host's Python
+directories on the child's `PATH`.
 
 ### Pipelines and shell syntax
 
@@ -1553,8 +1553,8 @@ unwind, so the exit follows the deadline closely rather than exactly.
 
 - If a POSIX shim fails with a `SyntaxError`, an `ImportError` or a traceback
   from an unfamiliar directory, check which `python3` the child's `PATH`
-  selects. Run `/usr/bin/env python3 -c "import sys; print(sys.executable)"`
-  in that same environment.
+  selects. Run `/usr/bin/env python3 -c "import sys; print(sys.executable)"` in
+  that same environment.
 
 - `IPC socket not specified`: the shim ran without `CMOX_IPC_SOCKET`, usually
   because a launcher filtered the environment or replay had not started.
