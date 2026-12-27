@@ -14,8 +14,8 @@ from cmd_mox.ipc import (
     IPCServer,
     PassthroughResult,
     Response,
+    _dispatch,
     _observability,
-    _server_core,
 )
 from tests.helpers.ipc_dispatch import (
     assert_bounded_duration,
@@ -72,13 +72,13 @@ def test_request_pipeline_logs_successful_invocation_dispatch(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Successful invocation dispatch should emit bounded metadata."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({
-            "kind": _server_core.KIND_INVOCATION,
+            "kind": _dispatch.KIND_INVOCATION,
             "command": "git",
             "args": ["status"],
             "stdin": "secret-stdin",
@@ -92,7 +92,7 @@ def test_request_pipeline_logs_successful_invocation_dispatch(
     assert result.correlation_id is None, "Legacy invocation must not gain correlation"
     [event] = dispatch_events(caplog)
     assert event["operation"] == "ipc.dispatch", "Wrong operation"
-    assert event["kind"] == _server_core.KIND_INVOCATION, "Wrong request kind"
+    assert event["kind"] == _dispatch.KIND_INVOCATION, "Wrong request kind"
     assert event["outcome"] == "success", "Wrong dispatch outcome"
     assert "invocation_id" not in event, "Invocation ID must be omitted"
     assert "error_category" not in event, "Success must not include an error"
@@ -107,7 +107,7 @@ def test_request_pipeline_logs_successful_passthrough_dispatch(
     passthrough_handler: cabc.Callable[[PassthroughResult], Response],
 ) -> None:
     """Successful passthrough dispatch should include its invocation ID."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(
         tmp_path / "ipc.sock",
         handlers=IPCHandlers(
@@ -116,10 +116,10 @@ def test_request_pipeline_logs_successful_passthrough_dispatch(
         ),
     )
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({
-            "kind": _server_core.KIND_PASSTHROUGH_RESULT,
+            "kind": _dispatch.KIND_PASSTHROUGH_RESULT,
             "invocation_id": "passthrough-123",
             "stdout": "secret-stdout",
             "stderr": "secret-stderr",
@@ -132,7 +132,7 @@ def test_request_pipeline_logs_successful_passthrough_dispatch(
     )
     assert result.correlation_id == "passthrough-123", "Wrong resolved correlation id"
     [event] = dispatch_events(caplog)
-    assert event["kind"] == _server_core.KIND_PASSTHROUGH_RESULT, "Wrong kind"
+    assert event["kind"] == _dispatch.KIND_PASSTHROUGH_RESULT, "Wrong kind"
     assert event["invocation_id"] == "passthrough-123", "Wrong ID"
     assert event["outcome"] == "success", "Wrong dispatch outcome"
     assert "error_category" not in event, "Success must not include an error"
@@ -144,14 +144,14 @@ def test_request_pipeline_logs_invalid_request(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Invalid requests should emit a bounded validation outcome."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
     counters_before = _observability.counter_snapshot()
     with _observability.capture_ipc_events() as emitted:
-        result = _server_core._request_pipeline(
+        result = _dispatch._request_pipeline(
             ipc_server,
-            json.dumps({"kind": _server_core.KIND_INVOCATION}).encode(),
+            json.dumps({"kind": _dispatch.KIND_INVOCATION}).encode(),
         )
 
     assert result.response_bytes is not None, (
@@ -167,7 +167,7 @@ def test_request_pipeline_logs_invalid_request(
     )
     events = dispatch_events(caplog)
     [event] = events
-    assert event["kind"] == _server_core.KIND_INVOCATION, "Wrong request kind"
+    assert event["kind"] == _dispatch.KIND_INVOCATION, "Wrong request kind"
     assert event["outcome"] == "invalid_request", "Wrong dispatch outcome"
     assert event["error_category"] == "ValidationError", "Wrong error"
     assert "invocation_id" not in event, "Invocation ID must be omitted"
@@ -201,12 +201,12 @@ def test_request_pipeline_logs_rejection_frame(
     secrets: list[str],
 ) -> None:
     """Parse failures should return an error frame and one bounded outcome."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = _RecordingIPCServer(tmp_path / "ipc.sock")
 
     counters_before = _observability.counter_snapshot()
     with _observability.capture_ipc_events() as emitted:
-        result = _server_core._request_pipeline(ipc_server, raw)
+        result = _dispatch._request_pipeline(ipc_server, raw)
 
     assert not ipc_server.invocations, "Invocation hook ran for an unparsable request"
     assert not ipc_server.passthrough_results, (
@@ -239,11 +239,11 @@ def test_rejection_result_builds_frame_without_emitting_observability(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Building a rejection frame has no logging or counter side effects."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     counters_before = _observability.counter_snapshot()
 
     with _observability.capture_ipc_events() as emitted:
-        result = _server_core._rejection_result(None)
+        result = _dispatch._rejection_result(_dispatch._Rejection("malformed_json"))
 
     assert result.response_bytes is not None, "Parse rejection needs a response frame"
     payload = json.loads(result.response_bytes.decode("utf-8"))
@@ -260,11 +260,9 @@ def test_rejection_result_builds_frame_without_emitting_observability(
 @pytest.mark.parametrize(
     ("kind", "sentinel"),
     [
+        pytest.param(_dispatch.KIND_INVOCATION, "s3cr3t-invocation", id="invocation"),
         pytest.param(
-            _server_core.KIND_INVOCATION, "s3cr3t-invocation", id="invocation"
-        ),
-        pytest.param(
-            _server_core.KIND_PASSTHROUGH_RESULT,
+            _dispatch.KIND_PASSTHROUGH_RESULT,
             "s3cr3t-passthrough",
             id="passthrough",
         ),
@@ -294,7 +292,7 @@ def test_request_pipeline_never_logs_malformed_payload_contents(
     # The sentinel rides on an unknown keyword: the model constructors reject
     # it with a TypeError that quotes it, exactly the path that used to log.
     rejected_field = {"unexpected_field": sentinel}
-    if kind == _server_core.KIND_INVOCATION:
+    if kind == _dispatch.KIND_INVOCATION:
         payload = {
             "kind": kind,
             "command": sentinel,
@@ -313,7 +311,7 @@ def test_request_pipeline_never_logs_malformed_payload_contents(
             **rejected_field,
         }
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         IPCServer(tmp_path / "ipc.sock"),
         json.dumps(payload).encode(),
     )
@@ -376,7 +374,7 @@ class _RejectedRequest(typ.NamedTuple):
     [
         pytest.param(
             _RejectedRequest(
-                _server_core.KIND_INVOCATION,
+                _dispatch.KIND_INVOCATION,
                 {
                     "command": "s3cr3t-command",
                     "args": ["s3cr3t-arg", 5],
@@ -389,7 +387,7 @@ class _RejectedRequest(typ.NamedTuple):
         ),
         pytest.param(
             _RejectedRequest(
-                _server_core.KIND_PASSTHROUGH_RESULT,
+                _dispatch.KIND_PASSTHROUGH_RESULT,
                 {
                     "invocation_id": "s3cr3t-id",
                     "stdout": 5,
@@ -413,7 +411,7 @@ def test_request_pipeline_rejects_wrong_types_without_dispatch(
     counters_before = _observability.counter_snapshot()
 
     with _observability.capture_ipc_events() as emitted:
-        result = _server_core._request_pipeline(
+        result = _dispatch._request_pipeline(
             ipc_server,
             json.dumps({"kind": case.kind, **case.body}).encode(),
         )
@@ -452,13 +450,13 @@ def test_request_pipeline_records_transport_and_correlation_id(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The dispatch record should carry the transport and envelope identifier."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({
-            "kind": _server_core.KIND_INVOCATION,
+            "kind": _dispatch.KIND_INVOCATION,
             "correlation_id": "corr-abc",
             "command": "git",
             "args": ["status"],
@@ -482,13 +480,13 @@ def test_request_pipeline_omits_correlation_id_for_legacy_invocations(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Older shims omit the envelope field and invocations carry no identifier."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({
-            "kind": _server_core.KIND_INVOCATION,
+            "kind": _dispatch.KIND_INVOCATION,
             "command": "git",
             "args": [],
             "stdin": "",
@@ -509,7 +507,7 @@ def test_request_pipeline_falls_back_to_model_invocation_id(
     passthrough_handler: cabc.Callable[[PassthroughResult], Response],
 ) -> None:
     """Without an envelope field the validated model supplies the identifier."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(
         tmp_path / "ipc.sock",
         handlers=IPCHandlers(
@@ -518,10 +516,10 @@ def test_request_pipeline_falls_back_to_model_invocation_id(
         ),
     )
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({
-            "kind": _server_core.KIND_PASSTHROUGH_RESULT,
+            "kind": _dispatch.KIND_PASSTHROUGH_RESULT,
             "invocation_id": "passthrough-123",
             "stdout": "",
             "stderr": "",
@@ -550,9 +548,9 @@ def test_parse_payload_rejects_unbounded_correlation_ids(
     correlation_id: object,
 ) -> None:
     """Unusable envelope identifiers are dropped rather than logged."""
-    parsed = _server_core._parse_payload(
+    parsed = _dispatch._parse_payload(
         json.dumps({
-            "kind": _server_core.KIND_INVOCATION,
+            "kind": _dispatch.KIND_INVOCATION,
             "correlation_id": correlation_id,
             "command": "git",
             "args": [],
@@ -561,9 +559,11 @@ def test_parse_payload_rejects_unbounded_correlation_ids(
         }).encode()
     )
 
-    assert parsed is not None, "Payload should still parse"
+    assert isinstance(parsed, _dispatch._Accepted), "Payload should still parse"
     assert parsed.correlation_id is None, "Unbounded identifier must be dropped"
-    assert "correlation_id" not in parsed.payload, "Envelope field must be stripped"
+    assert not hasattr(parsed.request, "correlation_id"), (
+        "Envelope field must be stripped"
+    )
 
 
 @pytest.mark.parametrize(
@@ -587,16 +587,16 @@ def test_dispatch_record_omits_an_unusable_invocation_identifier(
     application chooses the formatter, so control characters must never get
     that far.
     """
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(
         tmp_path / "ipc.sock",
         handlers=IPCHandlers(passthrough_handler=passthrough_handler),
     )
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({
-            "kind": _server_core.KIND_PASSTHROUGH_RESULT,
+            "kind": _dispatch.KIND_PASSTHROUGH_RESULT,
             "invocation_id": invocation_id,
             "stdout": "",
             "stderr": "",

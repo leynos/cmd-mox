@@ -26,8 +26,8 @@ from cmd_mox.ipc import (
     IPCServer,
     Response,
     RetryConfig,
+    _lifecycle,
     _observability,
-    _server_core,
     _unix_server_base,
     invoke_server,
 )
@@ -117,7 +117,7 @@ def test_ipc_server_rejects_an_accept_timeout_no_selector_can_represent(
         IPCServer(
             tmp_path / "unused.sock",
             timeout=5.0,
-            accept_timeout=_server_core.MAX_ACCEPT_TIMEOUT * 2,
+            accept_timeout=_lifecycle.MAX_ACCEPT_TIMEOUT * 2,
         )
 
 

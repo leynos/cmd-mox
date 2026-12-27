@@ -29,6 +29,11 @@ from cmd_mox.ipc.windows import (
 
 from . import _named_pipe_serving as serving
 from ._connection_events import ConnectionReport
+from ._lifecycle import (
+    IPCHandlers,
+    _BaseIPCServer,
+    _CallbackServerBase,
+)
 from ._named_pipe_limits import (
     MAX_ACTIVE_CLIENTS,
     ClientSlot,
@@ -44,11 +49,6 @@ from ._overlapped_io import (
     OverlappedCancelled,
     PipeIoSession,
     read_overlapped_chunk,
-)
-from ._server_core import (
-    IPCHandlers,
-    _BaseIPCServer,
-    _CallbackServerBase,
 )
 from ._win32_named_pipe_backend import Win32NamedPipeBackend
 from .deadline import compute_deadline, timeout_ms

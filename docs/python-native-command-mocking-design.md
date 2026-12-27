@@ -1014,10 +1014,10 @@ Requests carry an opaque `correlation_id` as a top-level envelope field beside
 has one and otherwise mints a fresh `uuid4().hex`; identifiers are never
 derived from request content. The server strips both envelope fields before
 validating the body, so `Invocation`/`PassthroughResult` never see them, and
-carries the identifier on `ParsedRequest`. When an older shim omits the field,
-the server falls back to the validated model's `invocation_id` and otherwise
-omits the dimension rather than manufacturing a substitute. The field is
-optional on the wire, so servers still accept requests without it.
+carries the identifier alongside the decoded request. When an older shim omits
+the field, the server falls back to the validated model's `invocation_id` and
+otherwise omits the dimension rather than manufacturing a substitute. The field
+is optional on the wire, so servers still accept requests without it.
 
 Client events use the operations `ipc.client.request` (outcomes `started`,
 `success`, `error`) and `ipc.client.connect_retry` (outcome `attempt_failed`,
@@ -4169,7 +4169,7 @@ misses fall back to the spy's configured behaviour.
   variants
 
 **Observed deviation (2026-11-25):** over the IPC transport the strict miss
-does not fail the test by itself. `_server_core._execute_request` converts the
+does not fail the test by itself. `_dispatch._execute_request` converts the
 handler's `UnexpectedCommandError` into a `Response` with the message on stderr
 and exit status 1, so the shim exits 1 while verification reports nothing about
 that miss, because it was raised before the invocation was journalled.

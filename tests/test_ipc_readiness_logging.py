@@ -9,7 +9,7 @@ import typing as typ
 
 import pytest
 
-from cmd_mox.ipc import IPCServer, _observability, _server_core
+from cmd_mox.ipc import IPCServer, _dispatch, _observability
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -27,7 +27,7 @@ class _ConnectionClosedObserver(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         """Set the event when the readiness-probe close is logged at INFO."""
-        if record.name != "cmd_mox.ipc._server_core" or record.levelno != logging.INFO:
+        if record.name != "cmd_mox.ipc._dispatch" or record.levelno != logging.INFO:
             return
         if record.getMessage() == _CONNECTION_CLOSED_MESSAGE:
             self.connection_closed_logged.set()
@@ -38,7 +38,7 @@ def _assert_connection_close_is_logged_quietly(
 ) -> None:
     """Assert empty reads have one quiet INFO outcome."""
     server_records = [
-        record for record in records if record.name == "cmd_mox.ipc._server_core"
+        record for record in records if record.name == "cmd_mox.ipc._dispatch"
     ]
     assert any(
         record.getMessage() == _CONNECTION_CLOSED_MESSAGE
@@ -59,7 +59,7 @@ def test_readiness_probe_logs_connection_close_at_info(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The startup probe should not be reported as malformed JSON."""
-    logger_name = "cmd_mox.ipc._server_core"
+    logger_name = "cmd_mox.ipc._dispatch"
     caplog.set_level(logging.INFO, logger=logger_name)
     observer = _ConnectionClosedObserver()
     root_logger = logging.getLogger()
@@ -89,9 +89,9 @@ def test_decode_payload_logs_connection_close_at_info(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An empty request should be logged as a quiet disconnect."""
-    caplog.set_level(logging.INFO, logger="cmd_mox.ipc._server_core")
+    caplog.set_level(logging.INFO, logger="cmd_mox.ipc._dispatch")
 
-    result = _server_core._decode_payload(b"")
+    result = _dispatch._parse_payload(b"")
 
-    assert result is None, "An empty read must decode to None"
+    assert result == _dispatch._Rejection("empty"), "Expected a disconnect"
     _assert_connection_close_is_logged_quietly(caplog.records)

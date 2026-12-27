@@ -10,7 +10,7 @@ import hypothesis.strategies as st
 import pytest
 from hypothesis import given
 
-from cmd_mox.ipc._server_core import _RequestResult
+from cmd_mox.ipc._dispatch import _RequestResult
 from cmd_mox.ipc.named_pipe import _NamedPipeState
 from cmd_mox.ipc.windows import (
     ERROR_BROKEN_PIPE,

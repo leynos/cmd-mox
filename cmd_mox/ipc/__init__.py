@@ -2,7 +2,7 @@
 
 from cmd_mox.domain import Invocation, PassthroughRequest, PassthroughResult, Response
 
-from ._server_core import IPCHandlers
+from ._lifecycle import IPCHandlers
 from .client import RetryConfig, invoke_server, report_passthrough_result
 from .constants import (
     KIND_INVOCATION,

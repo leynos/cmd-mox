@@ -1490,17 +1490,18 @@ Envelope handling is the exception. The client adds the `kind` and
 `correlation_id` fields around the wire payload, and the shared server core
 reads `kind` to select a handler and strips both envelope fields before the
 wire decoder sees the body. That envelope code lives in the client and in
-`_server_core`, not in `wire.py`.
+`_dispatch`, not in `wire.py`.
 
 The client and the two server transports sit side by side over a shared core.
 `cmd_mox.ipc.client` sends a request and decodes the reply.
 `cmd_mox.ipc.server` and `cmd_mox.ipc.named_pipe` are sibling transports over
-`cmd_mox.ipc._server_core`, which owns the lifecycle scaffolding, the request
-pipeline, and dispatch. `cmd_mox.ipc._unix_server_base` resolves the platform's
-Unix server class lazily. `cmd_mox.ipc.windows` holds the package's single
-`pywin32` import guard, the pipe framing helpers, and the `NamedPipeBackend`
-port. The Win32 adapter injects itself into the named-pipe state; the client
-does not use that port, and binds the `windows` helpers directly.
+`cmd_mox.ipc._lifecycle` for server setup and shutdown and
+`cmd_mox.ipc._dispatch` for request processing. `cmd_mox.ipc._unix_server_base`
+resolves the platform's Unix server class lazily. `cmd_mox.ipc.windows` holds
+the package's single `pywin32` import guard, the pipe framing helpers, and the
+`NamedPipeBackend` port. The Win32 adapter injects itself into the named-pipe
+state; the client does not use that port, and binds the `windows` helpers
+directly.
 
 For screen readers: The diagram reads top to bottom as importer above imported.
 The wire codec imports the domain values. The client and the shared server core
@@ -1529,14 +1530,18 @@ flowchart TD
     CLIENT["cmd_mox.ipc.client<br/>invoke_server,<br/>report_passthrough_result"]
     SERVER["cmd_mox.ipc.server<br/>IPCServer, CallbackIPCServer"]
     PIPE["cmd_mox.ipc.named_pipe<br/>NamedPipeServer,<br/>CallbackNamedPipeServer"]
-    CORE["cmd_mox.ipc._server_core<br/>_BaseIPCServer, _CallbackServerBase,<br/>request pipeline"]
+    CORE["cmd_mox.ipc._lifecycle<br/>_BaseIPCServer, _CallbackServerBase"]
+    DISPATCH["cmd_mox.ipc._dispatch<br/>request pipeline"]
     UNIXBASE["cmd_mox.ipc._unix_server_base<br/>resolve_unix_server_base"]
     WIN["cmd_mox.ipc.windows<br/>pywin32 guard, pipe helpers,<br/>NamedPipeBackend"]
     BACKEND["cmd_mox.ipc._win32_named_pipe_backend<br/>Win32NamedPipeBackend"]
 
     WIRE -- imports --> DOM
     CLIENT -- imports --> WIRE
-    CORE -- imports --> WIRE
+    DISPATCH -- imports --> WIRE
+    DISPATCH -- imports --> DOM
+    SERVER -- imports --> DISPATCH
+    PIPE -- imports --> DISPATCH
     CORE -- imports --> DOM
     SERVER -- "imports; inherits its base server" --> CORE
     PIPE -- "imports; inherits its base server" --> CORE
@@ -1600,8 +1605,8 @@ of the contract, see:
 The shared IPC request pipeline keeps transport handling separate from request
 dispatch:
 
-- `_REQUEST_HANDLERS` maps each wire `kind` to its validator and the public
-  handler-method name.
+- `_parse_payload` selects the decoder by wire `kind` and returns a decoded
+  request or a rejection with a bounded reason.
 - `_request_pipeline` parses and validates a request before dispatching it.
 - `_execute_request` resolves and calls `handle_invocation` or
   `handle_passthrough_result` on the actual server instance.
@@ -2029,7 +2034,7 @@ they never include socket paths or exception messages.
 
 ### Callback server construction
 
-`_CallbackServerBase` in `cmd_mox/ipc/_server_core.py` owns the constructor
+`_CallbackServerBase` in `cmd_mox/ipc/_lifecycle.py` owns the constructor
 signature shared by the two callback-driven transports: positional
 `socket_path`, `handler` and `passthrough_handler`, plus keyword-only `timeout`
 and `accept_timeout`. `CallbackIPCServer` (`cmd_mox/ipc/server.py`) and

@@ -16,7 +16,7 @@ import typing as typ
 import pytest
 
 from cmd_mox.ipc import _named_pipe_reply, _observability, deadline, named_pipe
-from cmd_mox.ipc._server_core import _RequestResult
+from cmd_mox.ipc._dispatch import _RequestResult
 from cmd_mox.ipc.windows import (
     ERROR_BROKEN_PIPE,
     ERROR_IO_PENDING,

@@ -57,7 +57,7 @@ class WorkerEvent:
     pipe names, and exception messages are never recorded. No correlation
     identifier is carried, because a worker never parses the request envelope
     itself. The correlated dispatch record is emitted separately by
-    :func:`cmd_mox.ipc._server_core._request_pipeline`.
+    :func:`cmd_mox.ipc._dispatch._request_pipeline`.
 
     Parameters
     ----------

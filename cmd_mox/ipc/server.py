@@ -11,23 +11,19 @@ import time
 import typing as typ
 from functools import cache, partial
 
-from . import _observability
+from . import _lifecycle, _observability
 from ._connection_events import (
     ConnectionErrorCategory,
     ConnectionReport,
     connection_reporter,
 )
+from ._dispatch import _request_pipeline
+from ._lifecycle import IPCHandlers
 from ._limits import (
     MAX_ACTIVE_CLIENTS,
     MAX_MESSAGE_SIZE,
     MessageTooLargeError,
     acquire_client_slot,
-)
-from ._server_core import (
-    IPCHandlers,
-    _BaseIPCServer,
-    _CallbackServerBase,
-    _request_pipeline,
 )
 from ._unix_server_base import _selection_mode, resolve_unix_server_base
 from .deadline import compute_deadline, remaining
@@ -231,7 +227,7 @@ def _backend_error_category(
             raise AssertionError(msg) from error
 
 
-class IPCServer(_BaseIPCServer[socketserver.BaseServer]):
+class IPCServer(_lifecycle._BaseIPCServer[socketserver.BaseServer]):
     """Serve CmdMox shim requests over a Unix domain socket.
 
     Use this as a context manager: entering starts the socket backend and
@@ -379,7 +375,9 @@ class IPCServer(_BaseIPCServer[socketserver.BaseServer]):
                 self.socket_path.unlink()
 
 
-class CallbackIPCServer(_CallbackServerBase[socketserver.BaseServer], IPCServer):
+class CallbackIPCServer(
+    _lifecycle._CallbackServerBase[socketserver.BaseServer], IPCServer
+):
     """Serve shim requests over a Unix socket, answering with callbacks.
 
     This is :class:`IPCServer` with the two handler callbacks hoisted into the

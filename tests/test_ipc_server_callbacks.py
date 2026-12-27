@@ -16,11 +16,11 @@ from cmd_mox.ipc import (
     IPCServer,
     PassthroughResult,
     Response,
-    _server_core,
+    _dispatch,
     invoke_server,
     report_passthrough_result,
 )
-from cmd_mox.ipc._server_core import MAX_ACCEPT_TIMEOUT
+from cmd_mox.ipc._lifecycle import MAX_ACCEPT_TIMEOUT
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -276,71 +276,24 @@ def test_handle_invocation_custom_handler(tmp_path: Path) -> None:
     assert response.exit_code == 3, "response.exit_code should equal 3"
 
 
-def test_parse_payload_handles_invalid_utf8(caplog: pytest.LogCaptureFixture) -> None:
-    """Invalid UTF-8 payloads should log and return ``None`` instead of raising."""
-    caplog.set_level("ERROR", logger="cmd_mox.ipc._server_core")
-
-    result = _server_core._parse_payload(b"\xff\xfe")
-
-    assert result is None, "result should be None"
-    assert "malformed JSON" in caplog.text, "'malformed JSON' should be in caplog.text"
-
-
 @pytest.mark.parametrize(
-    (
-        "kind",
-        "payload",
-        "expected_validator",
-        "expected_processor",
-    ),
+    ("raw", "reason"),
     [
-        (
-            _server_core.KIND_PASSTHROUGH_RESULT,
-            {
-                "invocation_id": "abc",
-                "stdout": "out",
-                "stderr": "err",
-                "exit_code": 2,
-            },
-            _server_core.decode_passthrough_result,
-            "handle_passthrough_result",
-        ),
-        (
-            _server_core.KIND_INVOCATION,
-            {
-                "command": "ls",
-                "args": [],
-                "stdin": "",
-                "env": {},
-            },
-            _server_core.decode_invocation,
-            "handle_invocation",
-        ),
+        (b"", "empty"),
+        (b"\xff", "malformed_json"),
+        (b"{", "malformed_json"),
+        (b"[]", "not_mapping"),
+        (b'{"kind":"other"}', "unknown_kind"),
+        (b"{}", "invalid_fields"),
     ],
 )
-def test_parse_payload_returns_handler_metadata(
-    kind: str,
-    payload: _RequestPayload,
-    expected_validator: _server_core._RequestValidator,
-    expected_processor: str,
-) -> None:
-    """Parsed requests should carry handler metadata for pipeline steps.
-
-    The processor identifies the public server hook selected after validation.
-    """
-    raw = json.dumps({"kind": kind, **payload}).encode()
-
-    parsed = _server_core._parse_payload(raw)
-
-    assert parsed is not None, "parsed should not be None"
-    assert parsed.kind == kind, "parsed.kind should equal kind"
-    assert parsed.validator is expected_validator, (
-        "parsed.validator should be expected_validator"
-    )
-    assert parsed.processor is expected_processor, (
-        "parsed.processor should be expected_processor"
-    )
-    assert parsed.payload == payload, "parsed.payload should equal payload"
+def test_request_rejection(raw: bytes, reason: str, tmp_path: Path) -> None:
+    """Only a clean disconnect should leave the peer without a response."""
+    parsed = _dispatch._parse_payload(raw)
+    assert isinstance(parsed, _dispatch._Rejection), "Invalid input was accepted"
+    assert parsed.reason == reason, "Wrong rejection category"
+    result = _dispatch._request_pipeline(IPCServer(tmp_path / "ipc.sock"), raw)
+    assert (result.response_bytes is None) == (reason == "empty"), "Wrong framing"
 
 
 def test_request_pipeline_validates_and_dispatches(tmp_path: Path) -> None:
@@ -358,14 +311,14 @@ def test_request_pipeline_validates_and_dispatches(tmp_path: Path) -> None:
     )
 
     raw = json.dumps({
-        "kind": _server_core.KIND_INVOCATION,
+        "kind": _dispatch.KIND_INVOCATION,
         "command": "echo",
         "args": [],
         "stdin": "",
         "env": {},
     }).encode()
 
-    result = _server_core._request_pipeline(ipc_server, raw)
+    result = _dispatch._request_pipeline(ipc_server, raw)
 
     response_bytes = result.response_bytes
     assert response_bytes is not None, "response_bytes should not be None"
@@ -381,7 +334,7 @@ def test_request_pipeline_validates_and_dispatches(tmp_path: Path) -> None:
     [
         (
             {
-                "kind": _server_core.KIND_INVOCATION,
+                "kind": _dispatch.KIND_INVOCATION,
                 "command": "echo",
                 "args": [],
                 "stdin": "",
@@ -391,7 +344,7 @@ def test_request_pipeline_validates_and_dispatches(tmp_path: Path) -> None:
         ),
         (
             {
-                "kind": _server_core.KIND_PASSTHROUGH_RESULT,
+                "kind": _dispatch.KIND_PASSTHROUGH_RESULT,
                 "invocation_id": "abc",
                 "stdout": "",
                 "stderr": "",
@@ -409,7 +362,7 @@ def test_request_pipeline_dispatches_to_overridden_handlers(
     """Network request dispatch should honour overridden public handler hooks."""
     ipc_server = _OverridingIPCServer(tmp_path / "ipc.sock")
 
-    result = _server_core._request_pipeline(ipc_server, json.dumps(payload).encode())
+    result = _dispatch._request_pipeline(ipc_server, json.dumps(payload).encode())
 
     response_bytes = result.response_bytes
     assert response_bytes is not None, "Request pipeline did not return a response"
@@ -457,51 +410,24 @@ def test_socket_dispatches_to_overridden_passthrough_hook(
 
 
 def test_request_pipeline_validation_failure_returns_error_frame(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     """Validation failures should return a safe error frame without dispatch."""
     calls: list[Invocation] = []
 
-    def failing_validator(_payload: object) -> Invocation:
-        """Reject the payload so dispatch must be skipped.
-
-        Raises
-        ------
-        WireFormatError
-            Always, to exercise the invalid-request path.
-        """
-        msg = "payload rejected"
-        raise _server_core.WireFormatError(msg)
-
-    def spy_processor(
-        _server: IPCServer, invocation: Invocation
-    ) -> Response:  # pragma: no cover - guarded by validation
-        """Record any unexpected dispatch after validation failure.
-
-        Returns
-        -------
-        Response
-            A placeholder response if validation unexpectedly dispatches.
-        """
+    def spy_processor(invocation: Invocation) -> Response:
+        """Record any unexpected dispatch."""
         calls.append(invocation)
         return Response(stdout="ok")
 
-    monkeypatch.setitem(
-        _server_core._REQUEST_HANDLERS,
-        _server_core.KIND_INVOCATION,
-        (failing_validator, spy_processor),
+    ipc_server = CallbackIPCServer(
+        tmp_path / "ipc.sock",
+        handler=spy_processor,
+        passthrough_handler=lambda _: Response(),
     )
+    raw = b'{"command":42,"args":[],"env":{},"stdin":""}'
 
-    ipc_server = IPCServer(tmp_path / "ipc.sock")
-    raw = json.dumps({
-        "kind": _server_core.KIND_INVOCATION,
-        "command": "echo",
-        "args": [],
-        "stdin": "",
-        "env": {},
-    }).encode()
-
-    result = _server_core._request_pipeline(ipc_server, raw)
+    result = _dispatch._request_pipeline(ipc_server, raw)
 
     response_bytes = result.response_bytes
     assert response_bytes is not None, "Validation failure should return an error frame"
@@ -515,11 +441,11 @@ def test_request_pipeline_validation_failure_returns_error_frame(
 
 def test_decode_payload_rejects_non_mapping(caplog: pytest.LogCaptureFixture) -> None:
     """Non-object JSON should be rejected with a clear log entry."""
-    caplog.set_level("ERROR", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("ERROR", logger="cmd_mox.ipc._dispatch")
 
-    result = _server_core._decode_payload(json.dumps([1, 2, 3]).encode())
+    result = _dispatch._parse_payload(json.dumps([1, 2, 3]).encode())
 
-    assert result is None, "Non-object JSON unexpectedly produced a payload mapping"
+    assert result == _dispatch._Rejection("not_mapping"), "Expected a mapping error"
     assert "IPC payload is not a mapping" in caplog.text, (
         "Non-mapping JSON was not logged without including its payload contents"
     )
@@ -531,7 +457,7 @@ def test_encode_response_serialises_response_fields(
     """Response encoding should produce JSON bytes matching the model."""
     response = Response(stdout="out", stderr="err", exit_code=5, env={"KEY": "VAL"})
 
-    encoded = _server_core._encode_response(response)
+    encoded = _dispatch._encode_response(response)
     payload = json.loads(encoded.decode("utf-8"))
 
     assert payload == snapshot, "Encoded IPC response payload changed"
@@ -541,10 +467,10 @@ def test_request_pipeline_rejects_unknown_kind(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Unknown IPC kinds should return a bounded error frame."""
-    caplog.set_level("ERROR", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("ERROR", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
-    result = _server_core._request_pipeline(
+    result = _dispatch._request_pipeline(
         ipc_server,
         json.dumps({"kind": "mystery", "correlation_id": "unparsed-123"}).encode(),
     )
@@ -566,11 +492,11 @@ def test_request_pipeline_rejects_malformed_json_without_leaking_payload(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Malformed requests receive a safe response frame and bounded log."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
     secret = b'{"token":"secret-value"'
 
-    result = _server_core._request_pipeline(ipc_server, secret)
+    result = _dispatch._request_pipeline(ipc_server, secret)
 
     response_bytes = result.response_bytes
     assert response_bytes is not None, "Malformed JSON did not return an error frame"
@@ -585,10 +511,10 @@ def test_request_pipeline_treats_empty_payload_as_closed_connection(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Empty readiness probes are closed connections, not malformed requests."""
-    caplog.set_level("INFO", logger="cmd_mox.ipc._server_core")
+    caplog.set_level("INFO", logger="cmd_mox.ipc._dispatch")
     ipc_server = IPCServer(tmp_path / "ipc.sock")
 
-    result = _server_core._request_pipeline(ipc_server, b"")
+    result = _dispatch._request_pipeline(ipc_server, b"")
 
     assert result.response_bytes is None, "An empty connection must not receive a frame"
     assert result.correlation_id is None, (
