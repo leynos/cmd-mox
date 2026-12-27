@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses as dc
+import subprocess
 import typing as typ
 from pathlib import Path
 
@@ -12,9 +13,11 @@ from cmd_mox._cuprum_execution import CommandOutcome, LaunchRequest
 from cmd_mox.command_runner import (
     LaunchOptions,
     execute_command,
+    prepare_environment,
     resolve_command_path,
     resolve_command_with_override,
 )
+from cmd_mox.controller import CmdMox
 from cmd_mox.ipc import Invocation, Response
 
 if typ.TYPE_CHECKING:  # pragma: no cover - used only for typing
@@ -172,6 +175,50 @@ def test_resolve_command_with_override_reports_errors(tmp_path: Path) -> None:
     result = resolve_command_with_override("tool", "/usr/bin", str(missing))
     assert isinstance(result, Response)
     assert result.exit_code == 127
+    assert result.stderr == "tool: not found"
+
+
+def test_directory_override_is_not_an_executable(tmp_path: Path) -> None:
+    """A directory can have execute permission without being a program."""
+    result = resolve_command_with_override("tool", "", str(tmp_path))
+    assert isinstance(result, Response)
+    assert (result.exit_code, result.stderr) == (126, "tool: invalid executable path")
+
+
+def test_absolute_path_diagnostic_preserves_command_name(tmp_path: Path) -> None:
+    """An absolute lookup reports the original absent command."""
+    command = str(tmp_path / "missing")
+    result = resolve_command_path(command, "")
+    assert isinstance(result, Response)
+    assert result.stderr == f"{command}: not found"
+
+
+def test_lookup_uses_the_supplied_search_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without an override the request path wins over the ambient one."""
+    monkeypatch.setenv("PATH", "")
+    script = tmp_path / "probe.exe"
+    script.touch(mode=0o755)
+    assert resolve_command_with_override(script.name, str(tmp_path), None) == script
+
+
+def test_environment_overlay_precedence() -> None:
+    """The launch preserves the original path unless explicitly overridden."""
+    assert prepare_environment("bin", {"A": "new"}, {"A": "old", "B": "keep"}) == {
+        "PATH": "bin",
+        "A": "new",
+        "B": "keep",
+    }
+
+
+def test_default_timeout_reaches_the_passthrough_directive() -> None:
+    """The shim must receive the documented child timeout."""
+    mox = CmdMox()
+    spy = mox.spy("probe").passthrough()
+    response = mox._prepare_passthrough(spy, Invocation("probe", [], "", {}))
+    assert response.passthrough is not None
+    assert response.passthrough.timeout == pytest.approx(30.0)
 
 
 def test_execute_command_delegates_to_passthrough_adapter(
@@ -190,7 +237,7 @@ def test_execute_command_delegates_to_passthrough_adapter(
             timeout=request.timeout,
             cuprum_available=request.cuprum_available,
         )
-        return CommandOutcome(stdout="ok", stderr="", exit_code=0)
+        return CommandOutcome(stdout="ok", stderr="diagnostic", exit_code=7)
 
     _patch_passthrough(monkeypatch, fake_run)
 
@@ -199,7 +246,7 @@ def test_execute_command_delegates_to_passthrough_adapter(
         Path("/bin/true"),
         invocation,
         {"VAR": "x"},
-        LaunchOptions(timeout=7.5),
+        LaunchOptions(timeout=7.5, cuprum_available=False),
     )
 
     assert response.stdout == "ok"
@@ -208,7 +255,8 @@ def test_execute_command_delegates_to_passthrough_adapter(
     assert captured["stdin"] == "x"
     assert captured["timeout"] == pytest.approx(7.5)
     assert captured["env"] == {"VAR": "x"}
-    assert captured["cuprum_available"] is True
+    assert captured["cuprum_available"] is False
+    assert (response.stderr, response.exit_code) == ("diagnostic", 7)
     assert response.env == {"VAR": "x"}
 
 
@@ -233,6 +281,15 @@ class _TranslationScenario:
                 stderr="sleepy: timeout after 30 seconds",
             ),
             id="timeout",
+        ),
+        pytest.param(
+            _TranslationScenario(
+                factory=lambda: subprocess.TimeoutExpired("sleepy", 0.25),
+                command="sleepy",
+                exit_code=124,
+                stderr="sleepy: timeout after 0.25 seconds",
+            ),
+            id="child-reported-timeout",
         ),
         pytest.param(
             _TranslationScenario(
