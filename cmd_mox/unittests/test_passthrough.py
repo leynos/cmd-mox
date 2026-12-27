@@ -463,3 +463,72 @@ def test_each_request_records_its_preparation_time_snapshot(
         str(index): frozenset(snapshot) for index, snapshot in enumerate(snapshots)
     }
     assert recorded == expected
+
+
+@pytest.mark.parametrize(("end", "expected_ms"), [(10.375, 375), (9.0, 0)])
+def test_recording_keeps_the_request_snapshot(end: float, expected_ms: int) -> None:
+    """The recorder receives original inputs and the bounded completion duration."""
+    readings = iter([10.0, end])
+    coordinator = PassthroughCoordinator(duration_clock=lambda: next(readings))
+    session = _RecordingSessionStub()
+    double = typ.cast("CommandDouble", _FakeDouble({"A": "old"}, session))
+    invocation = Invocation(
+        command="echo", args=["initial"], stdin="input", env={"A": "old"}
+    )
+    _prepare(
+        coordinator,
+        double,
+        invocation,
+        PassthroughConfig(lookup_path="/bin", timeout=5.0),
+    )
+    identifier = invocation.invocation_id
+    assert identifier is not None, "Missing passthrough identifier"
+    invocation.args.clear()
+    invocation.env.clear()
+    _, stored, response = coordinator.finalize_result(
+        PassthroughResult(
+            invocation_id=identifier, stdout="out", stderr="err", exit_code=7
+        )
+    )
+    assert stored.args == ["initial"], "Arguments were not copied"
+    assert stored.stdin == "input", "Standard input lost"
+    assert stored.invocation_id == identifier, "Stored identifier changed"
+    assert stored.command == "echo", "Command changed"
+    assert response == Response(
+        stdout="out", stderr="err", exit_code=7, env={"A": "old"}
+    ), "Response mismatch"
+    assert session.recordings == [(stored, response, expected_ms, frozenset({"A"}))], (
+        "Recording lost duration or explicit keys"
+    )
+    coordinator.mark_recorded(identifier)
+    coordinator.mark_recorded(identifier)
+
+
+def test_pending_result_expires_at_the_default_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reject completion at five minutes while preserving the in-flight snapshot."""
+    now = 10.0
+    monkeypatch.setattr("cmd_mox.passthrough.time.monotonic", lambda: now)
+    coordinator = PassthroughCoordinator()
+    double = typ.cast("CommandDouble", _FakeDouble({}))
+    invocation = _make_invocation()
+    _prepare(
+        coordinator,
+        double,
+        invocation,
+        PassthroughConfig(lookup_path="/bin", timeout=1.0),
+    )
+    [(_, pending)] = coordinator.unrecorded_invocations()
+    assert (pending.stdout, pending.stderr, pending.exit_code) == ("", "", 0), (
+        "Unexpected pending output"
+    )
+    identifier = pending.invocation_id
+    assert identifier is not None, "Missing pending identifier"
+    now += 300.0
+    with pytest.raises(RuntimeError, match="Unexpected passthrough result"):
+        coordinator.finalize_result(
+            PassthroughResult(
+                invocation_id=identifier, stdout="", stderr="", exit_code=0
+            )
+        )
