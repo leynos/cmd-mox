@@ -26,7 +26,8 @@ def test_prepare_passthrough_registers_pending_invocation() -> None:
 
         assert response.passthrough is not None
         directive = response.passthrough
-        assert invocation.invocation_id == directive.invocation_id
+        assert invocation.invocation_id is None
+        assert directive.invocation_id
         assert directive.lookup_path == mox.environment.original_environment.get(
             "PATH", os.environ.get("PATH", "")
         )
