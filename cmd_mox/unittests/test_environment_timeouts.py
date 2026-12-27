@@ -81,7 +81,7 @@ def test_export_rejects_non_numeric_overrides_exactly(
         EnvironmentManager() as env,
         pytest.raises(TypeError, match=r"^timeout must be a real number$"),
     ):
-        env.export_ipc_environment(timeout=invalid)
+        env.export_ipc_environment(timeout=invalid)  # ty: ignore[invalid-argument-type] - exercise invalid runtime input
 
 
 def test_export_rejects_negative_infinity_exactly() -> None:
