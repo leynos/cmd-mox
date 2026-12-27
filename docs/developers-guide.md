@@ -896,7 +896,7 @@ with the tracked `.ambr` files in `tests/__snapshots__` and
 Run the snapshot tests with the normal test command:
 
 ```bash
-uv run pytest tests/test_ipc_models_unit.py tests/test_ipc_server_callbacks.py \
+uv run pytest cmd_mox/unittests/test_ipc_models_unit.py tests/test_ipc_server_callbacks.py \
   cmd_mox/unittests/test_fixture_file.py \
   cmd_mox/unittests/test_replay_session_reporting.py \
   cmd_mox/unittests/test_controller_replay.py
