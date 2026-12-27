@@ -246,6 +246,10 @@ unconsumed recordings. That verification work is explicitly out of scope here.
   an overlay on top of the existing regular path, and the helper keeps the diff
   small while still making the precedence rules explicit.
 
+  Follow-up: issue #400 later consolidated dispatch under
+  `ResponseStrategy.REPLAY`, while preserving this milestone's replay
+  precedence and strict/fuzzy behaviour.
+
 ## Plan of work
 
 ### Stage A: Write failing unit tests first

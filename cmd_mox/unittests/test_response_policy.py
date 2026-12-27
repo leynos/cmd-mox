@@ -14,8 +14,11 @@ from cmd_mox.response_policy import (
     apply_expectation_env,
     select_response_strategy,
 )
+from tests.helpers.fixtures import write_minimal_replay_fixture
 
 if typ.TYPE_CHECKING:
+    from pathlib import Path
+
     from cmd_mox.test_doubles import CommandDouble
 
 
@@ -44,6 +47,16 @@ def test_select_passthrough_double() -> None:
 
     assert select_response_strategy(double) is ResponseStrategy.PASSTHROUGH, (
         "A passthrough spy selected the wrong strategy"
+    )
+
+
+def test_select_replay_before_configured_handler(tmp_path: Path) -> None:
+    """A replay-backed spy selects fixtures before its normal handler."""
+    fixture = write_minimal_replay_fixture(tmp_path)
+    double = CmdMox().spy("git").runs(lambda _inv: ("fallback", "", 0)).replay(fixture)
+
+    assert select_response_strategy(double) is ResponseStrategy.REPLAY, (
+        "A replay-backed spy selected the wrong strategy"
     )
 
 

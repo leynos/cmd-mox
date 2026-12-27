@@ -3544,29 +3544,17 @@ class CommandDouble:
 
 #### 9.8.3 Controller Integration
 
-The `CmdMox` controller integrates replay into the response generation flow:
+The controller delegates response selection to `select_response_strategy()`,
+which chooses missing-double, replay, passthrough, then regular behaviour in
+that priority order. Replay and passthrough are mutually exclusive public spy
+modes. `_resolve_response()` handles every strategy and uses an exhaustive
+`match`, so adding a strategy requires a corresponding dispatch branch.
 
-```python
-class CmdMox:
-    def _make_response(self, invocation: Invocation) -> Response:
-        """Build response, checking replay sessions first."""
-        double = self._doubles.get(invocation.command)
-
-        # Check for replay session before other strategies
-        if double and double.replay_session:
-            matched = double.replay_session.match(invocation)
-            if matched:
-                double.invocations.append(invocation)
-                return matched
-            if double.replay_session.strict_matching:
-                raise UnexpectedCommandError(
-                    f"No fixture recording matches: {invocation.command}"
-                )
-            return self._response_for_regular(double, invocation)
-
-        # Fall through to existing logic
-        return self._make_response_original(invocation)
-```
+A replay match records the invocation and returns the fixture response. A
+strict replay miss raises `UnexpectedCommandError` at the invocation site. A
+fuzzy miss continues through the regular spy response path with its validated
+environment overrides. The configured response or handler remains available as
+that fallback.
 
 Replay integration in `_make_response()` is intentionally separate from replay
 consumption verification in `verify()`. The former is roadmap item `12.2.4`;

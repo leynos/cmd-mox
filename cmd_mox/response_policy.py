@@ -27,6 +27,7 @@ class ResponseStrategy(enum.Enum):
     """Response selection strategy for invocation handling."""
 
     MISSING_DOUBLE = enum.auto()
+    REPLAY = enum.auto()
     PASSTHROUGH = enum.auto()
     REGULAR = enum.auto()
 
@@ -41,6 +42,8 @@ def select_response_strategy(double: CommandDouble | None) -> ResponseStrategy:
     """
     if double is None:
         return ResponseStrategy.MISSING_DOUBLE
+    if double.replay_session is not None:
+        return ResponseStrategy.REPLAY
     if double.passthrough_mode:
         return ResponseStrategy.PASSTHROUGH
     return ResponseStrategy.REGULAR
