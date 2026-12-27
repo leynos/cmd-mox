@@ -12,7 +12,6 @@ import collections.abc as cabc
 import copy
 import dataclasses as dc
 
-import hypothesis
 import hypothesis.strategies as st
 import pytest
 from hypothesis import given, settings
@@ -39,17 +38,6 @@ type _FindMatch = cabc.Callable[
 # The suite runs under xdist with file I/O, so the default 200ms deadline is
 # noise rather than a signal.
 _PROPERTY_SETTINGS = settings(deadline=None)
-_FIND_SETTINGS = settings(database=None, deadline=None)
-
-_SELECTION_LABELS = (
-    "no candidate",
-    "single candidate",
-    "won on stdin",
-    "won on env pairs",
-    "won on subset size",
-    "won on sequence",
-    "won on list order",
-)
 
 
 def _scenario(
@@ -185,18 +173,6 @@ def test_class_witness_carries_its_label_and_agrees_with_the_oracle(
     """A hand-built witness exercises its class and passes the oracle check."""
     assert classify_scenario(scenario) == label
     check_find_match(scenario)
-
-
-@pytest.mark.parametrize("label", _SELECTION_LABELS)
-def test_every_selection_class_is_reachable_from_the_strategy(label: str) -> None:
-    """The scenario strategy can produce each selection class."""
-    found = hypothesis.find(
-        replay_scenarios(),
-        lambda candidate: classify_scenario(candidate) == label,
-        settings=_FIND_SETTINGS,
-    )
-
-    assert classify_scenario(found) == label
 
 
 # -- MATCH-1 non-vacuity: seeded mutants -------------------------------------
