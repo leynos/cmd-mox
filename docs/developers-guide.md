@@ -45,9 +45,9 @@ exception and passes it to `_CmdMoxManager.exit()` as `body_exception`.
 `STASH_CALL_EXCEPTION`, next to the `STASH_CALL_FAILED` boolean. It records
 every failed call because `request.getfixturevalue("cmd_mox")` can request the
 fixture dynamically without adding it to `item.fixturenames`.
-`_CmdMoxManager.exit()` reads and clears the entry at its start, before the
-`_entered` check, so the unentered exit path consumes it too.
-`pytest_runtest_call` stores the same exception for call-stage
+`_CmdMoxManager.exit()` reads and clears the entry at its start, before
+checking whether its exit stack exists, so the unentered exit path consumes it
+too. `pytest_runtest_call` stores the same exception for call-stage
 `KeyboardInterrupt` and `SystemExit`, which pytest can propagate before the
 reporting hook runs. `pytest_runtest_teardown` deletes any remaining
 call-failure entries after fixture teardown, so a failing test that never uses
@@ -76,10 +76,13 @@ applies.
 
 `cmd_mox/_pytest_teardown_errors.py` owns the teardown-error aggregation and
 message formatting used by the plugin. `_aggregate_teardown_errors()` labels
-verification and cleanup failures, and `_format_teardown_failure()` renders the
-single or combined diagnostic that `_CmdMoxManager._handle_teardown_errors()`
-passes to `pytest.fail()`. The module is internal and has no public API;
-`tests/test_pytest_plugin_formatting.py` tests the helpers directly.
+verification and cleanup failures as `TeardownError` values.
+`_format_teardown_failure()` renders either case as
+`cmd_mox teardown failure for NODEID: STAGE: TYPE: MESSAGE`, joining two stage
+descriptions with `;` followed by a space. The node identifier appears once.
+The manager passes this message to `pytest.fail()` and uses one report-section
+helper for both stages. The module is internal and has no public API. Its
+helpers are tested in `tests/test_pytest_plugin_formatting.py`.
 
 ### Controller auto-verification
 

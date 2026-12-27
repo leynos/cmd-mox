@@ -454,8 +454,7 @@ def test_teardown_error_reports_failure(
     expected = (
         "*cmd_mox teardown failure for *"
         "test_teardown_error_reports_failure.py::test_cleanup_error: "
-        "verification OSError: kaboom; cleanup for "
-        "*test_teardown_error_reports_failure.py::test_cleanup_error OSError: kaboom*"
+        "verification: OSError: kaboom; cleanup: OSError: kaboom*"
     )
     result.stdout.fnmatch_lines([expected])
 

@@ -19,6 +19,7 @@ import pytest
 
 from ._pytest_flags import resolve_flags
 from ._pytest_teardown_errors import (
+    TeardownError,
     _aggregate_teardown_errors,
     _format_teardown_failure,
 )
@@ -48,7 +49,7 @@ _AUTO_LIFECYCLE_HINT: typ.Final[str] = (
 # stored for every failed call because the fixture may be requested dynamically
 # with ``request.getfixturevalue("cmd_mox")``, which is absent from
 # ``item.fixturenames``. `_CmdMoxManager.exit()` reads and clears it before the
-# `_entered` check, so the unentered exit path consumes it too.
+# exit-stack check, so the unentered exit path consumes it too.
 STASH_CALL_FAILED: pytest.StashKey[bool] = pytest.StashKey()
 STASH_CALL_EXCEPTION: pytest.StashKey[BaseException] = pytest.StashKey()
 
@@ -296,7 +297,6 @@ class _CmdMoxManager:
         # CmdMox wires its command runner to the provided environment during
         # initialisation, so injecting the worker-scoped manager here ensures the
         # replay lifecycle observes the correct PATH mutations once entered.
-        self._entered = False
         self._exit_stack: contextlib.ExitStack | None = None
 
     @property
@@ -319,14 +319,13 @@ class _CmdMoxManager:
         bool
             ``True`` after the controller context is active.
         """
-        return self._entered
+        return self._exit_stack is not None
 
     def enter(self) -> None:
         """Enter the controller context and replay if configured."""
         stack = contextlib.ExitStack()
         stack.enter_context(self.mox)
         self._exit_stack = stack
-        self._entered = True
         if self._auto_lifecycle:
             self.mox.replay()
 
@@ -349,7 +348,7 @@ class _CmdMoxManager:
         """
         call_failed, call_exception = self._read_call_failure()
         self._consume_call_failure()
-        if not self._entered:
+        if self._exit_stack is None:
             return
 
         effective_body_failed, effective_body_exception = (
@@ -362,7 +361,6 @@ class _CmdMoxManager:
         )
 
         verify_error, exit_error = self._run_teardown_operations()
-        self._entered = False
 
         if verify_error is None and exit_error is None:
             return
@@ -474,19 +472,12 @@ class _CmdMoxManager:
     ) -> None:
         """Aggregate teardown errors and fail the test."""
         errors = _aggregate_teardown_errors(verify_error, exit_error)
-        add_section = getattr(self.request.node, "add_report_section", None)
-        if callable(add_section):
-            for stage, err in errors:
-                if stage == "verification":
-                    # Verification failures already register a section when they
-                    # occur so suppressed errors remain visible without
-                    # duplicating entries here.
-                    continue
-                add_section(
-                    "teardown",
-                    f"cmd_mox {stage}",
-                    f"{type(err).__name__}: {err}",
-                )
+        for error in errors:
+            if error.stage == "verification":
+                # Verification registered its section before any suppression
+                # decision, so a second section would duplicate that failure.
+                continue
+            self._add_section(error)
         message = _format_teardown_failure(errors, nodeid=self._nodeid)
         pytest.fail(message)
 
@@ -504,7 +495,7 @@ class _CmdMoxManager:
             self.mox.verify()
         except Exception as err:
             logger.exception("cmd_mox verification failed for %s", self._nodeid)
-            self._add_verification_section(err)
+            self._add_section(TeardownError("verification", err))
             return err
         return None
 
@@ -528,14 +519,14 @@ class _CmdMoxManager:
             return err
         return None
 
-    def _add_verification_section(self, err: Exception) -> None:
-        """Record verification errors as a teardown report section."""
+    def _add_section(self, error: TeardownError) -> None:
+        """Record a captured error as a teardown report section."""
         add_section = getattr(self.request.node, "add_report_section", None)
         if callable(add_section):
             add_section(
                 "teardown",
-                "cmd_mox verification",
-                f"{type(err).__name__}: {err}",
+                f"cmd_mox {error.stage}",
+                f"{type(error.error).__name__}: {error.error}",
             )
 
 
