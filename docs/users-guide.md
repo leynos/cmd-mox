@@ -1226,8 +1226,8 @@ produces are pure ASCII. A fixture edited by hand in another encoding, such as
 once, so a missing file, malformed JSON, or an unsupported schema version fails
 the test during set-up rather than halfway through. During the test, CmdMox
 answers each call from the best-matching unused recording. An unmatched call
-fails in strict mode. Only fuzzy mode falls back to the spy's own `returns()`
-or `runs()` configuration. Replayed calls still appear in `spy.invocations` and
+fails in strict mode. Only fuzzy mode falls back to the spy's own `returns()` or
+`runs()` configuration. Replayed calls still appear in `spy.invocations` and
 in the journal.
 
 <!-- tested-example: guide-replay -->
