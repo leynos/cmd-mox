@@ -202,7 +202,9 @@ def test_shim_errors_when_socket_unset() -> None:
         os.environ.pop(CMOX_IPC_SOCKET_ENV, None)
         result = _run_unserved_shim(env, "bar")
         assert not result.stdout, "Assertion failed"
-        assert result.stderr.strip() == "IPC socket not specified", "Assertion failed"
+        assert result.stderr.strip() == "IPC error: socket not specified", (
+            "Assertion failed"
+        )
         assert result.returncode == 1, "Assertion failed"
 
 

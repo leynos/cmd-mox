@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from cmd_mox.environment import CMOX_IPC_SOCKET_ENV, CMOX_IPC_TIMEOUT_ENV
-from cmd_mox.ipc import Invocation, IPCServer, Response
+from cmd_mox.ipc import Invocation, IPCServer, Response, _observability
 
 pytestmark = [pytest.mark.requires_unix_sockets]
 
@@ -54,7 +54,11 @@ def test_main_reports_invocation_details(
     captured: dict[str, object] = {}
 
     def fake_invoke(
-        invocation: Invocation, timeout: float, *, deadline: float | None = None
+        invocation: Invocation,
+        timeout: float,
+        *,
+        deadline: float | None = None,
+        socket_path: Path | None = None,
     ) -> Response:
         """Capture shim parameters and return the configured response.
 
@@ -66,6 +70,7 @@ def test_main_reports_invocation_details(
         captured["invocation"] = invocation
         captured["timeout"] = timeout
         captured["deadline"] = deadline
+        captured["socket_path"] = socket_path
         return Response(stdout="out", stderr="err", exit_code=7, env={"EXTRA": "42"})
 
     socket_path = tmp_path / "dummy.sock"
@@ -96,6 +101,9 @@ def test_main_reports_invocation_details(
         "shim.main should apply the response env to the process environment"
     )
     invocation = typ.cast("Invocation", captured["invocation"])
+    assert captured["socket_path"] == socket_path, (
+        "shim did not forward its parsed IPC endpoint"
+    )
     assert invocation.command == "git", "shim should report its command name"
     assert invocation.args == ["status", "--short"], (
         "shim should report argv following the script name"
@@ -116,7 +124,11 @@ def test_main_skips_interactive_stdin(
     captured: dict[str, Invocation] = {}
 
     def fake_invoke(
-        invocation: Invocation, timeout: float, *, deadline: float | None = None
+        invocation: Invocation,
+        timeout: float,
+        *,
+        deadline: float | None = None,
+        socket_path: Path | None = None,
     ) -> Response:
         """Capture the invocation and simulate a successful reply.
 
@@ -159,7 +171,11 @@ def test_main_honours_custom_timeout(
     deadlines: list[float | None] = []
 
     def fake_invoke(
-        invocation: Invocation, timeout: float, *, deadline: float | None = None
+        invocation: Invocation,
+        timeout: float,
+        *,
+        deadline: float | None = None,
+        socket_path: Path | None = None,
     ) -> Response:
         """Capture timeout arguments and return a response for the test.
 
@@ -240,14 +256,20 @@ def test_main_requires_socket_env(
 
     shim = importlib.import_module("cmd_mox.shim")
 
-    with pytest.raises(SystemExit) as excinfo:
+    with (
+        _observability.capture_ipc_events() as events,
+        pytest.raises(SystemExit) as excinfo,
+    ):
         shim.main()
 
+    assert [event.operation for event in events] == ["ipc.shim.config"], (
+        "a configuration failure did not emit one bounded event"
+    )
     assert excinfo.value.code == 1, (
         "shim.main should exit with code 1 when the socket env is missing"
     )
     out = capsys.readouterr()
-    assert "IPC socket not specified" in out.err, (
+    assert "IPC error: socket not specified" in out.err, (
         "shim.main should report the missing socket on stderr"
     )
 

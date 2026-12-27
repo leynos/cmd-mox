@@ -119,6 +119,7 @@ class _ConnectionContext:
     retry_config: RetryConfig
     correlation_id: str | None = None
     deadline: float | None = None
+    socket_path: Path | None = None
 
     def validate(self) -> None:
         """Reject an unusable timeout before any transport work begins."""
@@ -504,7 +505,7 @@ def _dispatch_request(payload: bytes, context: _ConnectionContext) -> bytes:
     # Validate once at the transport boundary rather than in each transport
     # helper, so a request cannot reach either retry loop unvalidated.
     context.validate()
-    sock_path = _get_validated_socket_path()
+    sock_path = context.socket_path or _get_validated_socket_path()
     if path_utils.IS_WINDOWS:
         return _send_pipe_request(sock_path, payload, context)
     return _send_unix_request(sock_path, payload, context)
@@ -563,12 +564,13 @@ def _send_request(
     return _perform_request(payload_bytes, kind, context)
 
 
-def invoke_server(
+def invoke_server(  # ruff: ignore[too-many-parameters] - existing public deadline and retry arguments remain compatible with an explicit endpoint
     invocation: Invocation,
     timeout: float,
     retry_config: RetryConfig | None = None,
     *,
     deadline: float | None = None,
+    socket_path: Path | None = None,
 ) -> Response:
     """Send *invocation* to the IPC server and return its response.
 
@@ -592,6 +594,9 @@ def invoke_server(
         Absolute monotonic deadline shared with preceding shim work, such as
         capturing stdin. ``None`` grants *timeout* from now.
 
+    socket_path : pathlib.Path or None, optional
+        Endpoint already parsed by the shim. Other callers may omit it.
+
     Returns
     -------
     Response
@@ -600,16 +605,22 @@ def invoke_server(
     return _send_request(
         KIND_INVOCATION,
         wire.invocation_to_payload(invocation),
-        _ConnectionContext(timeout, retry_config or RetryConfig(), deadline=deadline),
+        _ConnectionContext(
+            timeout,
+            retry_config or RetryConfig(),
+            deadline=deadline,
+            socket_path=socket_path,
+        ),
     )
 
 
-def report_passthrough_result(
+def report_passthrough_result(  # ruff: ignore[too-many-parameters] - existing public deadline and retry arguments remain compatible with an explicit endpoint
     result: PassthroughResult,
     timeout: float,
     retry_config: RetryConfig | None = None,
     *,
     deadline: float | None = None,
+    socket_path: Path | None = None,
 ) -> Response:
     """Send passthrough execution results back to the IPC server.
 
@@ -632,6 +643,9 @@ def report_passthrough_result(
         Absolute monotonic deadline shared with the passthrough command and
         the preceding request. ``None`` grants *timeout* from now.
 
+    socket_path : pathlib.Path or None, optional
+        Endpoint already parsed by the shim. Other callers may omit it.
+
     Returns
     -------
     Response
@@ -640,7 +654,12 @@ def report_passthrough_result(
     return _send_request(
         KIND_PASSTHROUGH_RESULT,
         wire.passthrough_to_payload(result),
-        _ConnectionContext(timeout, retry_config or RetryConfig(), deadline=deadline),
+        _ConnectionContext(
+            timeout,
+            retry_config or RetryConfig(),
+            deadline=deadline,
+            socket_path=socket_path,
+        ),
     )
 
 

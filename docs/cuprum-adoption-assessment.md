@@ -50,9 +50,10 @@ execution abstraction" goal. The resolution is recorded below.
 
 This is the only production path that launches a real child. The shim receives a
 `PassthroughRequest` from the controller's IPC server and passes its shim
-directory and executable override to `run_passthrough()` in
-`command_runner.py`. That function builds the child environment, removes the
-shim directory from command lookup and `PATH`, then runs the real child.
+directory and executable override to `run_passthrough()` in `command_runner.py`.
+`ShimConfig` binds the endpoint and override once before stdin capture. The
+runner builds the child environment, removes the shim directory from command
+lookup and `PATH`, then runs the real child.
 
 Classification: **Adapted**. The launch now goes through Cuprum inside
 `cmd_mox/_cuprum_execution.py`, and `execute_command` in `command_runner.py`

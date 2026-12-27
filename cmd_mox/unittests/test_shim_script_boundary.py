@@ -14,7 +14,11 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 from cmd_mox import shim
-from cmd_mox.environment import CMOX_IPC_SOCKET_ENV
+from cmd_mox.environment import (
+    CMOX_IPC_SOCKET_ENV,
+    CMOX_IPC_TIMEOUT_ENV,
+    CMOX_SHIM_COMMAND_ENV,
+)
 from cmd_mox.ipc import Invocation, Response
 from cmd_mox.unittests._shim_test_support import _assert_exit_code
 
@@ -90,8 +94,9 @@ def test_main_reports_stdin_timeout_without_contacting_ipc(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A stalled stdin read exits before any IPC request is dispatched."""
-    monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
-    monkeypatch.setattr(shim, "_validate_environment", lambda: 0.05)
+    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "test-socket")
+    monkeypatch.setenv(CMOX_IPC_TIMEOUT_ENV, "0.05")
+    monkeypatch.setenv(CMOX_SHIM_COMMAND_ENV, "shim")
 
     def unexpected_dispatch(*_args: object, **_kwargs: object) -> typ.NoReturn:
         """Reject IPC dispatch after a timed-out stdin capture."""
@@ -117,8 +122,9 @@ def test_main_forwards_response_exit_codes_unchanged(
     invocation = Invocation(
         command="shim", args=[], stdin="", env={}, invocation_id="exit-id"
     )
-    monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
-    monkeypatch.setattr(shim, "_validate_environment", lambda: 1.0)
+    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "test-socket")
+    monkeypatch.setenv(CMOX_IPC_TIMEOUT_ENV, "1.0")
+    monkeypatch.setenv(CMOX_SHIM_COMMAND_ENV, "shim")
     monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(""))
     monkeypatch.setattr(shim, "_create_invocation", lambda *_args, **_kw: invocation)
     monkeypatch.setattr(
@@ -163,8 +169,9 @@ def test_main_reports_stdin_read_failure_without_contacting_ipc(
             msg = "secret detail"
             raise OSError(msg)
 
-    monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
-    monkeypatch.setattr(shim, "_validate_environment", lambda: 1.0)
+    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "test-socket")
+    monkeypatch.setenv(CMOX_IPC_TIMEOUT_ENV, "1.0")
+    monkeypatch.setenv(CMOX_SHIM_COMMAND_ENV, "shim")
     monkeypatch.setattr(sys, "stdin", _FailingStdin())
     monkeypatch.setattr(
         shim, "_execute_invocation", lambda *_a, **_k: pytest.fail("dispatched")
@@ -207,8 +214,9 @@ def test_main_reports_a_failing_isatty_without_contacting_ipc(
             msg = "I/O operation on closed file"
             raise ValueError(msg)
 
-    monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
-    monkeypatch.setattr(shim, "_validate_environment", lambda: 1.0)
+    monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "test-socket")
+    monkeypatch.setenv(CMOX_IPC_TIMEOUT_ENV, "1.0")
+    monkeypatch.setenv(CMOX_SHIM_COMMAND_ENV, "shim")
     monkeypatch.setattr(sys, "stdin", _UnprobeableStdin())
     monkeypatch.setattr(
         shim, "_execute_invocation", lambda *_a, **_k: pytest.fail("dispatched")
