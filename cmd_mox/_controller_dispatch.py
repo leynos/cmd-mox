@@ -37,6 +37,7 @@ if typ.TYPE_CHECKING:
     from .environment import EnvironmentManager
     from .ipc import Invocation, PassthroughResult, Response
     from .passthrough import PassthroughCoordinator
+    from .record.replay import ReplaySession
     from .test_doubles import CommandDouble
 
 
@@ -80,23 +81,6 @@ class _DispatchRuntime:
         """Return the names of every registered double."""
         return set(self._doubles)
 
-    @staticmethod
-    def _invoke_handler_with_overrides(
-        double: CommandDouble,
-        invocation: Invocation,
-        overrides: dict[str, str],
-    ) -> Response:
-        """Run ``double``'s handler with prevalidated expectation overrides.
-
-        Returns
-        -------
-        Response
-            The handler response with *overrides* merged into its environment.
-        """
-        resp = execute_handler(double, invocation)
-        finalize_response_env(resp, overrides)
-        return resp
-
     def _response_for_regular(
         self,
         double: CommandDouble,
@@ -119,9 +103,8 @@ class _DispatchRuntime:
             if overrides is None
             else overrides
         )
-        resp = self._invoke_handler_with_overrides(
-            double, invocation, applied_overrides
-        )
+        resp = execute_handler(double, invocation)
+        finalize_response_env(resp, applied_overrides)
         double.record_invocation(invocation)
         return resp
 
@@ -155,15 +138,10 @@ class _DispatchRuntime:
 
         Raises
         ------
-        RuntimeError
-            If the double has no attached replay session.
         UnexpectedCommandError
             If strict matching is enabled and no recording matches.
         """
-        replay_session = double.replay_session
-        if replay_session is None:
-            msg = "Replay response requested without an attached replay session"
-            raise RuntimeError(msg)
+        replay_session = typ.cast("ReplaySession", double.replay_session)
 
         overrides = apply_expectation_env(double, invocation)
 
@@ -182,30 +160,26 @@ class _DispatchRuntime:
     def _resolve_response(
         self, double: CommandDouble | None, invocation: Invocation
     ) -> Response:
-        """Resolve the response for non-replay invocation paths.
+        """Resolve the response through the selected strategy.
 
         Returns
         -------
         Response
             The response produced by the selected strategy.
-
-        Raises
-        ------
-        RuntimeError
-            If the selected strategy has no dispatch branch.
         """
-        if double is None:
-            return default_response(invocation)
-
         strategy = select_response_strategy(double)
+        selected_double = typ.cast("CommandDouble", double)
         match strategy:
+            case ResponseStrategy.MISSING_DOUBLE:
+                return default_response(invocation)
+            case ResponseStrategy.REPLAY:
+                return self._response_for_replay(selected_double, invocation)
             case ResponseStrategy.PASSTHROUGH:
-                return self._prepare_passthrough(double, invocation)
+                return self._prepare_passthrough(selected_double, invocation)
             case ResponseStrategy.REGULAR:
-                return self._response_for_regular(double, invocation)
+                return self._response_for_regular(selected_double, invocation)
             case _:
-                msg = f"Unhandled response strategy: {strategy}"
-                raise RuntimeError(msg)
+                typ.assert_never(strategy)
 
     def _make_response(
         self,
@@ -216,10 +190,7 @@ class _DispatchRuntime:
         if isinstance(double, _Unset):
             double = self._doubles.get(invocation.command)
 
-        if double is not None and double.replay_session is not None:
-            resp = self._response_for_replay(double, invocation)
-        else:
-            resp = self._resolve_response(double, invocation)
+        resp = self._resolve_response(double, invocation)
 
         invocation.apply(resp)
         return resp
