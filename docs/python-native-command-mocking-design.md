@@ -822,6 +822,16 @@ features that are infeasible with file-based logging.
 
   _Table: Bounded stdin capture strategies by host and stream kind._
 
+  Planning produces a frozen, strategy-specific value: `_PollPlan` carries a
+  descriptor and poller, `_RegularPlan` carries a descriptor, `_Win32Plan`
+  carries a handle and the resolved pywin32 modules, and `_FallbackPlan`
+  carries no optional resources. Readers consume only the resources their plan
+  guarantees. Regular, polled and Windows readers share the same incremental
+  decoder and final EOF flush; property tests compare their output with
+  `TextIOWrapper.read` across encodings and byte splits. The shim classifies an
+  interactive stream once, emits the success event and skips capture; the
+  reader itself does not probe `isatty()` again.
+
   Every worker strategy accepts a result only when the monotonic clock is
   strictly before the deadline at the moment the waiter observes completion.
   `Event.wait` reports that a worker finished, not when, so a waiting thread

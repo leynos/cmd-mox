@@ -493,6 +493,7 @@ class _WindowsSystemDouble:
     handle_override: object = _UNSET
     modules_override: tuple[object, object, object] | _Unset | None = _UNSET
     handle_requests: list[object] = dataclasses.field(default_factory=list)
+    module_requests: list[None] = dataclasses.field(default_factory=list)
 
     @property
     def is_windows(self) -> bool:
@@ -510,6 +511,7 @@ class _WindowsSystemDouble:
 
     def modules(self) -> tuple[object, object, object] | None:
         """Return the injected pywin32 modules, or acquire them from the host."""
+        self.module_requests.append(None)
         if isinstance(self.modules_override, _Unset):
             return SYSTEM_STDIN.windows.modules()
         return self.modules_override

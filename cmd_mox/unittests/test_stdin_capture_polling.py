@@ -79,7 +79,7 @@ def test_buffered_read_waits_once_per_chunk() -> None:
     result = capture._read_polled(
         _polled_capture(
             stream,
-            plan=capture._Plan("poll", descriptor=0, poller=poller),
+            plan=capture._PollPlan(descriptor=0, poller=poller),
             clock=clock,
         )
     )
@@ -109,16 +109,15 @@ def test_buffered_temporary_empty_results_wait_between_reads() -> None:
     result = capture._read_polled(
         _polled_capture(
             stream,
-            plan=capture._Plan("poll", descriptor=0, poller=poller),
+            plan=capture._PollPlan(descriptor=0, poller=poller),
             clock=clock,
         )
     )
 
     assert result == "payload", "a temporary empty result lost the following chunk"
     assert len(buffered.sizes) == 4, "the reader did not consume exactly its script"
-    # One wait opens each of the four iterations; the two no-progress results
-    # add one wait each inside the chunk reader.
-    assert len(poller.timeouts) == 6, (
+    # One wait opens each iteration, including retries after no progress.
+    assert len(poller.timeouts) == 4, (
         "each temporary empty result must wait once before the next read"
     )
 
@@ -135,7 +134,7 @@ def test_raw_polled_reads_the_plan_descriptor() -> None:
     result = capture._read_raw_polled(
         _polled_capture(
             stream,
-            plan=capture._Plan("poll", descriptor=7, poller=poller),
+            plan=capture._PollPlan(descriptor=7, poller=poller),
             clock=clock,
             system=system,
         ),
@@ -163,8 +162,7 @@ def test_polled_reads_prefer_the_buffered_reader() -> None:
     result = capture._read_polled(
         _polled_capture(
             stream,
-            plan=capture._Plan(
-                "poll",
+            plan=capture._PollPlan(
                 descriptor=0,
                 poller=_ScriptedPoller(events=list(_READY)),
             ),
@@ -196,8 +194,7 @@ def test_polled_uses_raw_reads_without_a_callable_read1(
     result = capture._read_polled(
         _polled_capture(
             stream,
-            plan=capture._Plan(
-                "poll",
+            plan=capture._PollPlan(
                 descriptor=0,
                 poller=_ScriptedPoller(events=list(_READY)),
             ),
@@ -210,44 +207,6 @@ def test_polled_uses_raw_reads_without_a_callable_read1(
     assert reader.sources == [0, 0], "the raw reader used the wrong descriptor"
 
 
-@pytest.mark.parametrize("missing", ["descriptor", "poller", "both"])
-def test_polled_falls_back_without_a_complete_context(missing: str) -> None:
-    """An incomplete poll plan reads the stream directly instead of polling."""
-    poller = None if missing in {"poller", "both"} else _ScriptedPoller()
-    descriptor = None if missing in {"descriptor", "both"} else 7
-    stream = _DescriptorStream(7, data="fallback")
-
-    result = capture._read_polled(
-        _polled_capture(
-            stream,
-            plan=capture._Plan("poll", descriptor=descriptor, poller=poller),
-            clock=_Clock(),
-        )
-    )
-
-    assert result == "fallback", "an incomplete poll plan did not fall back"
-    assert stream.read_calls == 1, "the fallback should read exactly once"
-    if poller is not None:
-        assert poller.timeouts == [], "the fallback must not wait for readiness"
-
-
-def test_regular_file_falls_back_without_a_descriptor() -> None:
-    """A regular plan without a descriptor reads the stream directly."""
-    stream = _DescriptorStream(7, data="fallback")
-    worker_capture = capture._Capture(
-        stream,
-        1.0,
-        1.0,
-        _Clock(),
-        capture._Plan("regular"),
-    )
-
-    assert capture._read_regular_file(worker_capture) == "fallback", (
-        "a descriptorless regular plan did not fall back"
-    )
-    assert stream.read_calls == 1, "the fallback should read exactly once"
-
-
 # --- Capture plan and worker spec fields ------------------------------------
 
 
@@ -255,9 +214,9 @@ def test_plan_for_a_descriptorless_stream_records_only_the_strategy() -> None:
     """The fallback plan carries no descriptor, poller or handle."""
     system = _SystemDouble(windows=_WindowsSystemDouble(windows_flag=False))
 
-    assert capture._plan_stdin(_NoFileno(), system=system) == capture._Plan(
-        "fallback"
-    ), "the fallback plan should record only its strategy"
+    assert capture._plan_stdin(_NoFileno(), system=system) == capture._FallbackPlan(), (
+        "the fallback plan should record only its strategy"
+    )
 
 
 @pytest.mark.skipif(os.name == "nt", reason="stdin polling is POSIX-specific")
@@ -278,7 +237,6 @@ def test_plan_for_a_pipe_records_its_poller() -> None:
     assert plan.strategy == "poll", "a pipe should be polled"
     assert plan.descriptor == read_fd, "the wrong descriptor was recorded"
     assert plan.poller is poller, "the polled plan lost its poller"
-    assert plan.handle is None, "a POSIX plan must not record a Windows handle"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="stdin polling is POSIX-specific")
@@ -296,7 +254,7 @@ def test_plan_for_a_regular_file_records_its_descriptor() -> None:
         os.close(read_fd)
         os.close(write_fd)
 
-    assert plan == capture._Plan("regular", descriptor=read_fd), (
+    assert plan == capture._RegularPlan(descriptor=read_fd), (
         "the regular plan should record only its descriptor"
     )
 
@@ -310,7 +268,7 @@ def test_poll_context_records_every_capture_field() -> None:
         1.5,
         2.5,
         clock,
-        capture._Plan("poll", descriptor=9, poller=poller),
+        capture._PollPlan(descriptor=9, poller=poller),
     )
 
     assert capture._poll_context(polled_capture) == capture._PollContext(
@@ -505,9 +463,7 @@ def test_polled_decode_follows_stream_and_platform_settings(
         windows=_WindowsSystemDouble(windows_flag=case.windows_flag),
         read_override=_ScriptedChunks([case.payload, b""]),
     )
-    plan = capture._Plan(
-        "poll", descriptor=0, poller=_ScriptedPoller(events=list(_READY))
-    )
+    plan = capture._PollPlan(descriptor=0, poller=_ScriptedPoller(events=list(_READY)))
     stream: _DescriptorStdin | _DescriptorStream
     if strategy == "buffered":
         stream = _DescriptorStdin(0, buffer=_ScriptedBufferedInput([case.payload, b""]))

@@ -52,11 +52,13 @@ pytestmark = pytest.mark.usefixtures("no_outstanding_workers")
 # --- TTY and in-memory fast paths -------------------------------------------
 
 
-def test_tty_stdin_is_not_read() -> None:
-    """A terminal stream is returned as empty without a read call."""
-    stream = _Stream("unused", is_tty=True)
-    assert _read(stream, 1.0, _Clock()) == "", "a tty should capture no stdin"
-    assert stream.read_calls == 0, "a tty must not be read"
+def test_capture_leaves_terminal_classification_to_the_shim() -> None:
+    """Capture reads its input; the shim guards interactive streams."""
+    stream = _Stream("payload", is_tty=True)
+    assert _read(stream, 1.0, _Clock()) == "payload", (
+        "capture should not repeat the shim's terminal probe"
+    )
+    assert stream.read_calls == 1, "the fallback reader should run once"
 
 
 def test_string_io_is_read_without_a_worker() -> None:
@@ -401,7 +403,7 @@ def test_poll_error_propagates() -> None:
     stream = _DescriptorStream(0)
     clock = _Clock()
     context = capture._PollContext(0, _ErrorPoller(), 1.0, 1.0, clock)
-    plan = capture._Plan("poll", descriptor=0, poller=_ErrorPoller())
+    plan = capture._PollPlan(descriptor=0, poller=_ErrorPoller())
     with pytest.raises(_PollerOSError):
         capture._read_raw_polled(
             capture._Capture(stream, 1.0, 1.0, clock, plan), context
@@ -496,7 +498,7 @@ def _fallback_capture(
         timeout=1.0,
         deadline=1.0,
         clock=clock,
-        plan=capture._Plan("fallback"),
+        plan=capture._FallbackPlan(),
         system=system,
     )
 
@@ -520,7 +522,7 @@ def _regular_file_capture(
             timeout=1.0,
             deadline=1.0,
             clock=clock,
-            plan=capture._Plan("regular", descriptor=read_fd),
+            plan=capture._RegularPlan(descriptor=read_fd),
             system=system,
         ),
         read_fd,
