@@ -27,9 +27,11 @@ def test_execute_and_verify_helpers() -> None:
 
     def handler(inv: Invocation) -> tuple[str, str, int]:
         """Assert the arguments, stdin and environment, then return a canned reply."""
-        assert inv.args == ["--flag"], "Assertion failed"
-        assert inv.stdin == "stdin", "Assertion failed"
-        assert inv.env.get("ENV_VAR") == "VALUE", "Assertion failed"
+        assert inv.args == ["--flag"], "inv.args should equal ['--flag']"
+        assert inv.stdin == "stdin", "inv.stdin should equal 'stdin'"
+        assert inv.env.get("ENV_VAR") == "VALUE", (
+            "inv.env.get('ENV_VAR') should equal 'VALUE'"
+        )
         return ("handled", "", 0)
 
     with CmdMox() as mox:
@@ -44,8 +46,10 @@ def test_execute_and_verify_helpers() -> None:
         )
         result = execute_command_with_details(params)
     # Sanity-check handler result
-    assert result.stdout.strip() == "handled", "Assertion failed"
-    assert result.returncode == 0, "Assertion failed"
+    assert result.stdout.strip() == "handled", (
+        "result.stdout.strip() should equal 'handled'"
+    )
+    assert result.returncode == 0, "result.returncode should equal 0"
     expectation = JournalEntryExpectation(
         cmd="foo",
         args="--flag",
@@ -87,7 +91,7 @@ def test_find_matching_journal_entry_returns_most_recent() -> None:
         execute_command_with_details(params)
         expectation = JournalEntryExpectation(cmd="foo", args="--flag")
         inv = _find_matching_journal_entry(mox, expectation)
-    assert inv.stdin == "second", "Assertion failed"
+    assert inv.stdin == "second", "inv.stdin should equal 'second'"
 
 
 def test_helpers_raise_on_mismatch() -> None:

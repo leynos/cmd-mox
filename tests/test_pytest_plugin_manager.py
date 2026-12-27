@@ -91,11 +91,15 @@ def test_cmd_mox_fixture_restores_path_on_replay_failure(
     result = run_nested_pytester(test_path=pytester.path)
     result.assert_outcomes(errors=1)
 
-    assert dump_path.exists(), "Assertion failed"
+    assert dump_path.exists(), "Expected dump_path.exists()"
     recorded_path = dump_path.read_text().strip()
-    assert recorded_path != original_path, "Assertion failed"
-    assert "cmdmox-" in recorded_path, "Assertion failed"
-    assert os.environ.get("PATH", "") == original_path, "Assertion failed"
+    assert recorded_path != original_path, (
+        "recorded_path should differ from original_path"
+    )
+    assert "cmdmox-" in recorded_path, "'cmdmox-' should be in recorded_path"
+    assert os.environ.get("PATH", "") == original_path, (
+        "os.environ.get('PATH', '') should equal original_path"
+    )
 
 
 @pytest.mark.usefixtures("reset_exit_spy_manager_state")
@@ -121,13 +125,17 @@ def test_cmd_mox_fixture_marks_injected_keyboardinterrupt_as_body_failure(
             generator.throw(interruption)
 
     manager = ExitSpyCmdMoxManager.last_instance
-    assert manager is not None, "Assertion failed"
-    assert manager.body_failed_values == [True], "Assertion failed"
-    assert manager.body_exceptions == [interruption], "Assertion failed"
-    assert raised.value is interruption, "Assertion failed"
+    assert manager is not None, "manager should not be None"
+    assert manager.body_failed_values == [True], (
+        "manager.body_failed_values should equal [True]"
+    )
+    assert manager.body_exceptions == [interruption], (
+        "manager.body_exceptions should equal [interruption]"
+    )
+    assert raised.value is interruption, "raised.value should be interruption"
     assert interruption.__notes__ == [
         "cmd-mox verification also failed: verify boom"
-    ], "Assertion failed"
+    ], "Interruption must retain the verification failure"
     assert_teardown_sections(
         node,
         ("teardown", "cmd_mox verification", "RuntimeError: verify boom"),
@@ -163,9 +171,11 @@ def test_cmd_mox_fixture_marks_setup_baseexception_as_body_failure(
             next(generator)
 
     manager = ExitSpyCmdMoxManager.last_instance
-    assert manager is not None, "Assertion failed"
-    assert manager.body_failed_values == [True], "Assertion failed"
-    assert raised.value is interruption, "Assertion failed"
+    assert manager is not None, "manager should not be None"
+    assert manager.body_failed_values == [True], (
+        "manager.body_failed_values should equal [True]"
+    )
+    assert raised.value is interruption, "raised.value should be interruption"
 
 
 def test_enter_cmd_mox_replays_when_enabled(
@@ -229,7 +239,7 @@ def test_enter_cmd_mox_auto_lifecycle_overrides(
     request = StubRequest(config=StubConfig(), **request_kwargs)
     manager = make_manager(request)
 
-    assert not manager.auto_lifecycle, "Assertion failed"
+    assert not manager.auto_lifecycle, "Unexpected manager.auto_lifecycle"
     assert manager.mox._lifecycle_hint is None, "hint must be omitted in manual mode"
 
     manager.enter()
@@ -249,8 +259,10 @@ def test_exit_cmd_mox_verifies_when_needed(
     manager.exit(body_failed=False)
 
     stub = typ.cast("StubMox", manager.mox)
-    assert stub.verify_calls == 1, "Assertion failed"
-    assert stub.exit_calls == [(None, None, None)], "Assertion failed"
+    assert stub.verify_calls == 1, "stub.verify_calls should equal 1"
+    assert stub.exit_calls == [(None, None, None)], (
+        "stub.exit_calls should equal [(None, None, None)]"
+    )
 
 
 def test_exit_cmd_mox_skips_verification_when_phase_not_replay(
@@ -266,7 +278,7 @@ def test_exit_cmd_mox_skips_verification_when_phase_not_replay(
 
     manager.exit(body_failed=False)
 
-    assert stub.verify_calls == 0, "Assertion failed"
+    assert stub.verify_calls == 0, "stub.verify_calls should equal 0"
 
 
 def test_exit_cmd_mox_records_verify_error_when_test_failed(
@@ -281,7 +293,7 @@ def test_exit_cmd_mox_records_verify_error_when_test_failed(
     manager.exit(body_failed=True)
 
     stub = typ.cast("StubMox", manager.mox)
-    assert stub.verify_calls == 1, "Assertion failed"
+    assert stub.verify_calls == 1, "stub.verify_calls should equal 1"
     assert_teardown_sections(
         node, ("teardown", "cmd_mox verification", "RuntimeError: verify boom")
     )
@@ -303,12 +315,14 @@ def test_exit_cmd_mox_records_verify_error_when_call_stage_failed(
     manager.exit(body_failed=False)
 
     stub = typ.cast("StubMox", manager.mox)
-    assert stub.verify_calls == 1, "Assertion failed"
+    assert stub.verify_calls == 1, "stub.verify_calls should equal 1"
     assert_teardown_sections(
         node, ("teardown", "cmd_mox verification", "RuntimeError: verify boom")
     )
     # Stash flag is consumed and cleared
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
+    assert STASH_CALL_FAILED not in node.stash, (
+        "STASH_CALL_FAILED should be absent from node.stash"
+    )
 
 
 def test_enter_cmd_mox_param_override_precedes_marker(
@@ -323,7 +337,7 @@ def test_enter_cmd_mox_param_override_precedes_marker(
     )
     manager = make_manager(request)
 
-    assert not manager.auto_lifecycle, "Assertion failed"
+    assert not manager.auto_lifecycle, "Unexpected manager.auto_lifecycle"
 
     manager.enter()
 
@@ -682,7 +696,7 @@ def test_auto_lifecycle_hint_explains_override_precedence(
     )
     manager = make_manager(request)
 
-    assert manager.auto_lifecycle, "Assertion failed"
+    assert manager.auto_lifecycle, "Expected manager.auto_lifecycle"
     hint = manager.mox._lifecycle_hint
     expected_hint = (
         "Disable the most specific active setting: pass False (or "

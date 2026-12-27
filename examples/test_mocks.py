@@ -33,8 +33,8 @@ def test_mock_enforces_args_and_call_count(cmd_mox: CmdMox) -> None:
         shell=False,
     )
 
-    assert first.stdout == "ok", "Assertion failed"
-    assert second.stdout == "ok", "Assertion failed"
+    assert first.stdout == "ok", "first.stdout should equal 'ok'"
+    assert second.stdout == "ok", "second.stdout should equal 'ok'"
 
 
 def test_mock_with_matching_args(cmd_mox: CmdMox) -> None:
@@ -51,4 +51,4 @@ def test_mock_with_matching_args(cmd_mox: CmdMox) -> None:
         shell=False,
     )
 
-    assert result.stdout == "fetched", "Assertion failed"
+    assert result.stdout == "fetched", "result.stdout should equal 'fetched'"

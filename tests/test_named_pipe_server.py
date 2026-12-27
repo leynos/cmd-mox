@@ -99,7 +99,7 @@ def test_named_pipe_server_roundtrip(
         monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, str(socket_path))
         invocation = Invocation(command="whoami", args=[], stdin="", env={})
         response = invoke_server(invocation, timeout=1.0)
-        assert response.stdout == "whoami", "Assertion failed"
+        assert response.stdout == "whoami", "response.stdout should equal 'whoami'"
 
 
 def test_named_pipe_server_exports_environment() -> None:
@@ -108,15 +108,21 @@ def test_named_pipe_server_exports_environment() -> None:
     original_timeout = os.environ.get(CMOX_IPC_TIMEOUT_ENV)
 
     with EnvironmentManager() as env:
-        assert env.socket_path is not None, "Assertion failed"
+        assert env.socket_path is not None, "env.socket_path should not be None"
         with NamedPipeServer(env.socket_path, timeout=1.5):
             assert os.environ[CMOX_IPC_SOCKET_ENV] == str(env.socket_path), (
-                "Assertion failed"
+                "os.environ[CMOX_IPC_SOCKET_ENV] should equal str(env.socket_path)"
             )
-            assert os.environ[CMOX_IPC_TIMEOUT_ENV] == "1.5", "Assertion failed"
+            assert os.environ[CMOX_IPC_TIMEOUT_ENV] == "1.5", (
+                "os.environ[CMOX_IPC_TIMEOUT_ENV] should equal '1.5'"
+            )
 
-    assert os.environ.get(CMOX_IPC_SOCKET_ENV) == original_socket, "Assertion failed"
-    assert os.environ.get(CMOX_IPC_TIMEOUT_ENV) == original_timeout, "Assertion failed"
+    assert os.environ.get(CMOX_IPC_SOCKET_ENV) == original_socket, (
+        "os.environ.get(CMOX_IPC_SOCKET_ENV) should equal original_socket"
+    )
+    assert os.environ.get(CMOX_IPC_TIMEOUT_ENV) == original_timeout, (
+        "os.environ.get(CMOX_IPC_TIMEOUT_ENV) should equal original_timeout"
+    )
 
 
 def test_named_pipe_server_passthrough_default_error(
@@ -135,10 +141,12 @@ def test_named_pipe_server_passthrough_default_error(
         )
         response = report_passthrough_result(result, timeout=1.0)
 
-    assert response.exit_code == 1, "Assertion failed"
-    assert "Unhandled passthrough result for 123" in response.stderr, "Assertion failed"
+    assert response.exit_code == 1, "response.exit_code should equal 1"
+    assert "Unhandled passthrough result for 123" in response.stderr, (
+        "'Unhandled passthrough result for 123' should be in response.stderr"
+    )
     assert isinstance(response.stdout, str), "stdout must be a string"
-    assert not response.stdout, "Assertion failed"
+    assert not response.stdout, "Unexpected response.stdout"
 
 
 def test_named_pipe_server_passthrough_handler(
@@ -165,8 +173,10 @@ def test_named_pipe_server_passthrough_handler(
         response = report_passthrough_result(result, timeout=1.0)
 
     assert passthrough_results == [result], "handler must receive the result intact"
-    assert response.stdout == "passthrough", "Assertion failed"
-    assert response.exit_code == 5, "Assertion failed"
+    assert response.stdout == "passthrough", (
+        "response.stdout should equal 'passthrough'"
+    )
+    assert response.exit_code == 5, "response.exit_code should equal 5"
 
 
 def test_named_pipe_server_handler_error(
@@ -201,10 +211,12 @@ def test_named_pipe_server_handler_error(
         invocation = Invocation(command="cmd", args=[], stdin="", env={})
         response = invoke_server(invocation, timeout=1.0)
 
-    assert response.exit_code == 1, "Assertion failed"
-    assert "handler failed" in response.stderr, "Assertion failed"
+    assert response.exit_code == 1, "response.exit_code should equal 1"
+    assert "handler failed" in response.stderr, (
+        "'handler failed' should be in response.stderr"
+    )
     assert isinstance(response.stdout, str), "stdout must be a string"
-    assert not response.stdout, "Assertion failed"
+    assert not response.stdout, "Unexpected response.stdout"
 
 
 def test_named_pipe_server_passthrough_handler_error(

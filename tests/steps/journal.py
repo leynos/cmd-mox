@@ -31,7 +31,7 @@ if typ.TYPE_CHECKING:  # pragma: no cover - typing only
 def check_journal(mox: CmdMox, count: str, cmd: str) -> None:
     """Verify the journal records *count* invocations of *cmd*."""
     matches = [inv for inv in mox.journal if inv.command == cmd]
-    assert len(matches) == int(count), "Assertion failed"
+    assert len(matches) == int(count), "len(matches) should equal int(count)"
 
 
 @then(parsers.cfparse("the journal order should be {commands}"))
@@ -39,7 +39,7 @@ def check_journal_order(mox: CmdMox, commands: str) -> None:
     """Ensure the journal entries are in the expected order."""
     expected = commands.split(",")
     actual = [inv.command for inv in mox.journal]
-    assert actual == expected, "Assertion failed"
+    assert actual == expected, "actual should equal expected"
 
 
 @then(parsers.cfparse('the journal entry for "{cmd}" should record arguments "{args}"'))

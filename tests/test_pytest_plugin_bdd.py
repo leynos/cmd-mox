@@ -281,9 +281,13 @@ def assert_fail_fast_rejection(result: RunResult) -> None:
     """Assert the body saw a rejection and teardown reported it."""
     result.assert_outcomes(passed=1, errors=1)
     output = result.stdout.str()
-    assert "UnexpectedCommandError" in output, "Assertion failed"
-    assert "git('push')" in output, "Assertion failed"
-    assert "arguments ['push'] != ['status']" in output, "Assertion failed"
+    assert "UnexpectedCommandError" in output, (
+        "'UnexpectedCommandError' should be in output"
+    )
+    assert "git('push')" in output, "\"git('push')\" should be in output"
+    assert "arguments ['push'] != ['status']" in output, (
+        "\"arguments ['push'] != ['status']\" should be in output"
+    )
 
 
 @then("the deferred run should answer the call and fail verification")
@@ -291,8 +295,10 @@ def assert_deferred_mismatch(result: RunResult) -> None:
     """Assert the body saw the canned response and teardown reported the call."""
     result.assert_outcomes(passed=1, errors=1)
     output = result.stdout.str()
-    assert "UnexpectedCommandError" in output, "Assertion failed"
-    assert "git('push')" in output, "Assertion failed"
+    assert "UnexpectedCommandError" in output, (
+        "'UnexpectedCommandError' should be in output"
+    )
+    assert "git('push')" in output, "\"git('push')\" should be in output"
 
 
 @then("the failure output should note the suppressed verification failure")
@@ -305,10 +311,16 @@ def assert_verification_failure_note(result: RunResult, test_file: Path) -> None
     assert record.notes[0].startswith("cmd-mox verification also failed:"), record.notes
     assert NOTE_TEARDOWN_SECTION in record.sections, record.sections
     output = result.stdout.str()
-    assert "AssertionError: body boom" in output, "Assertion failed"
-    assert "UnfulfilledExpectationError" in output, "Assertion failed"
-    assert NOTE_TEARDOWN_SECTION in output, "Assertion failed"
-    assert "cmd_mox teardown failure" not in output, "Assertion failed"
+    assert "AssertionError: body boom" in output, (
+        "'AssertionError: body boom' should be in output"
+    )
+    assert "UnfulfilledExpectationError" in output, (
+        "'UnfulfilledExpectationError' should be in output"
+    )
+    assert NOTE_TEARDOWN_SECTION in output, "NOTE_TEARDOWN_SECTION should be in output"
+    assert "cmd_mox teardown failure" not in output, (
+        "'cmd_mox teardown failure' should be absent from output"
+    )
 
 
 @then("the failure should explain how to disable auto lifecycle")
@@ -377,22 +389,28 @@ def assert_parallel_isolation(
     """Assert that shim directories and sockets are unique per worker."""
     parallel_result.assert_outcomes(passed=2)
     records = read_parallel_records(parallel_suite.artifact_dir)
-    assert len(records) == 2, "Assertion failed"
-    assert {record.label for record in records} == {"alpha", "beta"}, "Assertion failed"
+    assert len(records) == 2, "len(records) should equal 2"
+    assert {record.label for record in records} == {"alpha", "beta"}, (
+        "{record.label for record in records} should equal {'alpha', 'beta'}"
+    )
 
     shim_dirs = {record.shim_dir for record in records}
     sockets = {record.socket for record in records}
     workers = {record.worker for record in records}
 
-    assert len(shim_dirs) == len(records), "Assertion failed"
-    assert len(sockets) == len(records), "Assertion failed"
-    assert len(workers) == len(records), "Assertion failed"
+    assert len(shim_dirs) == len(records), "len(shim_dirs) should equal len(records)"
+    assert len(sockets) == len(records), "len(sockets) should equal len(records)"
+    assert len(workers) == len(records), "len(workers) should equal len(records)"
 
     expected_cwd = Path(request.config.invocation_params.dir).resolve()
     expected_package_origin = Path(cmd_mox_package.__file__).resolve()
     for record in records:
-        assert record.cwd == expected_cwd, "Assertion failed"
-        assert record.package_origin == expected_package_origin, "Assertion failed"
-        assert record.socket.parent == record.shim_dir, "Assertion failed"
-        assert not record.shim_dir.exists(), "Assertion failed"
-        assert not record.socket.exists(), "Assertion failed"
+        assert record.cwd == expected_cwd, "record.cwd should equal expected_cwd"
+        assert record.package_origin == expected_package_origin, (
+            "record.package_origin should equal expected_package_origin"
+        )
+        assert record.socket.parent == record.shim_dir, (
+            "record.socket.parent should equal record.shim_dir"
+        )
+        assert not record.shim_dir.exists(), "Unexpected record.shim_dir.exists()"
+        assert not record.socket.exists(), "Unexpected record.socket.exists()"

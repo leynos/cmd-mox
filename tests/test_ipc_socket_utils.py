@@ -150,7 +150,7 @@ def test_wait_for_socket_retries_until_success(
     monkeypatch.setattr("cmd_mox.ipc.socket_utils.time.sleep", lambda _duration: None)
 
     wait_for_socket(pathlib.Path("fake.sock"), timeout=0.1)
-    assert attempts[0] == 3, "Assertion failed"
+    assert attempts[0] == 3, "attempts[0] should equal 3"
 
 
 def test_cleanup_stale_socket_keeps_an_unreachable_socket(

@@ -48,10 +48,10 @@ def test_matchers_match_and_repr(
     expected_repr: str,
 ) -> None:
     """Matchers evaluate values and provide helpful reprs."""
-    assert matcher(good), "Assertion failed"
+    assert matcher(good), "Expected matcher(good)"
     if bad is not None:
-        assert not matcher(bad), "Assertion failed"
-    assert repr(matcher) == expected_repr, "Assertion failed"
+        assert not matcher(bad), "Unexpected matcher(bad)"
+    assert repr(matcher) == expected_repr, "repr(matcher) should equal expected_repr"
 
 
 class CustomType:
@@ -63,7 +63,9 @@ class CustomType:
 def test_is_a_repr_with_custom_type() -> None:
     """User-defined classes show their fully-qualified name in repr."""
     expected = f"IsA(typ=<class '{CustomType.__module__}.{CustomType.__qualname__}'>)"
-    assert repr(IsA(CustomType)) == expected, "Assertion failed"
+    assert repr(IsA(CustomType)) == expected, (
+        "repr(IsA(CustomType)) should equal expected"
+    )
 
 
 def _mock_double(expectation: Expectation) -> CommandDouble:
@@ -88,9 +90,11 @@ def test_regex_matches_and_repr() -> None:
     """Regex matches via search and exposes its pattern."""
     pattern = r"^foo\d$"
     matcher = Regex(pattern)
-    assert matcher("foo1"), "Assertion failed"
-    assert not matcher("bar"), "Assertion failed"
-    assert repr(matcher) == f"Regex(pattern={pattern!r})", "Assertion failed"
+    assert matcher("foo1"), "Expected matcher('foo1')"
+    assert not matcher("bar"), "Unexpected matcher('bar')"
+    assert repr(matcher) == f"Regex(pattern={pattern!r})", (
+        "Regex representation must include the original pattern"
+    )
 
 
 @pytest.mark.parametrize(
@@ -107,7 +111,7 @@ def test_regex_matches_and_repr() -> None:
 def test_is_a_edge_cases(value: object, *, expected: bool) -> None:
     """IsA handles unexpected value types gracefully."""
     matcher = IsA(int)
-    assert matcher(value) is expected, "Assertion failed"  # type: ignore[arg-type, ty:invalid-argument-type]
+    assert matcher(value) is expected, "matcher(value) should be expected"  # type: ignore[arg-type, ty:invalid-argument-type]
 
 
 def test_regex_invalid_pattern_raises() -> None:
@@ -127,11 +131,13 @@ def test_regex_non_string_input(value: object) -> None:
 def test_predicate_matches_and_repr() -> None:
     """Predicate delegates to the provided function."""
     matcher = Predicate(str.isupper)
-    assert matcher("HELLO"), "Assertion failed"
-    assert not matcher("hi"), "Assertion failed"
+    assert matcher("HELLO"), "Expected matcher('HELLO')"
+    assert not matcher("hi"), "Unexpected matcher('hi')"
     rep = repr(matcher)
-    assert rep.startswith("Predicate(func=<"), "Assertion failed"
-    assert rep.endswith(")"), "Assertion failed"
+    assert rep.startswith("Predicate(func=<"), (
+        "Expected rep.startswith('Predicate(func=<')"
+    )
+    assert rep.endswith(")"), "Expected rep.endswith(')')"
 
 
 def test_predicate_raises_exception() -> None:
@@ -150,9 +156,9 @@ def test_predicate_raises_exception() -> None:
 def test_predicate_non_boolean_return() -> None:
     """Predicate coerces the function result to bool."""
     matcher_true = Predicate(lambda _: "not a bool")
-    assert matcher_true("anything"), "Assertion failed"
+    assert matcher_true("anything"), "Expected matcher_true('anything')"
     matcher_false = Predicate(lambda _: "")
-    assert not matcher_false("anything"), "Assertion failed"
+    assert not matcher_false("anything"), "Unexpected matcher_false('anything')"
 
 
 def test_expectation_with_matchers() -> None:
@@ -171,7 +177,7 @@ def test_expectation_with_matchers() -> None:
         stdin="",
         env={},
     )
-    assert exp.matches(inv), "Assertion failed"
+    assert exp.matches(inv), "Expected exp.matches(inv)"
 
 
 @pytest.mark.parametrize(
@@ -186,7 +192,7 @@ def test_expectation_with_matchers_failure(args: list[str]) -> None:
     """Expectation fails when arguments do not satisfy matchers."""
     exp = Expectation("cmd").with_matching_args(IsA(int), Contains("foo"))
     inv = Invocation(command="cmd", args=args, stdin="", env={})
-    assert not exp.matches(inv), "Assertion failed"
+    assert not exp.matches(inv), "Unexpected exp.matches(inv)"
 
 
 def test_expectation_with_matchers_failure_message() -> None:
@@ -198,7 +204,7 @@ def test_expectation_with_matchers_failure_message() -> None:
     with pytest.raises(UnexpectedCommandError) as excinfo:
         verifier.verify([inv], {"cmd": dbl})
     assert "arg[0]='oops' failed IsA(typ=<class 'int'>)" in str(excinfo.value), (
-        "Assertion failed"
+        "The diagnostic must identify the failing argument and matcher"
     )
 
 
@@ -211,7 +217,7 @@ def test_expectation_matcher_exception_returns_false() -> None:
 
     exp = Expectation("cmd").with_matching_args(Predicate(boom))
     inv = Invocation(command="cmd", args=["x"], stdin="", env={})
-    assert not exp.matches(inv), "Assertion failed"
+    assert not exp.matches(inv), "Unexpected exp.matches(inv)"
 
 
 def test_expectation_matcher_exception_message() -> None:
@@ -228,8 +234,8 @@ def test_expectation_matcher_exception_message() -> None:
     with pytest.raises(UnexpectedCommandError) as excinfo:
         verifier.verify([inv], {"cmd": dbl})
     msg = str(excinfo.value)
-    assert "arg[0]='x' predicate" in msg, "Assertion failed"
-    assert "ValueError: boom" in msg, "Assertion failed"
+    assert "arg[0]='x' predicate" in msg, "\"arg[0]='x' predicate\" should be in msg"
+    assert "ValueError: boom" in msg, "'ValueError: boom' should be in msg"
 
 
 def test_expectation_with_literal_and_comparator_matchers() -> None:
@@ -241,7 +247,7 @@ def test_expectation_with_literal_and_comparator_matchers() -> None:
         stdin="",
         env={},
     )
-    assert exp.matches(inv), "Assertion failed"
+    assert exp.matches(inv), "Expected exp.matches(inv)"
 
 
 def test_expectation_with_literal_only_matchers() -> None:
@@ -387,7 +393,9 @@ def test_expectation_stdin_predicate_failure_message() -> None:
     dbl = _mock_double(exp)
     with pytest.raises(UnexpectedCommandError) as excinfo:
         verifier.verify([inv], {"cmd": dbl})
-    assert "stdin 'nope' failed" in str(excinfo.value), "Assertion failed"
+    assert "stdin 'nope' failed" in str(excinfo.value), (
+        "\"stdin 'nope' failed\" should be in str(excinfo.value)"
+    )
 
 
 def test_expectation_env_mismatch_message() -> None:
@@ -398,11 +406,15 @@ def test_expectation_env_mismatch_message() -> None:
     dbl = _mock_double(exp)
     with pytest.raises(UnexpectedCommandError) as excinfo:
         verifier.verify([inv], {"cmd": dbl})
-    assert "env['FOO']='baz' != 'bar'" in str(excinfo.value), "Assertion failed"
+    assert "env['FOO']='baz' != 'bar'" in str(excinfo.value), (
+        "\"env['FOO']='baz' != 'bar'\" should be in str(excinfo.value)"
+    )
 
 
 def test_expectation_command_mismatch_message() -> None:
     """Explain mismatch when command names differ."""
     exp = Expectation("cmd")
     inv = Invocation(command="other", args=[], stdin="", env={})
-    assert exp.explain_mismatch(inv) == "command 'other' != 'cmd'", "Assertion failed"
+    assert exp.explain_mismatch(inv) == "command 'other' != 'cmd'", (
+        "exp.explain_mismatch(inv) should equal \"command 'other' != 'cmd'\""
+    )

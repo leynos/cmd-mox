@@ -391,17 +391,21 @@ def match_replay_with_stdin(
 @then(parsers.parse('the replay match result is a response with stdout "{stdout}"'))
 def replay_result_has_stdout(replay_match_result: Response | None, stdout: str) -> None:
     """Assert the match result is a Response with expected stdout."""
-    assert replay_match_result is not None, "Assertion failed"
-    assert isinstance(replay_match_result, Response), "Assertion failed"
+    assert replay_match_result is not None, "replay_match_result should not be None"
+    assert isinstance(replay_match_result, Response), (
+        "Expected isinstance(replay_match_result, Response)"
+    )
     # Gherkin passes escape sequences as literal characters.
     expected = stdout.encode("utf-8").decode("unicode_escape")
-    assert replay_match_result.stdout == expected, "Assertion failed"
+    assert replay_match_result.stdout == expected, (
+        "replay_match_result.stdout should equal expected"
+    )
 
 
 @then("the replay match result is None")
 def replay_result_is_none(replay_match_result: Response | None) -> None:
     """Assert the match result is None."""
-    assert replay_match_result is None, "Assertion failed"
+    assert replay_match_result is None, "replay_match_result should be None"
 
 
 @then("all replay recordings are consumed")
@@ -426,27 +430,31 @@ def verify_raises(replay_session: ReplaySession) -> None:
 @then("the replay match result is the more specific recording")
 def replay_result_is_specific(replay_match_result: Response | None) -> None:
     """Assert the match result is the recording with env_subset."""
-    assert replay_match_result is not None, "Assertion failed"
-    assert replay_match_result.stdout == "specific\n", "Assertion failed"
+    assert replay_match_result is not None, "replay_match_result should not be None"
+    assert replay_match_result.stdout == "specific\n", (
+        "replay_match_result.stdout should equal 'specific\\n'"
+    )
 
 
 @then("the generic recording remains unconsumed")
 def generic_recording_unconsumed(replay_session: ReplaySession) -> None:
     """Assert that index 0 (generic recording) was not consumed."""
-    assert not replay_session.is_consumed(0), "Assertion failed"
+    assert not replay_session.is_consumed(0), "Unexpected replay_session.is_consumed(0)"
 
 
 @then("the replay match result is the recording with matching stdin")
 def replay_result_matches_stdin(replay_match_result: Response | None) -> None:
     """Assert the match result is the recording with matching stdin."""
-    assert replay_match_result is not None, "Assertion failed"
-    assert replay_match_result.stdout == "right\n", "Assertion failed"
+    assert replay_match_result is not None, "replay_match_result should not be None"
+    assert replay_match_result.stdout == "right\n", (
+        "replay_match_result.stdout should equal 'right\\n'"
+    )
 
 
 @then("the other recording remains unconsumed")
 def other_recording_unconsumed(replay_session: ReplaySession) -> None:
     """Assert that index 0 (the other recording) was not consumed."""
-    assert not replay_session.is_consumed(0), "Assertion failed"
+    assert not replay_session.is_consumed(0), "Unexpected replay_session.is_consumed(0)"
 
 
 def _parse_quoted_list(text: str) -> list[str]:
@@ -588,10 +596,10 @@ def replay_results_have_stdout(
     actual = [
         None if value is None else value.strip() for value in replay_match_results
     ]
-    assert actual == expected, "Assertion failed"
+    assert actual == expected, "actual should equal expected"
 
 
 @then(parsers.parse('the replay error message should contain "{text}"'))
 def replay_error_contains(replay_error: Exception, text: str) -> None:
     """Assert the captured replay error contains *text*."""
-    assert text in str(replay_error), "Assertion failed"
+    assert text in str(replay_error), "text should be in str(replay_error)"

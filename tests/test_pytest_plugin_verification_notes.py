@@ -70,14 +70,20 @@ def test_exit_notes_verification_failure_on_stashed_call_exception(
     if expects_note:
         assert body_error.__notes__ == [
             "cmd-mox verification also failed: verify boom"
-        ], "Assertion failed"
+        ], "The body exception must retain the verification failure"
     else:
-        assert not hasattr(body_error, "__notes__"), "Assertion failed"
+        assert not hasattr(body_error, "__notes__"), (
+            "Unexpected hasattr(body_error, '__notes__')"
+        )
     assert_teardown_sections(
         node, ("teardown", "cmd_mox verification", "RuntimeError: verify boom")
     )
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
-    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+    assert STASH_CALL_FAILED not in node.stash, (
+        "STASH_CALL_FAILED should be absent from node.stash"
+    )
+    assert STASH_CALL_EXCEPTION not in node.stash, (
+        "STASH_CALL_EXCEPTION should be absent from node.stash"
+    )
 
 
 def test_exit_prefers_fixture_exception_for_verification_note(
@@ -98,10 +104,16 @@ def test_exit_prefers_fixture_exception_for_verification_note(
 
     assert fixture_error.__notes__ == [
         "cmd-mox verification also failed: verify boom"
-    ], "Assertion failed"
-    assert not getattr(stashed_error, "__notes__", []), "Assertion failed"
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
-    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+    ], "Fixture failure must retain the verification failure"
+    assert not getattr(stashed_error, "__notes__", []), (
+        "Unexpected getattr(stashed_error, '__notes__', [])"
+    )
+    assert STASH_CALL_FAILED not in node.stash, (
+        "STASH_CALL_FAILED should be absent from node.stash"
+    )
+    assert STASH_CALL_EXCEPTION not in node.stash, (
+        "STASH_CALL_EXCEPTION should be absent from node.stash"
+    )
 
 
 def test_exit_adds_no_note_when_cleanup_fails(
@@ -120,9 +132,15 @@ def test_exit_adds_no_note_when_cleanup_fails(
     with pytest.raises(pytest.fail.Exception):
         manager.exit(body_failed=False)
 
-    assert not getattr(body_error, "__notes__", []), "Assertion failed"
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
-    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+    assert not getattr(body_error, "__notes__", []), (
+        "Unexpected getattr(body_error, '__notes__', [])"
+    )
+    assert STASH_CALL_FAILED not in node.stash, (
+        "STASH_CALL_FAILED should be absent from node.stash"
+    )
+    assert STASH_CALL_EXCEPTION not in node.stash, (
+        "STASH_CALL_EXCEPTION should be absent from node.stash"
+    )
 
 
 def test_exit_adds_no_note_when_verification_succeeds(
@@ -136,7 +154,9 @@ def test_exit_adds_no_note_when_verification_succeeds(
     manager.enter()
     manager.exit(body_failed=True, body_exception=body_error)
 
-    assert not getattr(body_error, "__notes__", []), "Assertion failed"
+    assert not getattr(body_error, "__notes__", []), (
+        "Unexpected getattr(body_error, '__notes__', [])"
+    )
 
 
 def _exit_unentered(manager: _CmdMoxManager) -> None:
@@ -166,8 +186,12 @@ def test_call_failure_stash_is_cleared(
 
     clear_stash(manager)
 
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
-    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+    assert STASH_CALL_FAILED not in node.stash, (
+        "STASH_CALL_FAILED should be absent from node.stash"
+    )
+    assert STASH_CALL_EXCEPTION not in node.stash, (
+        "STASH_CALL_EXCEPTION should be absent from node.stash"
+    )
 
 
 def test_read_call_failure_does_not_clear_stash(
@@ -183,10 +207,14 @@ def test_read_call_failure_does_not_clear_stash(
 
     call_failed, call_exception = manager._read_call_failure()
 
-    assert call_failed, "Assertion failed"
-    assert call_exception is body_error, "Assertion failed"
-    assert node.stash[STASH_CALL_FAILED] is True, "Assertion failed"
-    assert node.stash[STASH_CALL_EXCEPTION] is body_error, "Assertion failed"
+    assert call_failed, "Expected call_failed"
+    assert call_exception is body_error, "call_exception should be body_error"
+    assert node.stash[STASH_CALL_FAILED] is True, (
+        "node.stash[STASH_CALL_FAILED] should be True"
+    )
+    assert node.stash[STASH_CALL_EXCEPTION] is body_error, (
+        "node.stash[STASH_CALL_EXCEPTION] should be body_error"
+    )
 
 
 def test_teardown_releases_call_failure_stash() -> None:
@@ -201,5 +229,9 @@ def test_teardown_releases_call_failure_stash() -> None:
     next(generator)
     generator.close()
 
-    assert STASH_CALL_FAILED not in node.stash, "Assertion failed"
-    assert STASH_CALL_EXCEPTION not in node.stash, "Assertion failed"
+    assert STASH_CALL_FAILED not in node.stash, (
+        "STASH_CALL_FAILED should be absent from node.stash"
+    )
+    assert STASH_CALL_EXCEPTION not in node.stash, (
+        "STASH_CALL_EXCEPTION should be absent from node.stash"
+    )

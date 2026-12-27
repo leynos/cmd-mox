@@ -27,7 +27,7 @@ def test_spy_records_invocations_for_assertions(cmd_mox: CmdMox) -> None:
         shell=False,
     )
 
-    assert result.stdout == "tester", "Assertion failed"
-    assert spy.call_count == 1, "Assertion failed"
+    assert result.stdout == "tester", "result.stdout should equal 'tester'"
+    assert spy.call_count == 1, "spy.call_count should equal 1"
     spy.assert_called()
     spy.assert_called_with()

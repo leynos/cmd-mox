@@ -283,7 +283,7 @@ def run_command_with_block(mox: CmdMox, cmd: str) -> subprocess.CompletedProcess
     with mox:
         mox.replay()
         result = _run([_resolve_command(cmd)], check=True)
-    assert os.environ == original_env, "Assertion failed"
+    assert os.environ == original_env, "os.environ should equal original_env"
     return result
 
 

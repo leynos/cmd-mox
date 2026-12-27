@@ -86,8 +86,10 @@ def _call_replay_with_strict(
 def _assert_strict_matching(spy_after_replay: CommandDouble, *, expected: bool) -> None:
     """Assert that the replay session has the expected strict_matching setting."""
     session = spy_after_replay.replay_session
-    assert session is not None, "Assertion failed"
-    assert session.strict_matching is expected, "Assertion failed"
+    assert session is not None, "session should not be None"
+    assert session.strict_matching is expected, (
+        "session.strict_matching should be expected"
+    )
 
 
 @when('replay is called on a "git" spy', target_fixture="spy_after_replay")
@@ -142,7 +144,9 @@ def spy_has_replay_session(spy_after_replay: CommandDouble) -> None:
     spy_after_replay : CommandDouble
         A spy with a replay session.
     """
-    assert spy_after_replay.has_replay_session is True, "Assertion failed"
+    assert spy_after_replay.has_replay_session is True, (
+        "spy_after_replay.has_replay_session should be True"
+    )
 
 
 @then("the replay session is loaded")
@@ -155,11 +159,11 @@ def replay_session_is_loaded(spy_after_replay: CommandDouble) -> None:
         A spy with a replay session.
     """
     session = spy_after_replay.replay_session
-    assert session is not None, "Assertion failed"
+    assert session is not None, "session should not be None"
     assert (
         session.match(Invocation(command="git", args=["status"], stdin="", env={}))
         is not None
-    ), "Assertion failed"
+    ), "The replay fixture must match git status"
 
 
 @then("the replay session uses strict matching")

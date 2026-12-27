@@ -30,14 +30,16 @@ def test_aggregate_teardown_errors_labels_present_stages() -> None:
     verify_error = _BoomError("verify")
     exit_error = _BoomError("cleanup")
 
-    assert not _aggregate_teardown_errors(None, None), "Assertion failed"
+    assert not _aggregate_teardown_errors(None, None), (
+        "Unexpected _aggregate_teardown_errors(None, None)"
+    )
     assert _aggregate_teardown_errors(verify_error, None) == [
         ("verification", verify_error)
-    ], "Assertion failed"
+    ], "A verification error must retain its phase label"
     assert _aggregate_teardown_errors(verify_error, exit_error) == [
         ("verification", verify_error),
         ("cleanup", exit_error),
-    ], "Assertion failed"
+    ], "Verification errors must precede cleanup errors"
 
 
 _VERIFY: typ.Final[tuple[str, Exception]] = ("verification", _BoomError("boom"))
@@ -186,4 +188,4 @@ def test_format_teardown_failure_renders_each_shape(
     """Each teardown shape renders the expected diagnostic."""
     message = _format_teardown_failure(errors, nodeid=nodeid)
 
-    assert message == expected, "Assertion failed"
+    assert message == expected, "message should equal expected"

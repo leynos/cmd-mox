@@ -81,8 +81,8 @@ def test_connect_unix_with_retries_eventually_succeeds(
         _ConnectionContext(timeout=0.1, retry_config=retry_config),
     )
 
-    assert isinstance(sock, _FakeSocket), "Assertion failed"
-    assert _FakeSocket.attempts == 2, "Assertion failed"
+    assert isinstance(sock, _FakeSocket), "Expected isinstance(sock, _FakeSocket)"
+    assert _FakeSocket.attempts == 2, "_FakeSocket.attempts should equal 2"
 
 
 def test_connect_unix_with_retries_raises_after_exhaustion(
@@ -98,7 +98,7 @@ def test_connect_unix_with_retries_raises_after_exhaustion(
             tmp_path / "ipc.sock",
             _ConnectionContext(timeout=0.1, retry_config=retry_config),
         )
-    assert _AlwaysFailSocket.attempts == 2, "Assertion failed"
+    assert _AlwaysFailSocket.attempts == 2, "_AlwaysFailSocket.attempts should equal 2"
 
 
 def test_invoke_server_uses_named_kind(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,8 +127,10 @@ def test_invoke_server_uses_named_kind(monkeypatch: pytest.MonkeyPatch) -> None:
 
     response = invoke_server(invocation, timeout=1.0, retry_config=None)
 
-    assert response.stdout == "ok", "Assertion failed"
-    assert captured["kind"] == KIND_INVOCATION, "Assertion failed"
+    assert response.stdout == "ok", "response.stdout should equal 'ok'"
+    assert captured["kind"] == KIND_INVOCATION, (
+        "captured['kind'] should equal KIND_INVOCATION"
+    )
     expected_payload = {
         "command": "cmd",
         "args": [],
@@ -402,7 +404,9 @@ def test_report_passthrough_result_uses_named_kind(
 
     report_passthrough_result(result, timeout=1.0)
 
-    assert captured["kind"] == KIND_PASSTHROUGH_RESULT, "Assertion failed"
+    assert captured["kind"] == KIND_PASSTHROUGH_RESULT, (
+        "captured['kind'] should equal KIND_PASSTHROUGH_RESULT"
+    )
     expected_payload = {
         "invocation_id": "1",
         "stdout": "",

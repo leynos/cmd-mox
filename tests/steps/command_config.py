@@ -76,7 +76,7 @@ def stub_runs(mox: CmdMox, cmd: str) -> None:
 
     def handler(invocation: Invocation) -> tuple[str, str, int]:
         """Assert the invocation targets *cmd* and return a canned success."""
-        assert invocation.command == cmd, "Assertion failed"
+        assert invocation.command == cmd, "invocation.command should equal cmd"
         return ("handled", "", 0)
 
     mox.stub(cmd).runs(handler)
