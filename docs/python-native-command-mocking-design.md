@@ -1057,6 +1057,15 @@ events. These additions retain the never-log rules: event fields contain no
 exception messages or stream content. Events are sent to structured logging and
 counted in process; the seam has no external metrics or tracing collector.
 
+Each passthrough has three timed phases. The controller emits
+`passthrough.prepare` and `passthrough.finalize`. The shim records
+`passthrough.execute` in process only, so a logging handler cannot change the
+child's standard error. Each phase includes elapsed milliseconds, a success or
+error outcome and the bounded invocation identifier when available. A non-zero
+child exit still completes execution successfully. Counters omit the
+identifier. No phase includes command arguments, environment keys or values,
+stream contents or exception messages. Captures are local to each process.
+
 #### Named-pipe resource bounds (2026-08-28)
 
 The Windows named-pipe transport bounds concurrency, message size, and client
