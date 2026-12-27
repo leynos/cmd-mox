@@ -263,3 +263,33 @@ def test_overlapping_passthrough_calls_use_their_own_ipc_budgets(
     assert results["loose"].stdout == "ok", "the loose call's output was wrong"
     assert tight.call_count == 1, "the tight overlapping call was not recorded"
     assert loose.call_count == 1, "the loose overlapping call was not recorded"
+
+
+def test_child_outlives_default_report_budget(
+    cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A successful slow child delivers output but cannot report its result."""
+    from cmd_mox.unittests._env_helpers import shim_path
+
+    cmd_mox.spy("slowprobe").passthrough()
+    monkeypatch.setenv(f"{CMOX_REAL_COMMAND_ENV_PREFIX}slowprobe", sys.executable)
+    cmd_mox.replay()
+    env = os.environ.copy()
+    env.pop("CMOX_IPC_TIMEOUT", None)
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed interpreter and shim path
+        [
+            str(shim_path(cmd_mox.environment, "slowprobe")),
+            "-c",
+            "import time; time.sleep(6); print('done')",
+        ],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=20,
+    )
+
+    assert result.stdout == "done\n", "the child must finish before reporting"
+    assert result.returncode == 1, "a successful child cannot hide report failure"
+    assert "IPC error: timed out reporting passthrough" in result.stderr, result.stderr
