@@ -347,6 +347,7 @@ class RecordedInvocation:
     exit_code: int
     timestamp: str
     duration_ms: int
+    cwd: str | None = None
 
     def to_dict(self) -> dict[str, typ.Any]:
         """Return a JSON-serializable mapping matching the 1.0.0 schema.
@@ -367,6 +368,7 @@ class RecordedInvocation:
             "exit_code": self.exit_code,
             "timestamp": self.timestamp,
             "duration_ms": self.duration_ms,
+            **({"cwd": self.cwd} if self.cwd is not None else {}),
         }
 
     @classmethod
@@ -395,6 +397,9 @@ class RecordedInvocation:
         """  # ruff: ignore[extraneous-docstring-exception] - _schema helpers raise this caller-visible error.
         recording = _require_object(data, path)
         return cls(
+            cwd=_require_str(recording, "cwd", path=path)
+            if "cwd" in recording
+            else None,
             sequence=_require_int(recording, "sequence", path=path),
             command=_require_str(recording, "command", path=path),
             args=_require_str_list(recording, "args", path=path),

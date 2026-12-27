@@ -170,6 +170,7 @@ class PassthroughCoordinator:
             stderr="",
             exit_code=0,
             invocation_id=invocation_id,
+            cwd=invocation.cwd,
         )
 
         # Copy the caller's snapshot once.  The same copy feeds the directive

@@ -132,11 +132,9 @@ class CommandDouble:
 
         The handler runs in the test process on an IPC request-handler worker
         thread, not in the shim subprocess. Path arguments may be relative to
-        the invoked command's working directory, but ``Invocation`` does not
-        include that directory. Opening a relative argument directly in the
-        handler resolves it against the test process's working directory.
-        Provide the invoking working directory separately (for example, through
-        a closure) or use absolute paths.
+        the invoked command's working directory. Resolve them against
+        ``invocation.cwd`` when available. Opening a relative path directly
+        uses the test process's working directory.
 
         Parameters
         ----------

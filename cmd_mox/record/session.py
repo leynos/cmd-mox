@@ -221,6 +221,7 @@ class RecordingSession:
             args=list(invocation.args),
             stdin=invocation.stdin,
             env_subset=env_subset,
+            cwd=invocation.cwd,
             stdout=response.stdout,
             stderr=response.stderr,
             exit_code=response.exit_code,
