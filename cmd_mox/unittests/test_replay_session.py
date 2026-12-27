@@ -10,25 +10,19 @@ import pytest
 
 from cmd_mox.errors import LifecycleError, VerificationError
 from cmd_mox.ipc import Invocation, Response
-from cmd_mox.record.fixture import FixtureFile, FixtureMetadata, RecordedInvocation
+from cmd_mox.record.fixture import FixtureFile, RecordedInvocation
 from cmd_mox.record.replay import ReplaySession
+from cmd_mox.unittests._replay_helpers import (
+    RecordedInvocationSpec,
+    make_invocation,
+    make_recorded_invocation,
+    write_fixture_file,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox.unittests._invocation_helpers import InvocationKwargs
-
-
-@dc.dataclass
-class RecordedInvocationSpec:
-    """Optional overrides for building a RecordedInvocation."""
-
-    stdin: str = ""
-    env_subset: dict[str, str] = dc.field(default_factory=dict)
-    stdout: str = "ok\n"
-    stderr: str = ""
-    exit_code: int = 0
-    sequence: int = 0
 
 
 @dc.dataclass(slots=True)
@@ -53,63 +47,12 @@ def _make_recorded_invocation(
     RecordedInvocation
         A recorded invocation populated from *command*, *args*, and *spec*.
     """
-    s = spec or RecordedInvocationSpec()
-    return RecordedInvocation(
-        sequence=s.sequence,
-        command=command,
-        args=["status"] if args is None else args,
-        stdin=s.stdin,
-        env_subset=s.env_subset,
-        stdout=s.stdout,
-        stderr=s.stderr,
-        exit_code=s.exit_code,
-        timestamp="2026-01-15T10:30:00+00:00",
-        duration_ms=0,
-    )
-
-
-def _make_fixture_file(
-    tmp_path: Path,
-    recordings: list[RecordedInvocation] | None = None,
-    filename: str = "fixture.json",
-) -> Path:
-    """Write a fixture file to tmp_path and return the path.
-
-    Returns
-    -------
-    Path
-        The path to the written fixture file.
-    """
-    recs = [_make_recorded_invocation()] if recordings is None else recordings
-    fixture = FixtureFile(
-        version=FixtureFile.SCHEMA_VERSION,
-        metadata=FixtureMetadata.create(),
-        recordings=recs,
-        scrubbing_rules=[],
-    )
-    path = tmp_path / filename
-    fixture.save(path)
-    return path
-
-
-def _make_invocation(
-    command: str = "git",
-    args: list[str] | None = None,
-    stdin: str = "",
-    env: dict[str, str] | None = None,
-) -> Invocation:
-    """Build an Invocation with sensible defaults.
-
-    Returns
-    -------
-    Invocation
-        An invocation populated from *command*, *args*, *stdin*, and *env*.
-    """
-    return Invocation(
-        command=command,
-        args=["status"] if args is None else args,
-        stdin=stdin,
-        env=env or {},
+    return make_recorded_invocation(
+        dc.replace(
+            spec or RecordedInvocationSpec(),
+            command=command,
+            args=("status",) if args is None else tuple(args),
+        )
     )
 
 
@@ -127,7 +70,7 @@ def _run_session_match(
     Response | None
         The matched response, or ``None`` if no recording matched.
     """
-    path = _make_fixture_file(tmp_path, recordings)
+    path = write_fixture_file(tmp_path, recordings)
     session = ReplaySession(path, strict_matching=strict_matching)
     session.load()
     return session.match(invocation)
@@ -182,7 +125,7 @@ class TestReplaySessionLoad:
 
     def test_load_populates_fixture(self, tmp_path: Path) -> None:
         """After load(), _fixture is a FixtureFile instance."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
         assert isinstance(session._fixture, FixtureFile)
@@ -290,7 +233,7 @@ class TestReplaySessionLoad:
 
     def test_load_can_be_called_only_once(self, tmp_path: Path) -> None:
         """Calling load() twice raises LifecycleError."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
         with pytest.raises(LifecycleError, match="already loaded"):
@@ -307,12 +250,12 @@ class TestReplaySessionStrictMatch:
                 stdout="branch: main\n", stderr="warn\n", exit_code=1
             )
         )
-        path = _make_fixture_file(tmp_path, [rec])
+        path = write_fixture_file(tmp_path, [rec])
 
         session = ReplaySession(path)
         session.load()
 
-        result = session.match(_make_invocation())
+        result = session.match(make_invocation())
         assert result is not None
         assert isinstance(result, Response)
         assert result.stdout == "branch: main\n"
@@ -366,7 +309,7 @@ class TestReplaySessionStrictMatch:
         result = _run_session_match(
             tmp_path,
             [_make_recorded_invocation(spec=spec)],
-            _make_invocation(**invocation_kwargs),
+            make_invocation(**invocation_kwargs),
         )
         assert (result is not None) is expect_match, (
             f"strict match() should {'succeed' if expect_match else 'fail'} "
@@ -401,14 +344,14 @@ class TestReplaySessionFuzzyMatch:
         result = _run_session_match(
             tmp_path,
             [_make_recorded_invocation(spec=spec)],
-            _make_invocation(**invocation_kwargs),
+            make_invocation(**invocation_kwargs),
             strict_matching=False,
         )
         assert result is not None
 
     def test_fuzzy_stdin_match_outranks_env_specificity(self, tmp_path: Path) -> None:
         """A matching stdin outranks an env-rich recording earlier in the fixture."""
-        invocation = _make_invocation(stdin="live input", env={"A": "1", "B": "2"})
+        invocation = make_invocation(stdin="live input", env={"A": "1", "B": "2"})
         recs = [
             # Earlier position, lower sequence, and two matching env pairs.
             _make_recorded_invocation(
@@ -429,7 +372,7 @@ class TestReplaySessionFuzzyMatch:
                 )
             ),
         ]
-        path = _make_fixture_file(tmp_path, recs)
+        path = write_fixture_file(tmp_path, recs)
         session = ReplaySession(path, strict_matching=False)
         session.load()
 
@@ -457,7 +400,7 @@ class TestReplaySessionFuzzyMatch:
         result = _run_session_match(
             tmp_path,
             [_make_recorded_invocation()],
-            _make_invocation(**invocation_kwargs),
+            make_invocation(**invocation_kwargs),
             strict_matching=False,
         )
         assert result is None, (
@@ -471,21 +414,21 @@ class TestReplaySessionConsumption:
 
     def test_match_marks_recording_as_consumed(self, tmp_path: Path) -> None:
         """After a successful match, the recording index is consumed."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
 
-        session.match(_make_invocation())
+        session.match(make_invocation())
         assert session.is_consumed(0)
 
     def test_consumed_recording_not_matched_again(self, tmp_path: Path) -> None:
         """A consumed recording is skipped on subsequent match() calls."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
 
-        first = session.match(_make_invocation())
-        second = session.match(_make_invocation())
+        first = session.match(make_invocation())
+        second = session.match(make_invocation())
         assert first is not None
         assert second is None
 
@@ -501,13 +444,13 @@ class TestReplaySessionConsumption:
                 spec=RecordedInvocationSpec(sequence=1, stdout="second\n")
             ),
         ]
-        path = _make_fixture_file(tmp_path, recs)
+        path = write_fixture_file(tmp_path, recs)
 
         session = ReplaySession(path)
         session.load()
 
-        first = session.match(_make_invocation())
-        second = session.match(_make_invocation())
+        first = session.match(make_invocation())
+        second = session.match(make_invocation())
         assert first is not None
         assert first.stdout == "first\n"
         assert second is not None
@@ -526,11 +469,11 @@ class TestReplaySessionConsumption:
                 spec=RecordedInvocationSpec(sequence=1, stdout="second\n")
             ),
         ]
-        path = _make_fixture_file(tmp_path, recs)
+        path = write_fixture_file(tmp_path, recs)
         session = ReplaySession(path)
         session.load()
 
-        responses = [session.match(_make_invocation()) for _ in range(4)]
+        responses = [session.match(make_invocation()) for _ in range(4)]
 
         assert [response.stdout if response else None for response in responses] == [
             "first\n",
@@ -547,12 +490,12 @@ class TestReplaySessionConsumption:
 
     def test_match_returns_none_when_all_consumed(self, tmp_path: Path) -> None:
         """When all matching recordings are consumed, match() returns None."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
 
-        session.match(_make_invocation())  # consumes the only recording
-        result = session.match(_make_invocation())
+        session.match(make_invocation())  # consumes the only recording
+        result = session.match(make_invocation())
         assert result is None
 
 
@@ -561,11 +504,11 @@ class TestReplaySessionVerify:
 
     def test_verify_all_consumed_passes_when_all_consumed(self, tmp_path: Path) -> None:
         """No error when every recording was consumed."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
 
-        session.match(_make_invocation())  # consume the one recording
+        session.match(make_invocation())  # consume the one recording
         session.verify_all_consumed()  # should not raise
         assert session.consumed_count == 1, (
             "the single recording should remain consumed after verification"
@@ -573,7 +516,7 @@ class TestReplaySessionVerify:
 
     def test_verify_all_consumed_raises_when_unconsumed(self, tmp_path: Path) -> None:
         """Raises VerificationError when not all recordings consumed."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path)
         session.load()
 
@@ -585,7 +528,7 @@ class TestReplaySessionVerify:
     ) -> None:
         """The error message includes the command and args of unconsumed recordings."""
         rec = _make_recorded_invocation(command="curl", args=["example.com"])
-        path = _make_fixture_file(tmp_path, [rec])
+        path = write_fixture_file(tmp_path, [rec])
 
         session = ReplaySession(path)
         session.load()
@@ -595,7 +538,7 @@ class TestReplaySessionVerify:
 
     def test_verify_all_consumed_with_empty_fixture(self, tmp_path: Path) -> None:
         """A fixture with zero recordings passes verification trivially."""
-        path = _make_fixture_file(tmp_path, recordings=[])
+        path = write_fixture_file(tmp_path, recordings=[])
         session = ReplaySession(path)
         session.load()
 
@@ -612,7 +555,7 @@ class TestReplaySessionLifecycle:
         """Calling match() before load() raises LifecycleError."""
         session = ReplaySession(tmp_path / "fixture.json")
         with pytest.raises(LifecycleError, match="load"):
-            session.match(_make_invocation())
+            session.match(make_invocation())
 
     def test_verify_before_load_raises(self, tmp_path: Path) -> None:
         """Calling verify_all_consumed() before load() raises LifecycleError."""
@@ -637,7 +580,7 @@ class TestReplaySessionThreadSafety:
             )
             for i in range(n_threads)
         ]
-        path = _make_fixture_file(tmp_path, recs)
+        path = write_fixture_file(tmp_path, recs)
 
         session = ReplaySession(path)
         session.load()
@@ -648,7 +591,7 @@ class TestReplaySessionThreadSafety:
         def _match(idx: int) -> None:
             """Match one invocation once every worker thread reaches the barrier."""
             barrier.wait()
-            results[idx] = session.match(_make_invocation())
+            results[idx] = session.match(make_invocation())
 
         threads = [threading.Thread(target=_match, args=(i,)) for i in range(n_threads)]
         for th in threads:
@@ -669,7 +612,7 @@ class TestReplaySessionAllowUnmatched:
         self, tmp_path: Path
     ) -> None:
         """When allow_unmatched=True, verify does not raise for unconsumed."""
-        path = _make_fixture_file(tmp_path)
+        path = write_fixture_file(tmp_path, [make_recorded_invocation()])
         session = ReplaySession(path, allow_unmatched=True)
         session.load()
 
@@ -691,12 +634,12 @@ class TestReplaySessionAllowUnmatched:
                 spec=RecordedInvocationSpec(sequence=1, stdout="second\n")
             ),
         ]
-        path = _make_fixture_file(tmp_path, recs)
+        path = write_fixture_file(tmp_path, recs)
         session = ReplaySession(path, allow_unmatched=True)
         session.load()
 
         # Consume only the first recording, leave the second unconsumed.
-        session.match(_make_invocation())
+        session.match(make_invocation())
         session.verify_all_consumed()  # should not raise
         assert session.consumed_count == 1, (
             "exactly one of the two recordings should be recorded as consumed"
@@ -760,7 +703,7 @@ class TestReplaySessionMatcherDelegation:
         result = _run_session_match(
             tmp_path,
             case.recs,
-            _make_invocation(**case.invocation_kwargs),
+            make_invocation(**case.invocation_kwargs),
             strict_matching=case.strict_matching,
         )
         assert result is not None

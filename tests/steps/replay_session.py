@@ -11,26 +11,23 @@ from pytest_bdd import given, parsers, then, when
 
 from cmd_mox.errors import VerificationError
 from cmd_mox.ipc import Invocation, Response
-from cmd_mox.record.fixture import FixtureFile, FixtureMetadata, RecordedInvocation
 from cmd_mox.record.replay import ReplaySession
+from cmd_mox.unittests._replay_helpers import (
+    RecordedInvocationSpec,
+    make_recorded_invocation,
+    write_fixture_file,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-
-@dc.dataclass(slots=True)
-class RecordingSpec:
-    """Optional overrides for building a RecordedInvocation."""
-
-    sequence: int = 0
-    stdin: str = ""
-    env_subset: dict[str, str] = dc.field(default_factory=dict)
+    from cmd_mox.record.fixture import RecordedInvocation
 
 
 def _build_recording(
     command: str,
     args: list[str],
-    spec: RecordingSpec | None = None,
+    spec: RecordedInvocationSpec | None = None,
 ) -> RecordedInvocation:
     """Build a RecordedInvocation with sensible defaults.
 
@@ -39,41 +36,9 @@ def _build_recording(
     RecordedInvocation
         A recording for *command* with the supplied or default overrides.
     """
-    s = spec or RecordingSpec()
-    return RecordedInvocation(
-        sequence=s.sequence,
-        command=command,
-        args=args,
-        stdin=s.stdin,
-        env_subset=s.env_subset,
-        stdout="ok\n",
-        stderr="",
-        exit_code=0,
-        timestamp="2026-01-15T10:30:00+00:00",
-        duration_ms=0,
+    return make_recorded_invocation(
+        dc.replace(spec or RecordedInvocationSpec(), command=command, args=tuple(args))
     )
-
-
-def _save_fixture(
-    tmp_path: Path,
-    recordings: list[RecordedInvocation],
-) -> Path:
-    """Persist a fixture file and return its path.
-
-    Returns
-    -------
-    Path
-        The path to the written fixture file.
-    """
-    fixture = FixtureFile(
-        version=FixtureFile.SCHEMA_VERSION,
-        metadata=FixtureMetadata.create(),
-        recordings=recordings,
-        scrubbing_rules=[],
-    )
-    path = tmp_path / "replay_fixture.json"
-    fixture.save(path)
-    return path
 
 
 # -- Given steps --------------------------------------------------------------
@@ -92,7 +57,7 @@ def fixture_with_single_recording(tmp_path: Path, cmd: str, args: str) -> Path:
         The path to the written fixture file.
     """
     rec = _build_recording(cmd, args.split())
-    return _save_fixture(tmp_path, [rec])
+    return write_fixture_file(tmp_path, [rec], "replay_fixture.json")
 
 
 @given(
@@ -110,10 +75,10 @@ def fixture_with_n_recordings(tmp_path: Path, count: int, cmd: str, args: str) -
         The path to the written fixture file.
     """
     recs = [
-        _build_recording(cmd, args.split(), RecordingSpec(sequence=i))
+        _build_recording(cmd, args.split(), RecordedInvocationSpec(sequence=i))
         for i in range(count)
     ]
-    return _save_fixture(tmp_path, recs)
+    return write_fixture_file(tmp_path, recs, "replay_fixture.json")
 
 
 @given(
@@ -139,9 +104,9 @@ def fixture_with_stdin_and_env(
     cmd, *args = invocation.split()
     key, _, value = env_kv.partition("=")
     rec = _build_recording(
-        cmd, args, RecordingSpec(stdin=stdin, env_subset={key: value})
+        cmd, args, RecordedInvocationSpec(stdin=stdin, env_subset={key: value})
     )
-    return _save_fixture(tmp_path, [rec])
+    return write_fixture_file(tmp_path, [rec], "replay_fixture.json")
 
 
 @given(
@@ -165,19 +130,19 @@ def fixture_with_env_specificity(tmp_path: Path, invocation: str) -> Path:
         _build_recording(
             cmd,
             args,
-            RecordingSpec(sequence=0, env_subset={}, stdin=""),
+            RecordedInvocationSpec(sequence=0, env_subset={}, stdin=""),
         ),
         # Specific recording with env_subset
         _build_recording(
             cmd,
             args,
-            RecordingSpec(sequence=1, env_subset={"FOO": "bar"}, stdin=""),
+            RecordedInvocationSpec(sequence=1, env_subset={"FOO": "bar"}, stdin=""),
         ),
     ]
     # Change stdout to distinguish them
     recs[0] = dc.replace(recs[0], stdout="generic\n")
     recs[1] = dc.replace(recs[1], stdout="specific\n")
-    return _save_fixture(tmp_path, recs)
+    return write_fixture_file(tmp_path, recs, "replay_fixture.json")
 
 
 @given(
@@ -196,13 +161,13 @@ def fixture_with_different_stdin(tmp_path: Path, invocation: str) -> Path:
     """
     cmd, *args = invocation.split()
     recs = [
-        _build_recording(cmd, args, RecordingSpec(sequence=0, stdin="other")),
-        _build_recording(cmd, args, RecordingSpec(sequence=1, stdin="hello")),
+        _build_recording(cmd, args, RecordedInvocationSpec(sequence=0, stdin="other")),
+        _build_recording(cmd, args, RecordedInvocationSpec(sequence=1, stdin="hello")),
     ]
     # Change stdout to distinguish them
     recs[0] = dc.replace(recs[0], stdout="wrong\n")
     recs[1] = dc.replace(recs[1], stdout="right\n")
-    return _save_fixture(tmp_path, recs)
+    return write_fixture_file(tmp_path, recs, "replay_fixture.json")
 
 
 @given(
@@ -527,10 +492,10 @@ def fixture_with_reverse_sequence(
         base = _build_recording(
             cmd,
             args.split(),
-            RecordingSpec(sequence=len(values) - 1 - position),
+            RecordedInvocationSpec(sequence=len(values) - 1 - position),
         )
         recs.append(dc.replace(base, stdout=f"{stdout}\n"))
-    return _save_fixture(tmp_path, recs)
+    return write_fixture_file(tmp_path, recs, "replay_fixture.json")
 
 
 @when(

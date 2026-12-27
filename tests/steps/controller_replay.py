@@ -12,7 +12,8 @@ from pytest_bdd import given, parsers, then, when
 from cmd_mox.errors import UnexpectedCommandError
 from cmd_mox.ipc import Invocation
 from cmd_mox.record.fixture import RecordedInvocation
-from tests.helpers.fixtures import write_minimal_replay_fixture, write_replay_fixture
+from cmd_mox.unittests._replay_helpers import write_fixture_file
+from tests.helpers.fixtures import write_minimal_replay_fixture
 from tests.steps.command_execution import _resolve_command, _run
 
 if typ.TYPE_CHECKING:
@@ -108,7 +109,7 @@ def git_replay_fixture_pair(tmp_path: Path, first: str, second: str) -> Path:
         )
         for index, stdout in enumerate((first, second))
     ]
-    return write_replay_fixture(tmp_path, recordings, filename="git_pair.json")
+    return write_fixture_file(tmp_path, recordings, filename="git_pair.json")
 
 
 @when(

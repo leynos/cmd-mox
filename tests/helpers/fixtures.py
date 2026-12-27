@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import typing as typ
 
-from cmd_mox.record.fixture import FixtureFile, FixtureMetadata, RecordedInvocation
+from cmd_mox.unittests._replay_helpers import (
+    make_recorded_invocation,
+    write_fixture_file,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -32,57 +35,4 @@ def write_minimal_replay_fixture(
     Path
         The full path to the created fixture file.
     """
-    fixture = FixtureFile(
-        version=FixtureFile.SCHEMA_VERSION,
-        metadata=FixtureMetadata.create(),
-        recordings=[
-            RecordedInvocation(
-                sequence=0,
-                command="git",
-                args=["status"],
-                stdin="",
-                env_subset={},
-                stdout="ok\n",
-                stderr="",
-                exit_code=0,
-                timestamp="2026-01-15T10:30:00+00:00",
-                duration_ms=0,
-            )
-        ],
-        scrubbing_rules=[],
-    )
-    path = tmp_path / filename
-    fixture.save(path)
-    return path
-
-
-def write_replay_fixture(
-    tmp_path: Path,
-    recordings: list[RecordedInvocation],
-    filename: str = "fixture.json",
-) -> Path:
-    """Write a replay fixture containing the provided recordings.
-
-    Parameters
-    ----------
-    tmp_path:
-        Temporary directory path (typically from pytest's tmp_path fixture).
-    recordings:
-        Recorded invocations to persist in the fixture.
-    filename:
-        Name for the fixture file. Defaults to ``"fixture.json"``.
-
-    Returns
-    -------
-    Path
-        The full path to the created fixture file.
-    """
-    fixture = FixtureFile(
-        version=FixtureFile.SCHEMA_VERSION,
-        metadata=FixtureMetadata.create(),
-        recordings=recordings,
-        scrubbing_rules=[],
-    )
-    path = tmp_path / filename
-    fixture.save(path)
-    return path
+    return write_fixture_file(tmp_path, [make_recorded_invocation()], filename)
