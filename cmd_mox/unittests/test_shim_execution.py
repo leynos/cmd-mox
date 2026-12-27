@@ -13,14 +13,15 @@ if typ.TYPE_CHECKING:
 
 import pytest
 
-from cmd_mox import shim
+from cmd_mox import _shim_runtime as shim
+from cmd_mox._shim_output import _write_response
+from cmd_mox._shim_runtime import _execute_invocation
 from cmd_mox.ipc import (
     Invocation,
     PassthroughRequest,
     Response,
     _observability,
 )
-from cmd_mox.shim import _execute_invocation, _write_response
 from cmd_mox.unittests._shim_test_support import (
     _assert_exit_code,
 )
@@ -237,9 +238,9 @@ def test_passthrough_deadline_expiry_emits_bounded_event(
     ), "Passthrough command or exception content leaked into logs"
 
 
-def test_timeout_remaining_keeps_shim_timeout_diagnostic() -> None:
-    """An expired shared deadline retains the shim's established message."""
-    with pytest.raises(TimeoutError, match="IPC operation timed out"):
+def test_timeout_remaining_raises_on_expired_deadline() -> None:
+    """An expired shared deadline raises the client timeout type."""
+    with pytest.raises(TimeoutError):
         shim._timeout_remaining(2.5, 0.0)
 
 
@@ -398,7 +399,7 @@ def test_passthrough_report_failure_survives_stdout_write_failure(
     )
 
 
-def test_write_response_updates_environment_and_streams(
+def test_write_response_preserves_environment_and_streams(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Writing a response should forward IO and propagate exit status."""
@@ -412,7 +413,7 @@ def test_write_response_updates_environment_and_streams(
     captured = capsys.readouterr()
     assert captured.out == "out", "response stdout was not written"
     assert captured.err == "err", "response stderr was not written"
-    assert os.environ["NEW"] == "value", "response environment was not applied"
+    assert "NEW" not in os.environ, "response environment changed the process"
 
 
 def test_write_response_handles_closed_stdout(
@@ -545,7 +546,7 @@ def test_write_response_preserves_exit_code_after_flush_failure(
     script = """
 import sys
 from cmd_mox.ipc import Response
-from cmd_mox.shim import _write_response
+from cmd_mox._shim_output import _write_response
 
 class FailedStream:
     def write(self, text):

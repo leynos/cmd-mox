@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from cmd_mox import _path_utils as path_utils
+from cmd_mox import _shim_runtime as shim
 from cmd_mox import command_runner as runner
-from cmd_mox import shim
 from cmd_mox.command_runner import validate_override_path as _validate_override_path
 from cmd_mox.ipc import Response
 from cmd_mox.unittests._shim_test_support import _DummyStdin

@@ -30,17 +30,15 @@ Feature: CmdMox basic functionality
     Then the journal should contain 1 invocation of "shimcmd"
     And the journal entry for "shimcmd" should record stdout "shim says" stderr "warn" exit code 3
 
-  Scenario: shim merges environment overrides across invocations
+  Scenario: shim response environment stays local to each invocation
     Given a CmdMox controller
     And the command "seedshim" seeds shim env var "ALPHA"="one"
-    And the command "propagateshim" expects shim env var "ALPHA"="one" and seeds "BETA"="two"
-    And the command "inspectshim" records shim env vars "ALPHA"="one" and "BETA"="two"
+    And the command "inspectshim" sees no shim env var "ALPHA"
     When I replay the controller
-    And I run the shim sequence "seedshim propagateshim inspectshim"
-    Then the output should be "one+two"
+    And I run the shim sequence "seedshim inspectshim"
+    Then the output should be "isolated"
     When I verify the controller
     Then the journal should contain 1 invocation of "seedshim"
-    And the journal should contain 1 invocation of "propagateshim"
     And the journal should contain 1 invocation of "inspectshim"
 
   Scenario: register command repairs broken shims during replay
