@@ -1225,34 +1225,24 @@ deprecated alias for `create_shims()`.
 
 `cmd_mox/shim.py` is the code every shim entry runs, in this order:
 
-1. The module performs its own standard-library imports first, including
-   `uuid`, before any bootstrap runs.
-2. It puts the package root on `sys.path`, so execution through a symlink in
-   the temporary shim directory still imports the installed package.
-3. In script mode the `if __name__ == "__main__"` guard loads
-   `bootstrap_shim_path` from `_shim_bootstrap.py` without importing the
-   package, and calls it before the package imports; an imported shim module
-   imports it directly instead. `main()` calls it again, and it is idempotent,
-   so the duplicate call does not mutate `sys.path` twice.
-4. `bootstrap_shim_path()` removes the package directory and any
-   `__editable__` markers from `sys.path` temporarily while it loads and caches
-   the standard-library `platform`, then restores the removed entries in a
-   `finally` block. Its job is to bind the standard-library `platform` into
-   `sys.modules` so the package's own `platform.py` cannot shadow it; it runs
-   after the module's top-level standard-library imports, so it does not govern
-   those.
-5. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
+1. The module imports the standard library, then puts the package root on
+   `sys.path` so a symlink from the temporary shim directory can import the
+   installed package. The package's platform support lives in
+   `_platform_support.py`, which cannot shadow the standard-library `platform`.
+2. The compatibility import `cmd_mox.platform` resolves to that same module
+   through `cmd_mox.__init__`; the public helper exports keep their names.
+3. `_resolve_command_name()` takes `CMOX_SHIM_COMMAND` when it is set, and
    otherwise takes the executable name the shim was invoked under.
-6. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
+4. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
    monotonic deadline.
-7. `_create_invocation()` captures standard input under that deadline and
+5. `_create_invocation()` captures standard input under that deadline and
    copies the environment into an `Invocation`.
-8. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
+6. `_execute_invocation()` calls `invoke_server()`; a passthrough directive in
    the reply sends the invocation through `_handle_passthrough()` and
    `_run_real_command()`, and `report_passthrough_result()` returns the result.
-9. `_write_response()` applies the response environment, then writes `stdout`
+7. `_write_response()` applies the response environment, then writes `stdout`
    and `stderr`, then raises `SystemExit` with the response's status.
-10. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
+8. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
     worker outlived its deadline does it flush the streams and call `os._exit()`
     with the same status.
 
@@ -1260,8 +1250,8 @@ The process-exit boundary is the distinction that matters for new code. A shim
 entered in-process keeps the caller's streams and never calls `os._exit()`;
 that is why `main()` can be tested directly. See
 [IPC deadlines and stdin reads](#ipc-deadlines-and-stdin-reads) for the
-deadline contract the shim carries, and
-[Shim path filtering](#shim-path-filtering) for the bootstrap query itself.
+deadline contract the shim carries, and [Shim import path](#shim-import-path)
+for the package import setup.
 
 Coverage is split by role. `cmd_mox/unittests/test_shim_generation.py`,
 `test_shim_health.py`, and `test_shim_paths.py` hold generation,
@@ -1359,33 +1349,14 @@ configured handler routing a record to stderr and corrupting the command's
 output; the events are deliberately process-local and are not sent over IPC to
 the controller.
 
-## Shim path filtering
+## Shim import path
 
-`cmd_mox._shim_bootstrap._should_remove_path_entry` is the boolean query behind
-`bootstrap_shim_path()`. A `True` result means remove the entry, and `False`
-means keep it.
-
-The query removes an entry when it starts with the `__editable__` marker
-prefix, or when the entry resolves to the package directory. It keeps an entry
-that matches neither rule. It also keeps an entry whose resolution fails, so
-bootstrap does not abort:
-
-- a relative entry whose working directory was deleted raises `OSError`;
-- a symlink loop raises `RuntimeError` on Python 3.12 and is tolerated from
-  Python 3.13 onwards; and
-- an entry the operating system cannot represent, such as one containing an
-  embedded null byte, raises `ValueError`.
-
-`bootstrap_shim_path()` calls the query for each `sys.path` entry, clears
-`sys.path_importer_cache`, and loads the stdlib `platform` module. If that load
-fails, it restores the removed entries. `_BOOTSTRAP_DONE` makes the function
-idempotent, so later calls return without changing `sys.path`.
-
-Resolution failure therefore retains the entry rather than raising, so the
-unresolvable entry stays on `sys.path`. The covering tests in
-`cmd_mox/unittests/test_shim_bootstrap.py` exercise the package match, the
-deleted working directory, an injected `ELOOP`, a symlink cycle, an embedded
-null byte, and the bootstrap-level retention test.
+The POSIX launcher is a symlink to `cmd_mox/shim.py`. When Python executes that
+script, `cmd_mox/` can appear at the front of `sys.path`. Platform
+classification now lives in `_platform_support.py`, so that entry cannot make
+an import of the standard-library `platform` resolve to CmdMox code. The shim
+adds the package root for imports without replacing or preloading standard-
+library modules.
 
 ## Shim generation and late registration
 
@@ -1433,14 +1404,15 @@ every possible filesystem mutation.
 
 ## Platform classification internals
 
-Support classification lives in `cmd_mox/platform.py`. The public helpers
-`unsupported_reason()`, `is_supported()` and `skip_if_unsupported()` all call
-`_classify_platform()`, which calls `_warn_deprecated_inputs()` and then
-`_unsupported_reason_for()`. `_unsupported_reason_for()` returns the reason of
-the first `(prefix, reason)` entry in `_UNSUPPORTED_PLATFORMS` whose prefix
-matches the effective platform name. The table is empty, so every recognized
-host is currently reported as supported. `is_supported()` is the boolean view
-of the same reason, so the two public classifiers cannot disagree.
+Support classification lives in `cmd_mox/_platform_support.py`. The
+`cmd_mox.platform` compatibility import resolves to the same module. The public
+helpers `unsupported_reason()`, `is_supported()` and `skip_if_unsupported()`
+all call `_classify_platform()`, which calls `_warn_deprecated_inputs()` and
+then `_unsupported_reason_for()`. `_unsupported_reason_for()` returns the
+reason of the first `(prefix, reason)` entry in `_UNSUPPORTED_PLATFORMS` whose
+prefix matches the effective platform name. The table is empty, so every
+recognized host is currently reported as supported. `is_supported()` is the
+boolean view of the same reason, so the two public classifiers cannot disagree.
 
 ### Deprecation warning attribution
 
@@ -1557,7 +1529,7 @@ supported client and server names; `tests/test_ipc_public_api.py` pins that
 
 The runtime path through this stack is the same on both transports:
 
-1. The generated shim's `main()` calls `bootstrap_shim_path()`.
+1. The generated shim imports the package from its installed root.
 2. `_resolve_command_name()` determines which command the shim represents.
 3. `_validate_environment()` reads `CMOX_IPC_TIMEOUT`, and `main()` anchors one
    monotonic deadline from it.

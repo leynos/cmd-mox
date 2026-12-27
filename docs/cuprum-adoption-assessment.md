@@ -135,23 +135,14 @@ extends its deadline by the import duration, so the import is not counted
 against the caller's budget. See
 [the developers' guide](developers-guide.md#real-command-execution-through-cuprum).
 
-### Pre-existing shim start-up limitation (not caused by this adoption)
+### Shim start-up limitation resolved by issue #425
 
-While testing the shim under interpreters other than the project virtual
-environment's, measurement found a start-up failure that pre-dates this work
-and is independent of Cuprum: running `shim.py` under CPython 3.12 through a
-symlink whose target directory is `cmd_mox/` puts that directory first on
-`sys.path`, so `platform` resolves to `cmd_mox/platform.py`. CPython 3.12's
-`uuid` module imports `platform` eagerly at start-up and calls
-`platform.system()`; the shadowing module has no such attribute, so the shim
-raises `AttributeError` before it reads its environment. CPython 3.13 and later
-do not import `platform` from `uuid` at start-up, so they are unaffected. The
-condition reproduces at the base commit `20bd30f`, so it is not introduced
-here. It is recorded because it shapes this assessment: the passthrough path
-must keep working for an installed wheel under the running interpreter, and
-that is verified in the postmortem rather than assumed. The underlying
-shadowing is tracked by
-[issue #425](https://github.com/leynos/cmd-mox/issues/425).
+The Cuprum adoption found a pre-existing CPython 3.12 start-up failure when
+`shim.py` ran through a symlink. The target directory contained
+`cmd_mox/platform.py`, which shadowed the standard-library module imported by
+`uuid`. Issue #425 moved the support code to `_platform_support.py` and kept
+`cmd_mox.platform` as a compatibility import. The shim no longer needs an
+import-path bootstrap to preload the standard-library module.
 
 ### `CommandRunner`: timeout holder, not a launcher
 

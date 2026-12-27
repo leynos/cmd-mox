@@ -90,7 +90,6 @@ def test_main_reports_stdin_timeout_without_contacting_ipc(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A stalled stdin read exits before any IPC request is dispatched."""
-    monkeypatch.setattr(shim, "bootstrap_shim_path", lambda: None)
     monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
     monkeypatch.setattr(shim, "_validate_environment", lambda: 0.05)
 
@@ -118,7 +117,6 @@ def test_main_forwards_response_exit_codes_unchanged(
     invocation = Invocation(
         command="shim", args=[], stdin="", env={}, invocation_id="exit-id"
     )
-    monkeypatch.setattr(shim, "bootstrap_shim_path", lambda: None)
     monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
     monkeypatch.setattr(shim, "_validate_environment", lambda: 1.0)
     monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(""))
@@ -165,7 +163,6 @@ def test_main_reports_stdin_read_failure_without_contacting_ipc(
             msg = "secret detail"
             raise OSError(msg)
 
-    monkeypatch.setattr(shim, "bootstrap_shim_path", lambda: None)
     monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
     monkeypatch.setattr(shim, "_validate_environment", lambda: 1.0)
     monkeypatch.setattr(sys, "stdin", _FailingStdin())
@@ -210,7 +207,6 @@ def test_main_reports_a_failing_isatty_without_contacting_ipc(
             msg = "I/O operation on closed file"
             raise ValueError(msg)
 
-    monkeypatch.setattr(shim, "bootstrap_shim_path", lambda: None)
     monkeypatch.setattr(shim, "_resolve_command_name", lambda: "shim")
     monkeypatch.setattr(shim, "_validate_environment", lambda: 1.0)
     monkeypatch.setattr(sys, "stdin", _UnprobeableStdin())
