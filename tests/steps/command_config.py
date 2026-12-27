@@ -29,29 +29,6 @@ def stub_command(mox: CmdMox, cmd: str, text: str) -> None:
     mox.stub(cmd).returns(stdout=text)
 
 
-def _require_env_value(invocation: Invocation, expected: EnvVar) -> str:
-    """Return the shim environment value for *expected*, asserting it matches.
-
-    Returns
-    -------
-    str
-        The value recorded on *invocation* for ``expected.name``.
-
-    Raises
-    ------
-    AssertionError
-        If the recorded value differs from ``expected.value``.
-    """
-    actual = invocation.env.get(expected.name)
-    if actual != expected.value:
-        msg = (
-            "expected shim env "
-            f"{expected.name!r} to equal {expected.value!r} but got {actual!r}"
-        )
-        raise AssertionError(msg)
-    return actual
-
-
 @given(
     parsers.cfparse(
         'the command "{cmd}" is stubbed to return stdout "{stdout}" '
@@ -278,76 +255,27 @@ def mock_with_env_returns(mox: CmdMox, cmd: str, var: str, val: str, text: str) 
 
 @given(parsers.cfparse('the command "{cmd}" seeds shim env var "{var}"="{val}"'))
 def stub_seeds_shim_env(mox: CmdMox, cmd: str, var: str, val: str) -> None:
-    """Stub command that injects an environment override for future shims."""
+    """Stub command that returns response environment metadata."""
 
     def handler(_: Invocation) -> Response:
-        """Return a response that seeds the shim environment variable."""
+        """Return a response with an environment value."""
         return Response(env={var: val})
 
     mox.stub(cmd).runs(handler)
 
 
-def _stub_expect_and_seed_env_impl(
-    mox: CmdMox,
-    cmd: str,
-    expected: EnvVar,
-    seed: EnvVar,
-) -> None:
-    """Stub that validates one env var before seeding another."""
+@given(parsers.cfparse('the command "{cmd}" sees no shim env var "{var}"'))
+def stub_sees_no_shim_env(mox: CmdMox, cmd: str, var: str) -> None:
+    """Assert that an earlier response did not change the next invocation."""
 
     def handler(invocation: Invocation) -> Response:
-        """Require the expected env var, then seed the other variable."""
-        _require_env_value(invocation, expected)
-        return Response(env={seed.name: seed.value})
+        """Return success only when the response variable is absent."""
+        if var in invocation.env:
+            msg = f"response environment leaked {var!r} into a later shim"
+            raise AssertionError(msg)
+        return Response(stdout="isolated")
 
     mox.stub(cmd).runs(handler)
-
-
-@given(
-    parsers.cfparse(
-        'the command "{cmd}" expects shim env var "{expected}"="{value}" '
-        'and seeds "{var}"="{val}"'
-    )
-)
-def stub_expect_and_seed_env(
-    mox: CmdMox, cmd: str, expected: str, value: str, var: str, val: str
-) -> None:
-    """Stub that validates an inherited env var before injecting another."""
-    expected_env = EnvVar(name=expected, value=value)
-    seed_env = EnvVar(name=var, value=val)
-    _stub_expect_and_seed_env_impl(mox, cmd, expected_env, seed_env)
-
-
-def _stub_records_merged_env_impl(
-    mox: CmdMox,
-    cmd: str,
-    first: EnvVar,
-    second: EnvVar,
-) -> None:
-    """Stub that asserts merged shim environment values."""
-
-    def handler(invocation: Invocation) -> tuple[str, str, int]:
-        """Return both merged env values joined by a plus sign."""
-        actual_first = _require_env_value(invocation, first)
-        actual_second = _require_env_value(invocation, second)
-        return (f"{actual_first}+{actual_second}", "", 0)
-
-    mox.stub(cmd).runs(handler)
-
-
-@given(
-    parsers.cfparse(
-        'the command "{cmd}" records shim env vars "{first}"="{first_val}" '
-        'and "{second}"="{second_val}"'
-    )
-)
-def stub_records_merged_env(
-    mox: CmdMox, cmd: str, first: str, first_val: str, second: str, second_val: str
-) -> None:
-    """Stub that asserts merged shim environment values."""
-    first_env = EnvVar(name=first, value=first_val)
-    second_env = EnvVar(name=second, value=second_val)
-    _stub_records_merged_env_impl(mox, cmd, first_env, second_env)
 
 
 @given(parsers.cfparse('the command "{cmd}" requires env var "{var}"="{val}"'))

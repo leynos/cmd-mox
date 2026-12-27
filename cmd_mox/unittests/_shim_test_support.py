@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import typing as typ
 
-from cmd_mox import shim
+from cmd_mox import _shim_runtime as shim
 from cmd_mox._stdin_system import SYSTEM_STDIN, StdinSystem
 
 if typ.TYPE_CHECKING:

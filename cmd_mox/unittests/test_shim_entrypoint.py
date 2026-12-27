@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from cmd_mox import _path_utils as path_utils
 from cmd_mox import shim
 from cmd_mox.environment import (
     CMOX_IPC_SOCKET_ENV,
@@ -23,7 +24,7 @@ def test_main_anchors_deadline_and_executes(
     each IPC step its own full timeout.
     """
     calls: list[object] = []
-    monkeypatch.setattr(shim.path_utils, "IS_WINDOWS", is_windows)
+    monkeypatch.setattr(path_utils, "IS_WINDOWS", is_windows)
     monkeypatch.setattr(shim.time, "monotonic", lambda: 100.0)
 
     monkeypatch.setenv(CMOX_IPC_SOCKET_ENV, "/run/example.sock")

@@ -6,9 +6,9 @@ import typing as typ
 
 import pytest
 
-from cmd_mox import shim
+from cmd_mox import _shim_runtime as shim
+from cmd_mox._shim_runtime import _execute_invocation
 from cmd_mox.ipc import Invocation, _observability
-from cmd_mox.shim import _execute_invocation
 from cmd_mox.unittests._shim_test_support import _assert_exit_code
 
 

@@ -82,7 +82,8 @@ def test_main_reports_invocation_details(
     monkeypatch.setattr(sys, "argv", [str(shim_path), "status", "--short"])
     monkeypatch.setattr(sys, "stdin", _FakeInput("payload"))
     shim = importlib.import_module("cmd_mox.shim")
-    monkeypatch.setattr(shim, "invoke_server", fake_invoke)
+    runtime = importlib.import_module("cmd_mox._shim_runtime")
+    monkeypatch.setattr(runtime, "invoke_server", fake_invoke)
 
     with pytest.raises(SystemExit) as excinfo:
         shim.main()
@@ -97,8 +98,8 @@ def test_main_reports_invocation_details(
     out = capsys.readouterr()
     assert out.out == "out", "shim.main should forward the response stdout"
     assert out.err == "err", "shim.main should forward the response stderr"
-    assert os.environ["EXTRA"] == "42", (
-        "shim.main should apply the response env to the process environment"
+    assert "EXTRA" not in os.environ, (
+        "response environment overrides must not mutate the shim process"
     )
     invocation = typ.cast("Invocation", captured["invocation"])
     assert captured["socket_path"] == socket_path, (
@@ -148,7 +149,8 @@ def test_main_skips_interactive_stdin(
     interactive = _InteractiveInput()
     monkeypatch.setattr(sys, "stdin", interactive)
     shim = importlib.import_module("cmd_mox.shim")
-    monkeypatch.setattr(shim, "invoke_server", fake_invoke)
+    runtime = importlib.import_module("cmd_mox._shim_runtime")
+    monkeypatch.setattr(runtime, "invoke_server", fake_invoke)
 
     with pytest.raises(SystemExit) as excinfo:
         shim.main()
@@ -194,7 +196,8 @@ def test_main_honours_custom_timeout(
     monkeypatch.setattr(sys, "argv", ["shimcmd"])
     monkeypatch.setattr(sys, "stdin", _FakeInput("ignored"))
     shim = importlib.import_module("cmd_mox.shim")
-    monkeypatch.setattr(shim, "invoke_server", fake_invoke)
+    runtime = importlib.import_module("cmd_mox._shim_runtime")
+    monkeypatch.setattr(runtime, "invoke_server", fake_invoke)
 
     with pytest.raises(SystemExit) as excinfo:
         shim.main()

@@ -1241,8 +1241,9 @@ deprecated alias for `create_shims()`.
    the reply sends the invocation through `_handle_passthrough()` and
    `_run_real_command()` and `cmd_mox.command_runner.run_passthrough()`;
    `report_passthrough_result()` returns the result.
-7. `_write_response()` applies the response environment, then writes `stdout`
-   and `stderr`, then raises `SystemExit` with the response's status.
+7. `_write_response()` writes `stdout` and `stderr`, then raises `SystemExit`
+   with the response's status. Response environment metadata does not alter the
+   short-lived shim process environment.
 8. `_run_as_script()` re-raises `SystemExit` normally; only when a stdin
     worker outlived its deadline does it flush the streams and call `os._exit()`
     with the same status.
@@ -1552,8 +1553,8 @@ The runtime path through this stack is the same on both transports:
    `handle_invocation`, and the controller's response travels back.
 7. A response carrying a passthrough directive sends the shim to the real
    command; `report_passthrough_result()` returns the result to the server.
-8. `_write_response()` applies any response environment, writes the standard
-   streams, and exits with the response's status.
+8. `_write_response()` writes the standard streams and exits with the response's
+   status. It does not mutate the shim process environment.
 
 Transport handling and dispatch stay apart: the transports own framing and
 connection limits, and the shared core owns parsing, validation, dispatch, and
