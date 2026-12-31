@@ -20,8 +20,7 @@ family and the report is not capped. Statements below about `top = 30`, a
 ranked budget or a cutoff describe the earlier decision; at `top = 0` they no
 longer apply. The 11 families reported at `top = 0` were already allowed.
 
-Amended on 2026-12-31: see
-[the CI route addendum](#addendum-ci-route-2026-12-31).
+Amended on 2026-12-31: see [Amendments](#amendments).
 
 ## Date
 
@@ -262,7 +261,9 @@ them degrades to an empty findings list or a skipped successful check.
 - Revisit the detector pin when upstream releases a version whose report schema
   or channel behaviour changes.
 
-## Addendum: CI route (2026-12-31)
+## Amendments
+
+### 2026-12-31: CI route
 
 CI no longer calls the shared-actions `df12-duplication` action. The job
 already runs `make lint`, which runs the gate, so the separate step only

@@ -2277,7 +2277,7 @@ The final lint tier runs [nose](https://github.com/corca-ai/nose), the Rust
 Nose is not the Python test framework of the same name on PyPI. The decision to
 adopt the gate and its exception format are recorded in
 [ADR 002](./adrs/adr-0002-code-duplication-gate.md); the command's behaviour,
-tests and benchmarks live in df12-python-lints, and CI runs it through
+tests, and benchmarks live in df12-python-lints, and CI runs it through
 `make lint`.
 
 Run it on its own with:

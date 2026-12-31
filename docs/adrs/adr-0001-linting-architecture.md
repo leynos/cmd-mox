@@ -14,8 +14,7 @@ Amended 2026-09-25 to retire `pylint-pypy-shim` and to stop disabling
 `syntax-error`; see
 [Amendment (2026-09-25): plain Pylint on PyPy 3.12](#amendment-2026-09-25-plain-pylint-on-pypy-312).
 
-Amended on 2026-12-31: see
-[the CI route addendum](#addendum-ci-route-2026-12-31).
+Amended on 2026-12-31: see [Amendments](#amendments).
 
 ## Date
 
@@ -201,7 +200,9 @@ targets, the vendored gate scripts and their contract tests are gone; their
 behaviour is tested once, in df12-python-lints. The Skylos production roots
 live in `[tool.df12_skylos]` and its exclusions in `[tool.skylos]`.
 
-## Addendum: CI route (2026-12-31)
+## Amendments
+
+### 2026-12-31: CI route
 
 CI no longer calls the shared-actions `df12-duplication` and `df12-skylos`
 actions. The job already runs `make lint`, which runs the gate, so the separate
