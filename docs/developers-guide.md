@@ -704,8 +704,8 @@ Skylos is the fourth tier. It runs as the installed `df12-skylos` command from
 callers (the exclusions live in `[tool.skylos]`), and fails the local gate and
 Linux CI when it reports unexplained dead code. The scan uses only local static
 analysis: uploads, provenance collection, and grep verification are disabled.
-The command's behaviour and tests live in df12-python-lints, and CI runs the
-shared-actions `df12-skylos` action.
+The command's behaviour and tests live in df12-python-lints, and CI runs it
+through `make lint`.
 
 The nose duplication gate is the final tier. It runs the installed
 `df12-duplication` command, which downloads the `nose-cli` release named by
@@ -2277,8 +2277,8 @@ The final lint tier runs [nose](https://github.com/corca-ai/nose), the Rust
 Nose is not the Python test framework of the same name on PyPI. The decision to
 adopt the gate and its exception format are recorded in
 [ADR 002](./adrs/adr-0002-code-duplication-gate.md); the command's behaviour,
-tests and benchmarks live in df12-python-lints, and CI runs the shared-actions
-`df12-duplication` action.
+tests, and benchmarks live in df12-python-lints, and CI runs it through
+`make lint`.
 
 Run it on its own with:
 

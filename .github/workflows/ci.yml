@@ -110,14 +110,6 @@ jobs:
         if: matrix.run-windows-smoke == false
         run: make lint
 
-      - name: Dead-code gate
-        if: matrix.run-windows-smoke == false
-        uses: leynos/shared-actions/.github/actions/df12-skylos@124e252701c3fe8be910f79924f465a2e4cf401b
-
-      - name: Duplication gate
-        if: matrix.run-windows-smoke == false
-        uses: leynos/shared-actions/.github/actions/df12-duplication@124e252701c3fe8be910f79924f465a2e4cf401b
-
       # Executes representative pytest-bdd scenarios before coverage, so a
       # plugin incompatibility that collection alone would not reveal is a
       # focused failure rather than one entry among many.
