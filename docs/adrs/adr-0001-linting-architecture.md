@@ -14,6 +14,9 @@ Amended 2026-09-25 to retire `pylint-pypy-shim` and to stop disabling
 `syntax-error`; see
 [Amendment (2026-09-25): plain Pylint on PyPy 3.12](#amendment-2026-09-25-plain-pylint-on-pypy-312).
 
+Amended on 2026-12-31: see
+[the CI route addendum](#addendum-ci-route-2026-12-31).
+
 ## Date
 
 2026-05-15.
@@ -191,9 +194,16 @@ prebuilt detector release for the host platform.
 
 The Skylos and nose tiers now run as the installed `df12-skylos` and
 `df12-duplication` commands from df12-python-lints, pinned by commit in the
-Makefile (`DF12_PYTHON_LINTS_REF`) and run in CI through `make lint`. The
-earlier `SKYLOS_*` and nose Makefile variables, the `make install-nose` and
-`make duplication-test` targets, the vendored gate scripts and their contract
-tests are gone; their behaviour is tested once, in df12-python-lints. The
-Skylos production roots live in `[tool.df12_skylos]` and its exclusions in
-`[tool.skylos]`.
+Makefile (`DF12_PYTHON_LINTS_REF`) and run in CI through the shared-actions
+`df12-skylos` and `df12-duplication` actions. The earlier `SKYLOS_*` and nose
+Makefile variables, the `make install-nose` and `make duplication-test`
+targets, the vendored gate scripts and their contract tests are gone; their
+behaviour is tested once, in df12-python-lints. The Skylos production roots
+live in `[tool.df12_skylos]` and its exclusions in `[tool.skylos]`.
+
+## Addendum: CI route (2026-12-31)
+
+CI no longer calls the shared-actions `df12-duplication` and `df12-skylos`
+actions. The job already runs `make lint`, which runs the gate, so the separate
+step only repeated it. This replaces the CI route named earlier in this record;
+the rest stands.
