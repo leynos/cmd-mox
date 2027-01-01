@@ -392,6 +392,7 @@ also_copy = [
     "scripts/",
     "features/",
     "docs/",
+    "scripts/uv_gate.py",
 ]
 
 [tool.uv]

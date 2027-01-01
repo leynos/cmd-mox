@@ -12,6 +12,9 @@ accepted = ["Flavored"] # Formal GitHub Flavored Markdown product name.
 
 [patterns]
 ignore = [
+  # The vendored uv_gate.py names uv's colour variables; the file is
+  # byte-for-byte canonical, so exempt those two names.
+  '\b(NO|FORCE)_COLOR\b',
   # Literal external API spelling in the style guide.
   "`color`",
   # uv's colour-control environment variables, which carry the US spelling in
