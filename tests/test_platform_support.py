@@ -414,8 +414,9 @@ def test_nested_pytester_temporarily_anchors_mutmut_source_paths(
                 sys.modules, "mutmut.configuration", configuration_module
             )
         else:
-            config_factory = vars(mutmut_configuration)["Config"]
-            mutmut_config = config_factory.get()
+            # mutmut 3.10 has ``config()``; 3.6 has ``Config.get()``.
+            load_config = vars(mutmut_configuration).get("config")
+            mutmut_config = (load_config or mutmut_configuration.Config.get)()
             test_scope.setattr(mutmut_config, "source_paths", [Path("cmd_mox")])
 
         original_source_paths = list(mutmut_config.source_paths)
