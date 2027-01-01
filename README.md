@@ -183,7 +183,7 @@ not resolve, so every link to a repository file is absolute. -->
 
 [guide]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md
 [guide-doubles]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#choose-a-double
-[guide-expect]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#describe-the-calls-you-expect
+[guide-expect]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#describe-expected-calls
 [guide-respond]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#respond-to-calls
 [guide-passthrough]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#run-the-real-command-with-passthrough
 [guide-record]: https://github.com/leynos/cmd-mox/blob/main/docs/users-guide.md#record-and-replay-fixtures
