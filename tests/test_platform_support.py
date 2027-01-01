@@ -414,8 +414,9 @@ def test_nested_pytester_temporarily_anchors_mutmut_source_paths(
                 sys.modules, "mutmut.configuration", configuration_module
             )
         else:
-            config_factory = vars(mutmut_configuration)["Config"]
-            mutmut_config = config_factory.get()
+            # mutmut 3.10 has ``config()``; 3.6 has ``Config.get()``.
+            load_config = vars(mutmut_configuration).get("config")
+            mutmut_config = (load_config or mutmut_configuration.Config.get)()
             test_scope.setattr(mutmut_config, "source_paths", [Path("cmd_mox")])
 
         original_source_paths = list(mutmut_config.source_paths)
@@ -483,9 +484,13 @@ def relative_mutmut_source_paths() -> cabc.Iterator[MutmutConfig]:
     """
     module_name = "mutmut.configuration"
     original_module = sys.modules.get(module_name)
-    config_factory = (
-        None if original_module is None else vars(original_module).get("Config")
-    )
+    config_factory = None
+    if original_module is not None:
+        # mutmut 3.10 has ``config()``; 3.6 has ``Config.get()``.
+        settings = vars(original_module)
+        config_factory = settings.get("config") or getattr(
+            settings.get("Config"), "get", None
+        )
     is_fake_module = config_factory is None
 
     if is_fake_module:
@@ -497,7 +502,7 @@ def relative_mutmut_source_paths() -> cabc.Iterator[MutmutConfig]:
         sys.modules[module_name] = configuration_module
         original_source_paths = None
     else:
-        mutmut_config = config_factory.get()
+        mutmut_config = config_factory()
         original_source_paths = mutmut_config.source_paths
         mutmut_config.source_paths = [Path("cmd_mox")]
 

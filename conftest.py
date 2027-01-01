@@ -78,11 +78,15 @@ def _anchor_mutmut_source_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     if mutmut_configuration is None:
         return
 
-    config_factory = typ.cast("typ.Any", getattr(mutmut_configuration, "Config", None))
-    if config_factory is None:
+    # mutmut 3.10 reads its settings through ``config()``; 3.6 used ``Config.get()``.
+    module = typ.cast("typ.Any", mutmut_configuration)
+    load_config = getattr(module, "config", None) or getattr(
+        getattr(module, "Config", None), "get", None
+    )
+    if load_config is None:
         return
 
-    mutmut_config = config_factory.get()
+    mutmut_config = load_config()
     package_root = Path(__file__).resolve().parent
     monkeypatch.setattr(
         mutmut_config,
