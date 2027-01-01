@@ -484,9 +484,13 @@ def relative_mutmut_source_paths() -> cabc.Iterator[MutmutConfig]:
     """
     module_name = "mutmut.configuration"
     original_module = sys.modules.get(module_name)
-    config_factory = (
-        None if original_module is None else vars(original_module).get("Config")
-    )
+    config_factory = None
+    if original_module is not None:
+        # mutmut 3.10 has ``config()``; 3.6 has ``Config.get()``.
+        settings = vars(original_module)
+        config_factory = settings.get("config") or getattr(
+            settings.get("Config"), "get", None
+        )
     is_fake_module = config_factory is None
 
     if is_fake_module:
@@ -498,7 +502,7 @@ def relative_mutmut_source_paths() -> cabc.Iterator[MutmutConfig]:
         sys.modules[module_name] = configuration_module
         original_source_paths = None
     else:
-        mutmut_config = config_factory.get()
+        mutmut_config = config_factory()
         original_source_paths = mutmut_config.source_paths
         mutmut_config.source_paths = [Path("cmd_mox")]
 
